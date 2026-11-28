@@ -1,0 +1,86 @@
+diff --git a/include/rtl-sdr.h b/include/rtl-sdr.h
+index d64701e..626139e 100644
+--- a/include/rtl-sdr.h
++++ b/include/rtl-sdr.h
+@@ -62,6 +62,17 @@ RTLSDR_API int rtlsdr_get_index_by_serial(const char *serial);
+ 
+ RTLSDR_API int rtlsdr_open(rtlsdr_dev_t **dev, uint32_t index);
+ 
++/*!
++ * Open the device whose USB device node the caller has open already, as on Android, where an
++ * app gets the descriptor from UsbDeviceConnection.getFileDescriptor() and may not open the
++ * node itself. The descriptor stays the caller's to close, after rtlsdr_close().
++ *
++ * \param dev the device handle, as rtlsdr_open() gives it
++ * \param fd an open file descriptor of the device's usbfs node
++ * \return 0 on success
++ */
++RTLSDR_API int rtlsdr_open_fd(rtlsdr_dev_t **dev, int fd);
++
+ RTLSDR_API int rtlsdr_close(rtlsdr_dev_t *dev);
+ 
+ /* configuration functions */
+diff --git a/src/librtlsdr.c b/src/librtlsdr.c
+index ee13556..676fcf9 100644
+--- a/src/librtlsdr.c
++++ b/src/librtlsdr.c
+@@ -1442,7 +1442,25 @@ int rtlsdr_check_dongle_model(void *dev, char *manufact_check, char *product_che
+ }
+ 
+ 
++static int rtlsdr_open_impl(rtlsdr_dev_t **out_dev, uint32_t index, int sys_fd);
++
+ int rtlsdr_open(rtlsdr_dev_t **out_dev, uint32_t index)
++{
++	return rtlsdr_open_impl(out_dev, index, -1);
++}
++
++/* Open a device from a file descriptor of its USB device node that the caller opened, as Android's
++ * UsbDeviceConnection.getFileDescriptor() gives one: an app may not open /dev/bus/usb itself, so libusb
++ * neither enumerates the bus nor opens the device, it wraps the descriptor (libusb_wrap_sys_device).
++ * The descriptor stays the caller's: rtlsdr_close() does not close it. */
++int rtlsdr_open_fd(rtlsdr_dev_t **out_dev, int fd)
++{
++	if (fd < 0)
++		return -EINVAL;
++	return rtlsdr_open_impl(out_dev, 0, fd);
++}
++
++static int rtlsdr_open_impl(rtlsdr_dev_t **out_dev, uint32_t index, int sys_fd)
+ {
+ 	int r;
+ 	int i;
+@@ -1461,6 +1479,9 @@ int rtlsdr_open(rtlsdr_dev_t **out_dev, uint32_t index)
+ 	memset(dev, 0, sizeof(rtlsdr_dev_t));
+ 	memcpy(dev->fir, fir_default, sizeof(fir_default));
+ 
++	if (sys_fd >= 0)
++		libusb_set_option(NULL, LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
++
+ 	r = libusb_init(&dev->ctx);
+ 	if(r < 0){
+ 		free(dev);
+@@ -1469,6 +1490,15 @@ int rtlsdr_open(rtlsdr_dev_t **out_dev, uint32_t index)
+ 
+ 	dev->dev_lost = 1;
+ 
++	if (sys_fd >= 0) {
++		r = libusb_wrap_sys_device(dev->ctx, (intptr_t)sys_fd, &dev->devh);
++		if (r < 0) {
++			fprintf(stderr, "usb_wrap_sys_device error %d\n", r);
++			goto err;
++		}
++		goto opened;
++	}
++
+ 	cnt = libusb_get_device_list(dev->ctx, &list);
+ 
+ 	for (i = 0; i < cnt; i++) {
+@@ -1503,6 +1533,7 @@ int rtlsdr_open(rtlsdr_dev_t **out_dev, uint32_t index)
+ 
+ 	libusb_free_device_list(list, 1);
+ 
++opened:
+ 	if (libusb_kernel_driver_active(dev->devh, 0) == 1) {
+ 		dev->driver_active = 1;
+ 

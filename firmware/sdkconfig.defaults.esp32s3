@@ -1,0 +1,15 @@
+# ESP32-S3 overrides, merged on top of sdkconfig.defaults when the target is esp32s3
+# (`idf.py set-target esp32s3`). The S3 has 2.4 GHz Wi-Fi and Bluetooth LE, but NO 5 GHz Wi-Fi and
+# NO 802.15.4 radio -- so this build captures Wi-Fi (2.4 GHz) and BLE advertising only. The firmware
+# compiles the Zigbee/Thread paths out (CONFIG_SOC_IEEE802154_SUPPORTED is 0 on this chip) and
+# refuses a MODE 802154/ZIGBEE/THREAD command at run time.
+
+# 2.4 GHz only. SNIFFER_BAND_DUAL/5G depend on SOC_WIFI_SUPPORT_5G, which the S3 lacks, so the band
+# choice would fall back to 2G on its own; this makes it explicit and overrides the DUAL line the
+# common sdkconfig.defaults sets for the C5.
+CONFIG_SNIFFER_BAND_2G=y
+CONFIG_SNIFFER_START_CHANNEL=6
+
+# Console/log output stays on UART0 so it never corrupts the PCAP stream on the native USB port.
+# On the ESP32-S3 the default UART0 pins are GPIO43 (TX) and GPIO44 (RX) -- different from the C5's
+# GPIO11/GPIO12 noted in sdkconfig.defaults. The USB-Serial-JTAG port carries only the capture.

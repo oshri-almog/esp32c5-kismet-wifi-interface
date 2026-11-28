@@ -11,12 +11,12 @@ If you have not flashed your boards yet, do that first. The quickest way is the 
 | Boards | Four ESP32-C5 boards on a powered USB hub, seen as `/dev/ttyACM0` to `/dev/ttyACM3` |
 | Native build | Kismet built on the Pi from source at commit `cfe427074`, installed into the home directory without sudo |
 | Seen in Kismet | Wi-Fi on 2.4 and 5 GHz, Zigbee/Thread (802.15.4) and Bluetooth LE advertising, from real boards |
-| Last native runs | 2026-10-02, with the boards on firmware image `01a50bd6` (the start of the merged image's SHA-256): the helper rebuilt and installed without sudo, the project's C, Python and end-to-end tests, four sources at once, four Wi-Fi boards splitting the channels, and 30 minutes of Kismet logging from a Wi-Fi and a BLE board. Later that day, with the current code: `add-to-kismet.sh` brought the patched tree up to date in place, the helper was rebuilt and installed without sudo, the tests passed again, and the latest changes to remote capture ran with the boards, as did four sources at once |
-| Docker | 2026-10-02, the current image: built on the Pi with Compose (78.5 minutes), then run there with the four boards: all 12 checks passed, with Wi-Fi, 802.15.4 and BLE sources, boards named by their by-id links, the helper role with an API key and with logins, and the demo |
+| Last native runs | 2026-10-02, with the boards on firmware image `01a50bd6` (the start of the merged image's SHA-256): the helper rebuilt and installed without sudo, the project's C, Python and end-to-end tests, four sources at once, four Wi-Fi boards splitting the channels, and 30 minutes of Kismet logging from a Wi-Fi and a BLE board. Later that day, with the code as of `v0.1.0`: `add-to-kismet.sh` brought the patched tree up to date in place, the helper was rebuilt and installed without sudo, the tests passed again, and that day's changes to remote capture ran with the boards, as did four sources at once |
+| Docker | 2026-10-02, the image as of `v0.1.0`: built on the Pi with Compose (78.5 minutes), then run there with the four boards: all 12 checks passed, with Wi-Fi, 802.15.4 and BLE sources, boards named by their by-id links, the helper role with an API key and with logins, and the demo |
 
-The first of those runs used the helpers as they were just before the latest changes to remote capture. The later one put those changes on the Pi's boards, with libwebsockets 4.3.5 and Python 3.13.5: both helpers refused a redirect without connecting to where it pointed and sent the port in the `Host` header, the C helper turned on TLS with `--ssl-certificate` alone, the Python remote helper followed its proxy rules and logged a refused login on one line, and an 802.15.4 source received 200 of 200 test frames from another board through each helper. The firmware on the boards differs from a build of the current source only in details its UART0 log shows, such as its version and build time; what it sends over USB is the same.
+The first of those runs used the helpers as they were just before that day's changes to remote capture. The later one put those changes on the Pi's boards, with libwebsockets 4.3.5 and Python 3.13.5: both helpers refused a redirect without connecting to where it pointed and sent the port in the `Host` header, the C helper turned on TLS with `--ssl-certificate` alone, the Python remote helper followed its proxy rules and logged a refused login on one line, and an 802.15.4 source received 200 of 200 test frames from another board through each helper. Those were the helpers as of `v0.1.0`; their changes since, ITS-G5 and the following of a step of the clock, have run with the fake board only. The firmware on the boards is that of `v0.1.0`: it differed from a build of the source of the time only in details its UART0 log shows, such as its version and build time. It has no ITS-G5 mode; for ITS-G5, flash a build of the current source ([Firmware Protocol](Firmware-Protocol#differences-from-older-firmware)).
 
-Not tested: the Raspberry Pi 5, Pis with less than 8 GB, a 32-bit OS, and other operating systems on a Pi, plain Debian included. Four boards did run at once, two on Wi-Fi, one on Zigbee and one on BTLE: for a minute as local sources of Kismet and through the remote helpers, for 10 minutes in one Python remote helper, and in the container. On 2026-10-02 the minute as local sources and a minute in one Python remote helper were run again (in the first local run one board hung on its switch to BLE, see [If something goes wrong](#if-something-goes-wrong); the repeat ran clean), and four Wi-Fi boards ran a 2-minute survey together. Later that day the minute as local sources and the minute in one Python remote helper ran again with the current helpers; that board again hung on its switch to BLE in one local run, and the repeat ran clean.
+Not tested: the Raspberry Pi 5, Pis with less than 8 GB, a 32-bit OS, and other operating systems on a Pi, plain Debian included. Four boards did run at once, two on Wi-Fi, one on Zigbee and one on BTLE: for a minute as local sources of Kismet and through the remote helpers, for 10 minutes in one Python remote helper, and in the container. On 2026-10-02 the minute as local sources and a minute in one Python remote helper were run again (in the first local run one board hung on its switch to BLE, see [If something goes wrong](#if-something-goes-wrong); the repeat ran clean), and four Wi-Fi boards ran a 2-minute survey together. Later that day the minute as local sources and the minute in one Python remote helper ran again with the helpers as of `v0.1.0`; that board again hung on its switch to BLE in one local run, and the repeat ran clean.
 
 ## Which Pi, and how much memory
 
@@ -62,7 +62,7 @@ dpkg --print-architecture
 
 | | Native build | Docker |
 |---|---|---|
-| Tested with real boards | Yes, all three radios | Yes, all three radios, on this Pi, with the current image |
+| Tested with real boards | Yes, all three radios | Yes, all three radios, on this Pi, with the image as of `v0.1.0` |
 | First setup | About 78 minutes of compiling at `-j4`, plus package installs | A pull of about 48 MB (not yet tried on the Pi), or about 80 minutes to build the image yourself |
 | Needs sudo | Only for `apt-get` (and `usermod` if you are not in `dialout`) | For every `docker` command, unless your user is in the `docker` group |
 | A new version of the C helper | A partial rebuild, not all of Kismet: the helper is compiled again, and one Kismet file plus a relink of `kismet` only when the server-side header changed ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)) | Pull the new image; for your own build, rebuild it: about a minute when only the helper changed, because Kismet stays cached |
@@ -241,17 +241,18 @@ Kismet 2026.09.0-cfe427074
 
 The numbers before the dash are the year and month you built it in, so yours may differ; the part after the dash is Kismet's commit.
 
-The second lists the boards the C helper can see, each three times, once per radio. It writes to stderr (hence `2>&1`) and exits with status 2; both are normal. With one idle board on `ttyACM0`:
+The second lists the boards the C helper can see, each four times, once per radio. It writes to stderr (hence `2>&1`) and exits with status 2; both are normal. With one idle board on `ttyACM0`:
 
 ```text
 esp32c5 supported data sources:
     esp32c5-ttyACM0:mode=wifi (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5zigbee-ttyACM0:mode=zigbee (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5btle-ttyACM0:mode=btle (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
+    esp32c5its-ttyACM0:mode=its (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
 ```
 
-- The three lines are alternatives: a board captures with one radio at a time.
-- A board that a running source is already using is left out, all three lines of it.
+- The four lines are alternatives: a board captures with one radio at a time. The `its` line, ITS-G5, needs an ESP32-C5 with current firmware ([ITS-G5 Capture](ITS-G5-Capture)).
+- A board that a running source is already using is left out, all four lines of it.
 - Every Espressif chip on its native USB port has the same USB ID, so another ESP32 board plugged into the Pi shows up here too.
 - With no free board: `esp32c5 - No supported data sources found...`
 
@@ -320,7 +321,7 @@ To keep sources without typing them, put them in `~/kismet-install/etc/kismet_si
 
 The image holds the C helper and a Kismet built from the same Kismet commit with `add-to-kismet.sh` applied. Its `configure` options differ slightly, its programs are stripped of debug information, and it runs Kismet as root inside the container; [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support) lists both `configure` lines. Everything about running it (environment variables, volumes, the web login, Compose) is on [Install with Docker](Install-with-Docker) and [Docker Reference](Docker-Reference). This section covers what is different on a Pi.
 
-> **Note:** The current image was built and tested on this Pi with its four real boards on 2026-10-02 (Wi-Fi, 802.15.4 and BLE sources, boards named by their `/dev/serial/by-id` links, and the helper role feeding a Kismet on the Pi). Those runs went through Compose; the `docker run` command below has the same settings.
+> **Note:** The image as of `v0.1.0` was built and tested on this Pi with its four real boards on 2026-10-02 (Wi-Fi, 802.15.4 and BLE sources, boards named by their `/dev/serial/by-id` links, and the helper role feeding a Kismet on the Pi). Those runs went through Compose; the `docker run` command below has the same settings.
 
 ### Install Docker
 
@@ -419,6 +420,7 @@ For Docker, the `--restart unless-stopped` option above (or `restart: unless-sto
 | `... is already in use by another capture ...` | Another source or program holds that board. A board captures with one radio at a time |
 | `ERROR: c5-wifi: no capture from the board on /dev/ttyACM0 for 15 seconds; is it flashed with the esp32c5 sniffer firmware, and is nothing else holding the port?` | The board sent nothing the helper could use: flash it with this project's firmware, and close any serial monitor on the port. Right after a radio switch, the board may instead have dropped off USB, come back and stopped answering, a known issue whose cause is not established ([Troubleshooting](Troubleshooting#a-board-stops-answering-after-a-radio-switch)). Stop Kismet, then reset the board with esptool, set up as on [Flashing the Firmware](Flashing-the-Firmware#get-esptool): `python -m esptool --chip esp32c5 -p /dev/ttyACM0 read_mac` resets it when it finishes. Or replug it. Kismet opens the source again every 5 seconds, which does not cure it; its error then reads only `IPC connection closed`, so the reason is in Kismet's log |
 | A `wifi` source says `capturing (wifi)`, but its packet count stays at 0 | A board that was last used for 802.15.4 (still in 802.15.4 mode) when it was flashed can come up with its Wi-Fi radio deaf, and nothing reports it (a known firmware issue). Switch the board to BLE and back: run a `btle` source on it until it captures, then the `wifi` source again |
+| Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashes this Kismet version as it starts. Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
 | `Unable to open KismetDB log at ...` and Kismet exits | Start Kismet in a directory you can write to, as in step 11 |
 | `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Harmless; it appears at every start of this Kismet version |
 

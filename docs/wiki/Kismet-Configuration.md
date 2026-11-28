@@ -90,10 +90,10 @@ For a Raspberry Pi with three boards. Change the MACs to your boards' (`ls -l /d
 ```ini
 # ~/kismet-install/etc/kismet_site.conf
 
-# The boards, by their stable names
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=c5-wifi
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=zigbee,name=c5-zigbee
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:05-if00,mode=btle,name=c5-btle
+# The boards, by their stable names; type=esp32c5 opens each without Kismet's probe for its type
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=c5-wifi,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=zigbee,name=c5-zigbee,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:05-if00,mode=btle,name=c5-btle,type=esp32c5
 
 # Logs always go here, wherever Kismet is started; the folder must exist
 log_prefix=/home/you/kismet-logs/
@@ -351,7 +351,7 @@ The log types:
 | `wiglecsv` | `.wiglecsv` | A WiGLE CSV file |
 | `pcapng_ring` | | A ring of pcapng files, for Kismet's ring-buffer feature |
 
-For these boards, a pcapng log holds Wi-Fi as radiotap (link type 127), 802.15.4 as link type 230 (as the helpers hand it to Kismet), and Bluetooth LE as link type 256. Both the kismetdb and the pcapng keep packets Kismet marked as duplicates.
+For these boards, a pcapng log holds Wi-Fi and ITS-G5 as radiotap (link type 127), 802.15.4 as link type 230 (as the helpers hand it to Kismet), and Bluetooth LE as link type 256. Both the kismetdb and the pcapng keep packets Kismet marked as duplicates.
 
 To keep a pcapng next to the kismetdb, in a fixed folder, split into files of at most 1000 MB:
 
@@ -373,15 +373,15 @@ More about the logs:
 
 - The kismetdb is written to disk every 10 s. While it is open, a `-journal` file sits next to it. After a crash or power loss, up to the last 10 s can be missing and the journal stays; `kismetdb_clean -i <file>` tidies it up.
 - `kis_log_packets=false` keeps devices, messages and alerts in the kismetdb but no packets. `kis_log_duplicate_packets=false` leaves out the duplicates.
-- In the kismetdb's `packets` table, `frequency` is 0 for every 802.15.4 and Bluetooth LE packet, whatever the helper sends: this Kismet fills it in for Wi-Fi, not for those two radios. The device records have the right frequency, for example 2402000 kHz for a BLE advertiser and 2450000 kHz for an 802.15.4 device on channel 20.
+- In the kismetdb's `packets` table, `frequency` is 0 for every 802.15.4 and Bluetooth LE packet, whatever the helper sends: this Kismet fills it in for Wi-Fi and ITS-G5, not for those two radios. The device records have the right frequency, for example 2402000 kHz for a BLE advertiser and 2450000 kHz for an 802.15.4 device on channel 20.
 - The stock file sets `kis_log_datasources_rate`, but Kismet reads `kis_log_datasource_rate`. The stock value and the code's default are both 30 s, so this does no harm.
 - To turn a kismetdb into pcapng files after the fact, see [Guide: Exporting to Wireshark](Guide-Exporting-to-Wireshark) and the log tools in [Command-Line Reference](Command-Line-Reference).
 
 ## Filters and names
 
-- Kismet's names for the three radios, used in filters, REST calls and the kismetdb, are `IEEE802.11` (Wi-Fi), `802.15.4` (Zigbee and Thread) and `BTLE` (Bluetooth LE).
+- Kismet's names for the radios, used in filters, REST calls and the kismetdb, are `IEEE802.11` (Wi-Fi), `802.15.4` (Zigbee and Thread) and `BTLE` (Bluetooth LE). ITS-G5 stations are `ITSG5` devices, and by default `IEEE802.11` ones too (next section).
 - `btle_ignore_random=true`, commented out in `kismet_filter.conf`, hides every Bluetooth LE device with a random address from the device list. Their packets are still logged. See [Bluetooth LE Capture](Bluetooth-LE-Capture).
-- Kismet drops a packet as a duplicate when it matches one of the last 1024 packets, and no setting turns that off. The `packet_dedup_size` line in `kismet_memory.conf` is not read by this Kismet. This is why Bluetooth LE device counts look low; see [Bluetooth LE Capture](Bluetooth-LE-Capture).
+- Kismet drops a packet as a duplicate when it matches one of the last 1024 packets, and no setting turns that off. The `packet_dedup_size` line in `kismet_memory.conf` is not read by this Kismet. This is why Bluetooth LE device counts look low; see [Bluetooth LE Capture](Bluetooth-LE-Capture). The window holds the last 1024 packets that were not duplicates, from every source, for as long as Kismet runs: the same frames heard again in one run, from a pcap replayed twice or a test signal played in a loop or in several steps, still count for the source and in the logs, but not again in their devices' counts. Restart Kismet to count them afresh ([Guide: Cabled RF Test](Guide-Cabled-RF-Test#7-what-success-looks-like)).
 
 ### Logging only your own devices
 
@@ -397,11 +397,80 @@ kis_log_packet_filter=IEEE802.11,any,12:34:56:78:9A:BC,pass
 
 - Device filters: `kis_log_device_filter=<radio>,<MAC, MAC/mask or *>,<pass|block>`.
 - Packet filters: `kis_log_packet_filter=<radio>,<source|destination|network|other|any>,<MAC>,<pass|block>`.
-- The radio names are `IEEE802.11`, `802.15.4` and `BTLE`.
+- The radio names are `IEEE802.11`, `802.15.4`, `BTLE` and `ITSG5`.
 - An 802.15.4 short address is written as Kismet shows it, such as `10:01`.
+- A V2X station is an `ITSG5` device and, unless `itsg5_hide_dot11=true`, an `IEEE802.11` one as well: filter it under both. Its packets are `IEEE802.11`'s or `ITSG5`'s as the next section says. The ITSG5 filters have not been tried.
 - They filter what goes into the kismetdb only: not the pcapng log, and not what the web UI shows while Kismet runs. Kismet still tracks the blocked devices.
 
 These lines were checked with simulated boards on all three radios, against a Kismet built from this project's commit.
+
+## ITS-G5 (V2X)
+
+A Kismet built with this project's current `add-to-kismet.sh`, or the Docker image built from the current files, has a phy of its own for ITS-G5, `ITSG5`, which decodes the V2X frames of a board in ITS-G5 mode, or of a pcap, into a device per station ([ITS-G5 Capture](ITS-G5-Capture)). Five settings in `kismet_site.conf` concern it:
+
+| Setting | Stock value | Meaning |
+|---|---|---|
+| `itsg5_hide_dot11` | `false` | `false`: the IEEE802.11 phy also keeps a Wi-Fi Client device of each V2X station, and the packets count, and go into the kismetdb, as IEEE802.11's, tagged `ITSG5`. `true`: the ITSG5 phy takes the frames from the IEEE802.11 phy, so each station is a V2X device only and its packets are ITSG5's. Frames that are not GeoNetworking stay IEEE802.11's either way. |
+| `dot11_ap_only_survey` | `false` | Kismet's own: the IEEE802.11 phy keeps access points only. With it `true`, the ITSG5 phy acts as if `itsg5_hide_dot11=true`, since the IEEE802.11 phy would keep none of the stations and filter their frames out. |
+| `itsg5_log_data` | `true` | An `ITSG5` row in the kismetdb's `data` table for every ITS-G5 packet, with the fields decoded from it as JSON. These rows take nearly twice the space of the frames themselves; `false` leaves them out, and the packets are still logged. It also decides the `ITSG5NGV` rows of the NGV detector. |
+| `itsg5_ngv_detect` | `true` | The 802.11bd (NGV) detector's side in Kismet: each frame with a bad FCS that a source passes on from an ITS-G5 frequency is counted and checked for an NGV PPDU ([ITS-G5 Capture](ITS-G5-Capture#the-ngv-detector-experimental)). Only a source with `ngv=on` or `ngv=all` passes such frames on, or a pcap that holds them. Each one is a `packets` row in the kismetdb, up to 50 a second for each board, about 4.3 million rows a day; each NGV PPDU adds an `ITSG5NGV` `data` row too, so up to about 100 rows a second (8.6 million a day) when most of them match. Keep `ngv=all` for short runs. `false` leaves them to the IEEE802.11 phy, as before, and `/phy/ITSG5/ngv_activity.json` stays `[]`. It does not touch the Duration/ID rule for Release 2 stations, which always applies. |
+| `itsg5_ngv_alert` | `true` | The `NGVACTIVITY` alert, raised once for each source and frequency in a Kismet run, at its first NGV PPDU, or at a later one when the alert's rate limit (below) held the first back. `false` keeps it off; so does `itsg5_ngv_detect=false`. |
+
+For example, to have each V2X station once, under ITSG5 only:
+
+```ini
+itsg5_hide_dot11=true
+```
+
+Kismet says at start which way it went, with one of these lines:
+
+| Line | Meaning |
+|---|---|
+| `ITS-G5 (V2X) frames are taken from the IEEE802.11 phy (itsg5_hide_dot11): their stations are V2X devices only, and their packets are logged as ITSG5` | `itsg5_hide_dot11=true` |
+| `ITS-G5 (V2X) frames are taken from the IEEE802.11 phy, as with itsg5_hide_dot11=true: with dot11_ap_only_survey=true dot11 keeps no stations, and would filter their frames out` | `dot11_ap_only_survey=true` |
+| `ITS-G5 (V2X) packets get no ITSG5 data record in kismetdb (itsg5_log_data)` | `itsg5_log_data=false` |
+| `Frames with a bad FCS are not looked at for 802.11bd (NGV) PPDUs (itsg5_ngv_detect)` | `itsg5_ngv_detect=false` |
+
+Nothing is said for the stock values. Each of the first three settings was run end to end with the fake board, and `itsg5_hide_dot11` both ways with recorded captures too. `tests/kismet_e2e.sh` checks `itsg5_log_data=false`, `dot11_ap_only_survey=true` and `itsg5_hide_dot11=true` in a kismetdb of its own ([Development and Testing](Development-and-Testing#testskismet_e2esh-the-c-helper)), and `itsg5_ngv_detect=false` and `itsg5_ngv_alert=false` in a replay of the NGV test vectors: with the first, its message, no NGV activity record, no alert and no device; with the second, the same counts as with the alert on, and no alert.
+
+**The `NGVACTIVITY` alert's rate.** Kismet limits each alert to a rate. When `kismet.conf` and its includes have no `alert=NGVACTIVITY,...` line, the ITSG5 phy gives this one 15 a minute, in bursts of up to 15 a second, instead of Kismet's default of 10 a minute and 1 a second, which would hold back the alert of a second source, or of the other half of a 20 MHz packet, heard in the same second. An alert held back is not lost: the phy raises it at that source and frequency's next NGV PPDU. A line of your own wins, such as the one below; `tests/kismet_e2e.sh` sets `alert=NGVACTIVITY,10/min,1/sec` and checks that one alert of two comes at first, and the other at a later match:
+
+```ini
+alert=NGVACTIVITY,5/min,1/sec
+```
+
+- **Where a device is.** A V2X device's location, and every ITS-G5 packet's `lat` and `lon` in the kismetdb, are where the receiver was, from Kismet's GPS, as for any device. The position the station reports is in its `itsg5.device` record, and as `reported_lat` and `reported_lon` in the `data` rows. A tool that reads the packets' positions as the receiver's stays right.
+- **The Docker image's `kismet_site.conf`** explains `itsg5_hide_dot11`, `itsg5_log_data`, `itsg5_ngv_detect` and `itsg5_ngv_alert` in comments, with their stock values commented out, what `dot11_ap_only_survey` does to them, and how to turn the NGV detector on.
+
+## Aircraft and radiosondes
+
+A Kismet built with this project's current `add-to-kismet.sh`, or the Docker image built from the current files, takes the Android app's UAT 978 MHz records into Kismet's ADSB phy, through an extension of it, and its radiosonde records into a phy of their own, `RADIOSONDE` ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)). Four settings in `kismet_site.conf` concern them:
+
+| Setting | Stock value | Meaning |
+|---|---|---|
+| `adsb_ext_max_devices` | `4096` | No new aircraft from UAT records once the ADSB phy has this many devices, 1090 MHz ones included; their records are counted as `rejected_capped` in `/phy/ADSB/ext/status.json`. Checked before the address is looked up in the ICAO database, which keeps every address it was asked for. Aircraft Kismet has already go on being updated, and the 1090 MHz path is not capped. `0`: no cap. It needs Kismet's per-phy device views (`track_device_phy_views=true`, Kismet's default). |
+| `radiosonde_location` | `target` | Where a radiosonde's device is, `target` or `receiver`, in any case. `target`: where the sonde says it is, never where the receiver was; a sonde with no fix has no location. `receiver`: where the receiver (the phone) was when it heard the sonde, as the ITSG5 phy places a V2X station. Either way the device's `radiosonde.device` record has both positions. The default is a placeholder: which of the two it should be has not been decided ([Where a sonde is](Aircraft-and-Radiosondes#where-a-sonde-is-radiosonde_location)). |
+| `radiosonde_max_devices` | `1024` | No new radiosondes once the RADIOSONDE phy has this many devices; their records are counted as `rejected_capped` in `/phy/RADIOSONDE/status.json`. `0`: no cap. It needs the per-phy device views too. |
+| `radiosonde_track_interval` | `10` | Seconds, 0 to 3600, between the points of a sonde's track, which keeps the last 60. `0` keeps a point of every record with a position. |
+
+For example, to place radiosondes where they were heard from, as V2X stations are:
+
+```ini
+radiosonde_location=receiver
+```
+
+Kismet says at start what is in force, whether set or not:
+
+| Line | Meaning |
+|---|---|
+| `ADS-B: aircraft heard other ways than 1090 MHz are taken from JSON records of type "uat978" (UAT 978 MHz) into the same ADS-B devices, by ICAO address; other addresses get devices of their own, never looked up in the ICAO database; at most 4096 ADSB devices before new aircraft are refused (adsb_ext_max_devices)` | The extension is in, with its cap; `no cap on new aircraft` for `0`, or with the per-phy views off |
+| `RADIOSONDE: radiosondes from the Android app's "RADIOSONDE" records; a sonde's device is where it says it is (radiosonde_location=target), up to 1024 sondes (radiosonde_max_devices), a track point every 10 s at most (radiosonde_track_interval)` | The phy is in; `where it was heard from (radiosonde_location=receiver)` in receiver mode |
+| `RADIOSONDE: radiosonde_location=<value> is not target or receiver; target is used` | Any other value |
+| `RADIOSONDE: radiosonde_max_devices=<value> is not a whole number from 0 to 4294967295; 1024 is used` | Not a whole number; likewise for `radiosonde_track_interval`, from 0 to 3600 |
+| `adsb_ext_max_devices is not a number, using 4096` | Not a number |
+| `ADS-B: the ADSB phy has 4096 devices (adsb_ext_max_devices): records of new aircraft are refused`, `RADIOSONDE: 1024 radiosondes are tracked (radiosonde_max_devices): the records of new ones are refused` | A cap was reached; said at most once a minute |
+
+`adsb_ext_max_devices=20`, `radiosonde_location=receiver`, `radiosonde_max_devices=100`, `radiosonde_track_interval=0` and a `radiosonde_location` of another value were each run end to end in `tests/sdr_e2e.sh` ([Development and Testing](Development-and-Testing#the-aircraft-and-radiosonde-tests)); `0` for either cap, and the per-phy views off, have not been tried. The caps compare with the phy's device count while records come in, so a few more devices than the cap can get in. The Docker image's `kismet_site.conf` does not mention these settings: their stock values apply until you add a line.
 
 ## The Docker image's configuration
 
@@ -462,7 +531,7 @@ These lines at start tell you which settings are in force:
 |---|---|
 | A second value of a setting in the stock files | The first one wins. Use `kismet_site.conf`. |
 | `yes`, `no`, `1`, `0` as true or false | Ignored: the default applies |
-| `channel=6` in a source definition | Adds 6 to the hop list; the source still hops. Add `channel_hop=false` to stay. |
+| `channel=6` in a source definition | Adds 6 to the hop list; the source still hops. Add `channel_hop=false` to stay. (An ITS-G5 source is the exception: it offers Kismet only its `channel=`, and stays there.) |
 | `channel_hoprate=` on a source that is not split with another | Ignored: the global `channel_hop_speed` applies |
 | `--device-timeout` on the command line | Listed in `--help`, but does nothing. Use `tracker_device_timeout`. |
 | `duration` of an API key | Ignored: keys never expire |
@@ -473,6 +542,8 @@ These lines at start tell you which settings are in force:
 
 - [Source Definitions](Source-Definitions): every form of a source and its options.
 - [Channel Control](Channel-Control): hopping, locking and changing channels.
+- [ITS-G5 Capture](ITS-G5-Capture): what the ITSG5 phy shows, and its kismetdb records.
+- [Aircraft and Radiosondes](Aircraft-and-Radiosondes): the Android app's UAT and radiosonde records in Kismet.
 - [Remote Capture](Remote-Capture): helpers on other machines, over the websocket or legacy TCP.
 - [Docker Reference](Docker-Reference): the image's roles, variables, volumes and ports.
 - [Guide: Running as a Service](Guide-Running-as-a-Service): Kismet under systemd.

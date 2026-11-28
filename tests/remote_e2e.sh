@@ -21,7 +21,12 @@
 # 802.15.4 as esp32c5zigbee-<port>, with the board rebooting in place (its port stays open, as the real
 # board's does); BTLE, with the login from KISMET_CAP_USER and KISMET_CAP_PASSWORD, a channel set to 38
 # that Kismet shows as 37, and one to 40, which the helper refuses as the C helper does (HTTP 200, the
-# source going on on 37, the refusal in Kismet's log);
+# source going on on 37, the refusal in Kismet's log); ITS-G5 as esp32c5its-<port>, from a board that
+# boots in Wi-Fi: 180 alone offered and the board tuned to nothing else, told 180 with START and not
+# again for Kismet's hops, the stations decoded by the ITSG5 phy (patched in by add-to-kismet.sh), the
+# uuid's mode digit 4; ITS-G5 with --ngv on, the NGV (802.11bd) detector: START asking for it, the board's
+# stats a message, NGV PPDUs matched among its FCS-failed frames and the station with Duration/ID 2 NGV capable;
+# ngv=on on firmware without the detector, said once as an error, and capturing all the same;
 # BTLE from older firmware, with the API key from KISMET_CAP_APIKEY, through a proxy that logs each request
 # (--connect localhost:<proxy>): the key has to go in the KISMET cookie, and no request line may hold it,
 # as a proxy's access log keeps those; frames whose payload holds the whole restart signature; a
@@ -414,6 +419,107 @@ said btle "fake-btle cannot tune to channel 40 in btle mode" &&
 check "... the helper says so too, and keeps its one connection until it is stopped" $?
 stopped_clean btle INT
 
+echo "== ITS-G5 as esp32c5its-<port>: the board boots in Wi-Fi and reboots; Kismet is offered channel 180 alone"
+# The fake board's two stations on 180 (tools/fake_board.py), as the ITSG5 phy keys them: by the transmitter's
+# MAC. Kismet's devices of every source are looked at, as only this case sends ITS-G5
+PORT=$WORK/port-its
+start_fake its "$PORT" WIFI
+start_helper its $(ws) --source "esp32c5its-$TTY:name=fake-its"
+sleep 25
+snapshot its
+stop_helper TERM
+stop_fake
+report its its
+faked its "MODE its: rebooting" && faked its "rebooted in its mode, the port stayed open"
+check "the name asks for ITS-G5, and the board reboots in place" $?
+said its "fake-its capturing (its)"; check "the helper says it is capturing ITS-G5" $?
+has its its 's.get("kismet.datasource.running") == 1'; check "its source running" $?
+has its its "s.get('kismet.datasource.interface') == 'esp32c5its-$TTY'"; check "interface esp32c5its-$TTY" $?
+has its its 's.get("kismet.datasource.channel") == "180" and s.get("kismet.datasource.channels") == ["180"]'
+check "on 180, the control channel, the only one offered" $?
+# Kismet hops the one channel, and the helper does not tell the board again what it was told: START's
+# line, and one more at most, a hop that came between the reboot and START
+n=$(grep -c "^\[fake\] CHANNELS 180:" "$WORK/fake-its.log")
+echo "   the board took CHANNELS 180 $n time(s)"
+! grep -o "CHANNELS [0-9,-]*:" "$WORK/fake-its.log" | grep -qv "^CHANNELS 180:$" && [ "$n" -ge 1 ] && [ "$n" -le 2 ]
+check "the board was only ever tuned to 180, and told it once or twice, not for each of Kismet's hops" $?
+grep -B1 -m1 "^\[fake\] START answered" "$WORK/fake-its.log" | head -1 | grep -q "^\[fake\] CHANNELS 180: scanning"
+check "... and START told it 180" $?
+has its its '"ITSG5" in {d.get("kismet.device.base.phyname") for d in alldev}'; check "decoded by the ITSG5 phy" $?
+has its its '{"02:1A:2B:3C:4D:5E", "FE:38:4C:E0:B8:90"} <= {d.get("kismet.device.base.macaddr") for d in alldev
+    if d.get("kismet.device.base.phyname") == "ITSG5"}'
+check "both stations on 180 are ITSG5 devices, by their MAC" $?
+ITS_UUID=$(uuid_of its "/dev/$TTY")
+case "$ITS_UUID" in E5C50004-0000-0000-0000-*) has its its "uuid == '$ITS_UUID'" ;; *) false ;; esac
+check "uuid $ITS_UUID, E5C50004-..., the mode digit 4 (test_kismet_v3 holds the two helpers to the same)" $?
+stopped_clean its TERM
+
+# The NGV (802.11bd) detector, as tests/kismet_e2e.sh has it for the C helper: the fake board's FCS-failed NGV
+# PPDUs counted and matched by the ITSG5 phy (/phy/ITSG5/ngv_activity.json, a record per source and frequency), and
+# its station whose frames carry Duration/ID 2 NGV capable
+ngv_snapshot() {  # ngv_snapshot CASE
+    api /phy/ITSG5/ngv_activity.json > "$WORK/ngv-$1.json"
+    api /devices/views/phy-ITSG5/devices.json '{"fields": ["kismet.device.base.macaddr", "itsg5.device"]}' \
+        > "$WORK/itsdev-$1.json"
+}
+
+ngv_has() {  # ngv_has CASE SOURCE PYTHON-EXPRESSION   r: the source's record on 5900 MHz; dev: itsg5.device by MAC
+    python3 -c '
+import json, sys
+def load(path):
+    try:
+        return json.load(open(path))
+    except (OSError, ValueError):
+        return None
+raw = load(sys.argv[1])
+mine = [{k.replace("itsg5.ngv.", ""): v for k, v in x.items()} for x in (raw if isinstance(raw, list) else [])]
+mine = [x for x in mine if x.get("datasource_name") == "fake-" + sys.argv[3]]
+r = next((x for x in mine if x.get("frequency") == 5900000), {})
+dev = {d.get("kismet.device.base.macaddr"): {k.replace("itsg5.device.", ""): v for k, v in (d.get("itsg5.device") or {}).items()}
+       for d in load(sys.argv[2]) or []}
+print("   fake-%s NGV activity: %s" % (sys.argv[3], [{k: x.get(k) for k in ("frequency", "fcs_failed", "candidates", "matches",
+      "strict_matches")} for x in mine] if isinstance(raw, list) else repr(raw)))
+sys.exit(0 if eval(sys.argv[4]) else 1)
+' "$WORK/ngv-$1.json" "$WORK/itsdev-$1.json" "$2" "$3"
+}
+
+echo "== ITS-G5 with --ngv on (the NGV detector), then ngv=on on firmware without it"
+PORT=$WORK/port-ngv
+start_fake ngv "$PORT" ITS
+# --ngv: the default of an ITS-G5 source without ngv=
+start_helper ngv $(ws) --ngv on --source "esp32c5its-$TTY:name=fake-ngv"
+sleep 22
+ngv_snapshot ngv
+stop_helper TERM
+stop_fake
+faked ngv "START answered, NGV CAND"; check "--ngv on: START asked the board for the detector (NGV=CAND)" $?
+said ngv "fake-ngv capturing (its, NGV detector on)"; check "the helper says the detector is on" $?
+said ngv "fake-ngv: NGV detector on: the board heard"; check "the board's stats reach Kismet as a message" $?
+grep -qF "fake-ngv: NGV detector on: the board heard" "$KLOG"; check "... which Kismet logs" $?
+ngv_has ngv ngv 'r.get("matches", 0) >= 3 and r.get("strict_matches") == r.get("matches") and r.get("fcs_failed") == r.get("candidates") and r.get("candidates", 0) >= r.get("matches", 0) + 1 and (r.get("short"), r.get("other_rate"), r.get("bad_length")) == (0, 0, 0)'
+check "the ITSG5 phy matched NGV PPDUs among the FCS-failed frames, on 5900 MHz" $?
+ngv_has ngv ngv 'dev.get("FE:38:4C:E0:B8:90", {}).get("ngv_capable") == 1 and dev.get("02:1A:2B:3C:4D:5E", {}).get("ngv_capable") == 0'
+check "the station sending Duration/ID 2 is NGV capable, the one sending 0 is not" $?
+stopped_clean ngv TERM
+
+PORT=$WORK/port-ngvold
+start_fake ngvold "$PORT" ITS --lacks NGV
+start_helper ngvold $(ws) --source "esp32c5its-$TTY:name=fake-ngvold,ngv=on"
+sleep 12
+ngv_snapshot ngvold
+snapshot ngvold
+stop_helper TERM
+stop_fake
+OLDFW="fake-ngvold: the board's firmware has no NGV (802.11bd) detector, so ngv=on does nothing: flash the current sniffer firmware"
+[ "$(grep -cF "$OLDFW" "$WORK/helper-ngvold.log")" -eq 1 ]; check "on firmware without the detector the helper says so once" $?
+grep -F "$OLDFW" "$KLOG" | grep -q "ERROR"; check "... and Kismet logs it as an error" $?
+said ngvold "fake-ngvold capturing (its)"; check "... and the capture goes on" $?
+has ngvold ngvold 's.get("kismet.datasource.running") == 1 and s.get("kismet.datasource.num_packets", 0) > 0'
+check "the source runs, packets coming" $?
+# The endpoint answered with a list (no 404 or error page) that holds nothing of this source
+ngv_has ngvold ngvold 'isinstance(raw, list) and not mine'; check "no NGV activity from it" $?
+stopped_clean ngvold TERM
+
 echo "== BTLE from older firmware (no CRC flags, CRC zeroed), the API key from KISMET_CAP_APIKEY, through a proxy"
 # A Kismet that has not seen the fake's advertiser: it drops a frame it has had before, from any source,
 # as a duplicate, so the one BTLE case before would leave nothing for this one to prove
@@ -505,7 +611,7 @@ stop_pid TERM "$H3PID"; H3CODE=$PCODE; H3PID=
 KLINES=$(wc -l < "$KLOG")
 # kismet_cap_esp32c5 as a source of Kismet's own, once: retry=false, or Kismet would keep starting it
 code=$(curl -s -o "$WORK/c-helper.txt" -w '%{http_code}' -u "$USER_PASS" \
-    --data-urlencode "json={\"definition\": \"esp32c5-$TTY:name=fake-c,retry=false\"}" "$API/datasource/add_source.cmd")
+    --data-urlencode "json={\"definition\": \"esp32c5-$TTY:name=fake-c,retry=false,type=esp32c5\"}" "$API/datasource/add_source.cmd")
 sleep 2
 # refused at startup, so it ends at once; if it did not, the time limit fails it (exit 124) instead of the run
 # waiting for it for ever

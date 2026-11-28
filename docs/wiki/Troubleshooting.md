@@ -19,7 +19,7 @@ The Linux commands on this page are written for the home-directory install used 
 
    Each board shows up with its MAC. On Linux, `--list` in both helpers leaves out a board that a source is using; the Python remote helper names it in a line `Left out, in use by another capture: <port>`. On Windows every board is listed. `kismet_cap_esp32c5 --list` writes to stderr, so add `2>&1` when you pipe it (for example into `grep`) or send it to a file.
 
-2. **What does Kismet say about the source?** A working local source logs `<name> capturing (wifi)` (or `zigbee`, `btle`). Kismet puts a remote source's name in front of its messages, so a remote source, from either helper, shows `<source name> - <name> capturing (wifi)`, and the Python remote helper's own log shows `<name> capturing (wifi)`. A failing one shows its reason in the **Data Sources** panel and in Kismet's log. For a local source the reason is followed by `Kismet will attempt to re-open the source in 5 seconds`. For a remote source Kismet instead waits for the helper to reconnect: `Remote sources are not locally reconnected; waiting for the remote source to reconnect to resume capture.` When a local source's helper gives up by itself, as after [15 seconds without a capture](#no-capture-from-the-board-on-devttyacm0-for-15-seconds), the source's error reads only `IPC connection closed`, and the reason is the `ERROR:` line just before it in Kismet's log. The tests read the sources' state through Kismet's REST API; the web UI was not checked in a browser.
+2. **What does Kismet say about the source?** A working local source logs `<name> capturing (wifi)` (or `zigbee`, `btle`, `its`). Kismet puts a remote source's name in front of its messages, so a remote source, from either helper, shows `<source name> - <name> capturing (wifi)`, and the Python remote helper's own log shows `<name> capturing (wifi)`. A failing one shows its reason in the **Data Sources** panel and in Kismet's log. For a local source the reason is followed by `Kismet will attempt to re-open the source in 5 seconds`. For a remote source Kismet instead waits for the helper to reconnect: `Remote sources are not locally reconnected; waiting for the remote source to reconnect to resume capture.` When a local source's helper gives up by itself, as after [15 seconds without a capture](#no-capture-from-the-board-on-devttyacm0-for-15-seconds), the source's error reads only `IPC connection closed`, and the reason is the `ERROR:` line just before it in Kismet's log. The tests read the sources' state through Kismet's REST API; the web UI was not checked in a browser.
 
 3. **Find the stage where it stops:**
 
@@ -130,6 +130,23 @@ A source defined with `type=esp32c5` at start (with `-c`) makes Kismet stop with
 
 **Fix.** Run `make install` in the Kismet tree after building it, so the helper lands next to `kismet`: for example `ls ~/kismet-install/bin/kismet_cap_esp32c5`. If you set `helper_binary_path=` in `kismet_site.conf`, change it to `helper_binary_path+=`, which adds a directory instead of replacing Kismet's. See [Kismet Configuration](Kismet-Configuration).
 
+### Kismet crashes as it starts, just after "Found type 'esp32c5'"
+
+**Symptom.** Kismet, started with an esp32c5 source that has no `type=`, ends a moment after it starts, with a segmentation fault (signal 11). Its last lines are of this kind, the last one from the helper:
+
+```text
+INFO: Probing interface 'esp32c5-ttyACM0' to find datasource type
+...
+INFO: Found type 'esp32c5' for 'esp32c5-ttyACM0:mode=wifi,name=c5-wifi'
+FATAL: Remote side closed read pipe
+```
+
+Started again, it runs.
+
+**Cause.** A race in Kismet at `cfe427074`, fixed upstream since: once a helper says a definition is its own, Kismet cancels the other helpers' probes, and can read a connection another thread has just closed. In the project's tests it happened about once in 15 to 120 starts without `type=` ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)).
+
+**Fix.** Start Kismet again. For sources in `kismet_site.conf`, or Kismet run as a service, add `type=esp32c5` to each definition, as this wiki's `source=` lines have it: Kismet then opens the source without the probe. The Docker image does so for the boards it finds.
+
 ### Docker: a capture helper crashes with signal 11
 
 The image needs no added capability: `kismet_cap_esp32c5` drops every capability it has as soon as it starts, and needs none. On the test Raspberry Pi the `kismet` service captured from four boards with Docker's default capabilities. The crash below concerns Kismet's other capture helpers, or an image built before this change.
@@ -166,7 +183,7 @@ When a board is there but the container may not use it, the log shows the hint u
 - **The boards were plugged in after the container started.** They get their device nodes within a second, but they are not added as sources. Add them from the web UI's Data Sources panel, or restart the container. At start, the `kismet` role waits up to `ESP32C5_WAIT` seconds (30 by default) for a board.
 - **The demo image**, with its fake board running, does not look for boards. Use the `kismet` image, or list them in `KISMET_SOURCES` with `docker run -e KISMET_SOURCES=...`; the Compose `demo` service does not pass that variable.
 
-On the test Raspberry Pi, with four real boards and the current image, the `kismet` service found and captured from all four, and a plain `docker run` without the device rules printed the hint above, one pair of lines per board.
+On the test Raspberry Pi, with four real boards and the image as of `v0.1.0`, the `kismet` service found and captured from all four, and a plain `docker run` without the device rules printed the hint above, one pair of lines per board.
 
 ## The source opens but never captures
 
@@ -190,7 +207,7 @@ Likely reasons, most likely first:
 2. The board is latched in its ROM download mode after flashing. The sibling project's web flasher page reports this on two of the three boards it was developed against; it is a quirk of the board, not of the firmware.
 3. Another program talks to the port without taking the helpers' lock, such as a serial terminal.
 4. On Windows, the board is wedged ([error 31](#windows-error-31-a-device-attached-to-the-system-is-not-functioning)).
-5. The firmware is an older sibling build that lacks the radio asked for; the log then also shows `lost sync (the board sends link type 127, not 256)` or similar.
+5. The firmware is an older sibling build that lacks the radio asked for; the log then also shows `lost sync (the board sends link type 127, not 256)` or similar. For an ITS-G5 source the reason itself says so instead: see [An ITS-G5 source never captures](#an-its-g5-source-never-captures-its-firmware-has-no-v2x-its-g5-mode).
 6. In the first hardware run, all four boards came with the sibling project's 1.2.0 build (app version `5cdab32-dirty`). Two of them streamed Wi-Fi but did not answer `START` within 3 s in the flashing script's check. The cause was not found. After this project's firmware was flashed (an earlier build than the current one), all four worked.
 7. The board hung in a radio switch: it dropped off USB for a moment, came back, and then never answered. Kismet's re-opens do not cure it; resetting the board does ([A board stops answering after a radio switch](#a-board-stops-answering-after-a-radio-switch)).
 
@@ -231,6 +248,8 @@ python -m esptool --chip esp32c5 -p /dev/ttyACM0 read_mac
 
 **Fix.** Switch the board to Bluetooth LE and back. Open a Bluetooth LE source on it (`esp32c5btle-ttyACM0`) until it logs "capturing", close it, and open the Wi-Fi source again; or send `MODE BLE`, then `MODE WIFI`, from a serial terminal. That cured the deaf board in the tests; an esptool reset did not. The firmware's notes say that removing power also clears it, which these tests did not try. To avoid it, put the board on Wi-Fi before you flash it: run a Wi-Fi source on it, or send `MODE WIFI`. See [Flashing the Firmware](Flashing-the-Firmware).
 
+A board that ran ITS-G5 might come back the same way: the firmware hands the PHY back to Wi-Fi before it reboots, but whether Wi-Fi then works has not been tried on a board. If a Wi-Fi source on such a board counts no packets, try the same cure.
+
 ### Windows: error 31, "A device attached to the system is not functioning"
 
 **Symptom.** esptool fails with:
@@ -256,12 +275,86 @@ The helpers read the board's stream record by record, and resynchronise by thems
 |---|---|
 | `<name>: lost sync (the board restarted the stream)` | The board rebooted (a radio switch) or answered another `START`. Normal once after a switch or a reconnect. |
 | `<name>: lost sync (the board sends link type 127, not 283)` | The board is still on another radio; the helper asks again. If it never ends, the firmware lacks that radio: flash the current firmware. |
+| `<name>: lost sync (the board sends link type 127, not 147); its firmware has no V2X (ITS-G5) mode: flash the current sniffer firmware, on an ESP32-C5 (an ESP32-S3 has no 5 GHz radio)` | An ITS-G5 source on a board that did not switch: see [the next section](#an-its-g5-source-never-captures-its-firmware-has-no-v2x-its-g5-mode) |
 | `<name>: lost sync (bad PCAP global header)` | The stream's header did not look right |
 | `<name>: lost sync (damaged PCAP record)` | A record's header did not look right |
 | `<name>: <n> 802.15.4 frames with a malformed TAP header dropped` | Said at the first and every 1000th |
 | `<name>: <n> BTLE records of impossible length dropped` | Said at the first and every 1000th |
 
 The board only ever sends whole records, so frequent "bad header" or "damaged record" messages mean bytes are lost or mangled between the board and the helper. Check the cable and the hub, and make sure no other program has the port open. This follows from how the firmware sends its records; the tests never saw it happen with a real board, only with the fake board's deliberately damaged records.
+
+### An ITS-G5 source never captures: "its firmware has no V2X (ITS-G5) mode"
+
+**Symptom.** An ITS-G5 source (`esp32c5its-...`, or `mode=its`) never says `capturing (its)`. Kismet's messages show, once per attempt:
+
+```text
+v2x: lost sync (the board sends link type 127, not 147); its firmware has no V2X (ITS-G5) mode: flash the current sniffer firmware, on an ESP32-C5 (an ESP32-S3 has no 5 GHz radio)
+```
+
+and after 15 s the helper gives up with:
+
+```text
+v2x: no capture from the board on /dev/ttyACM0 for 15 seconds: it answers in link type 127, not 147; its firmware has no V2X (ITS-G5) mode: flash the current sniffer firmware, on an ESP32-C5 (an ESP32-S3 has no 5 GHz radio)
+```
+
+The Android app shows the same words on the board's card, and names the board by its MAC in the second line. A board left on Bluetooth LE or 802.15.4 says 256 or 283 in place of 127.
+
+**Cause.** The helper sent `MODE ITS`, and the board went on sending in the link type of the radio it was on, Wi-Fi's 127 as a rule, instead of ITS-G5's 147. Either:
+
+- the firmware is from before ITS-G5 mode, such as this project's `v0.1.0` or the sibling project's: it logs `unknown mode 'ITS'` on UART0 and ignores the command; or
+- the board is an ESP32-S3, which has no 5 GHz radio: its firmware logs `ITS-G5 (802.11p) is not supported on this chip; it has no 5 GHz radio` and stays on its radio. An S3 cannot receive ITS-G5 with any firmware.
+
+The helpers tell this apart from a board that only lags behind by the link type of its own: a Wi-Fi stream can never pass for ITS-G5. Kismet re-opens a local source every 5 s and the cycle repeats; a remote helper connects again.
+
+**Fix.** On an ESP32-C5, flash firmware built from the current `firmware/` ([Flashing the Firmware](Flashing-the-Firmware)), or the firmware the Android app bundles. On an ESP32-S3, use the board for Wi-Fi or Bluetooth LE, and an ESP32-C5 for ITS-G5. The fake board shows the same messages with `--lacks ITS`. See [ITS-G5 Capture](ITS-G5-Capture).
+
+### An ITS-G5 source captures, but no V2X devices appear
+
+**Causes and fixes.**
+
+- **There is no ITS-G5 traffic.** Outside Europe's equipped roads there usually is none; see [ITS-G5 Capture](ITS-G5-Capture#what-it-receives-and-what-it-cannot). The project's own test site has none, so reception has not been shown on hardware at all yet ([Limits](ITS-G5-Capture#limits)).
+- **Kismet has no ITSG5 phy.** Kismet's start-up log should list `Registered PHY handler 'ITSG5'`. Without it, Kismet was built with an earlier `add-to-kismet.sh`, or from an older image, and shows the stations, if at all, as Wi-Fi Clients. Rebuild it ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)).
+- **The source is off the control channel.** Nearly all the traffic is on 180. A `channel=` or `channels=` in the definition moves the source elsewhere ([Channel Control](Channel-Control#its-g5-one-channel-by-default)).
+- **The frames are not GeoNetworking**, such as US DSRC's: the ITSG5 phy leaves them to the IEEE802.11 phy, where they show as Wi-Fi devices with no channel, frequency, signal or location; their packets in the kismetdb have them ([ITS-G5 Capture](ITS-G5-Capture#devices)).
+- **The devices are there, under the V2X tab's window.** The tab shows the stations heard in the last 10 minutes by Kismet's clock, and its map only stations that reported a position. When none were heard in that time, as with a pcap replayed with its own times, it shows those of the 10 minutes up to the last one heard, dimmed on the map, and says when that was. A remote source that keeps its own times (`timestamp=false`, or Kismet's `override_remote_timestamp=false`), with a clock behind Kismet's, makes its stations drop out sooner. Otherwise a remote source's packets take Kismet's time. A board plugged into the Kismet machine is given that machine's time at its source's `START`, when the helper opens it or gets back in step with it, and runs on from there by its own clock. When that machine's clock is set later, such as a Raspberry Pi's without a real-time clock that gets its time from NTP or GPS after Kismet started, the helper moves the board's packet times by the same step; the helpers of `v0.1.0` leave them off by the step until the source is opened again or Kismet restarted. The board's clock can also drift by up to about a second a day while the source stays open; opening the source again sets it ([How It Works](How-It-Works#the-boards-clock)). The device list shows them all.
+
+### The NGV detector: "the board's firmware has no NGV (802.11bd) detector"
+
+**Symptom.** An ITS-G5 source with `ngv=on` or `ngv=all` captures, says `<name> capturing (its)` rather than `<name> capturing (its, NGV detector on)`, and Kismet's messages show, once, as an error:
+
+```text
+v2x: the board's firmware has no NGV (802.11bd) detector, so ngv=on does nothing: flash the current sniffer firmware
+```
+
+**Cause.** The board answered the `START` that asked for the detector with a plain marker: its firmware has ITS-G5 mode but was built before the detector was added in November 2026, such as an older build of `firmware/` or the firmware an older build of the Android app bundles. (Firmware with no ITS-G5 mode at all, as `v0.1.0`'s, never gets this far: see [above](#an-its-g5-source-never-captures-its-firmware-has-no-v2x-its-g5-mode).) The capture goes on as without `ngv=`.
+
+**Fix.** Flash firmware built from the current `firmware/` ([Flashing the Firmware](Flashing-the-Firmware)). The fake board gives the same message with `--lacks NGV`.
+
+### The NGV detector: "the board refused the NGV detector"
+
+**Symptom.** Kismet's messages show, once, as an error, and the source captures without the detector:
+
+```text
+v2x: the board refused the NGV detector (NGV=NO) although it is on its ITS-G5 radio: see its UART0 log, or flash the current sniffer firmware
+```
+
+or the same with `NGV=OFF`.
+
+**Cause.** The board answered `NGV=NO` (or `NGV=OFF`, as the message says) to a `START` that asked for the detector, on its ITS-G5 radio. The current firmware answers `NO` only on another radio, or to a value the helpers never send ([Firmware Protocol](Firmware-Protocol#the-ngv-detector-start--ngv)), so this points at a firmware of another build.
+
+**Fix.** Flash the current firmware, and if it goes on, report it with the board's UART0 log, which says why it refused: `NGV needs the ITS-G5 radio` or `NGV needs OFF, CAND or ALL`.
+
+### The NGV detector finds nothing
+
+**Causes and fixes.**
+
+- **There is no NGV traffic.** None has been found on any public road yet, so a detector that finds nothing is what to expect almost everywhere ([Release 2](ITS-G5-Capture#release-2-ieee-80211bd-ngv)).
+- **The detector is off.** The V2X tab's panel says `No FCS-failed frames from an ITS-G5 source. The NGV detector is off unless a source has ngv=on (or ngv=all) in its definition, and Kismet's itsg5_ngv_detect is true (the default).`: no source passed on a frame with a bad FCS, or Kismet does not look at them (below). Give the ITS-G5 source `ngv=on` ([Source Definitions](Source-Definitions#options-the-esp32c5-helpers-read)), `--ngv on` to the Python remote helper, or `ESP32C5_NGV=on` to the Docker image. Kismet's messages then say `<name> capturing (its, NGV detector on)`. The Android app has no NGV option yet.
+- **The board hears nothing with errors.** The stats message, `<name>: NGV detector on: the board heard 0 frames with errors ...`, comes at the start of each stream and counts only from it, so it usually says 0 then; a changed one follows at most once a minute. Wait a minute, or read the board's UART0, whose `NGV CAND since START: seen ...` line comes every 10 s ([Firmware Protocol](Firmware-Protocol#the-ngv-detector-start--ngv)). Whether an ESP32-C5 passes NGV packets on at all has not been shown ([what is not known](ITS-G5-Capture#what-has-been-checked-and-what-has-not)).
+- **Frames arrive, but none is an NGV PPDU**, as the panel says under its rows: its tooltips show how many were too short, at another rate or of a length no NGV packet has. With `ngv=all` these are mostly frames of other stations received with errors; [A test with a real NGV signal](ITS-G5-Capture#a-test-with-a-real-ngv-signal) says what each count means.
+- **The panel says `NGV activity is not available from this Kismet server.`** The Kismet was built with an earlier `add-to-kismet.sh`, or is an older image: rebuild it ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)).
+- **`itsg5_ngv_detect=false`** in the configuration: Kismet then says `Frames with a bad FCS are not looked at for 802.11bd (NGV) PPDUs (itsg5_ngv_detect)` at start ([Kismet Configuration](Kismet-Configuration#its-g5-v2x)).
+- **`ngv=` refused**: `<interface>: ngv must be off, on or all`, or `<interface>: ngv=on needs mode its (the NGV detector is ITS-G5 only)` on another radio. Kismet shows the reason only when the definition has `type=esp32c5`.
 
 ### A listed board is not an ESP32-C5 sniffer
 
@@ -277,9 +370,10 @@ To stop Kismet offering such a board in its list of interfaces, which the Data S
 mask_datasource_interface=esp32c5-ttyACM3
 mask_datasource_interface=esp32c5zigbee-ttyACM3
 mask_datasource_interface=esp32c5btle-ttyACM3
+mask_datasource_interface=esp32c5its-ttyACM3
 ```
 
-The names follow the `ttyACM` number, which can change after a replug. On the test Raspberry Pi these three lines removed that board's three entries from Kismet's interface list, read through the REST API; the panel itself was not looked at in a browser.
+The names follow the `ttyACM` number, which can change after a replug. On the test Raspberry Pi, before the ITS-G5 radio was added, the first three lines removed that board's three entries from Kismet's interface list, read through the REST API; the panel itself was not looked at in a browser.
 
 ### Boards drop off the bus, or fail in ways that look like firmware bugs
 
@@ -346,7 +440,7 @@ If you see no devices and no such message, update the helpers ([Guide: Updating]
 
 **Causes and fixes.**
 
-- `channel=` on its own only adds the channel to the hop list. Add `channel_hop=false` to stay on it: `esp32c5zigbee-ttyACM0:channel=20,channel_hop=false`. On the test boards that held 802.15.4 on 20 and Wi-Fi on 36 with both helpers.
+- On Wi-Fi and 802.15.4, `channel=` on its own only adds the channel to the hop list (on ITS-G5 it is a lock). Add `channel_hop=false` to stay on it: `esp32c5zigbee-ttyACM0:channel=20,channel_hop=false`. On the test boards that held 802.15.4 on 20 and Wi-Fi on 36 with both helpers.
 - Helpers built before the `channel=` fix, including those used in the first hardware run, ignored `channel=` entirely. Update them, or set the channel from the web UI or with the REST call `set_channel.cmd` and `{"channel":"20"}`, which worked in the tests.
 - The channel set was one the radio does not have, such as 40 in Bluetooth LE mode. The source keeps capturing on the channel it was on (a hopping source stops hopping there, as after any channel set), the REST call still answers HTTP 200, and Kismet logs why: `ERROR: <name> cannot tune to channel 40 in btle mode` for a local source, `ERROR: <source name> - <name> cannot tune to channel 40 in btle mode` for a remote one. Both helpers answer this way, as a BTLE board on the test Raspberry Pi showed with the C helper, local and remote, and with the Python remote helper.
 - A remote source that reconnects under a UUID Kismet already knows keeps every option of its earlier definition that the new one leaves out, until Kismet restarts; options the new definition gives replace the old ones. After a session with `channel_hop=false`, a plain `esp32c5-ttyACM0` from either remote helper stays locked. Write `channel_hop=true` in the definition, or restart Kismet.
@@ -596,6 +690,8 @@ See [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Suppor
 | `kismet_cap_esp32c5 --help` exits with 255 | The same |
 | `W: lws_create_context: unreasonable ulimit -n workaround`, after a time stamp, in the log of the Docker `helper` service | The libwebsockets library finds the container's limit on open files unreasonably high, and works around it; one line per helper as it starts |
 | A running source still shows an old error text | Kismet keeps the last error after a re-open or a reconnect |
+| `<name>: NGV detector on: the board heard 0 frames with errors (0 metadata only, 0 at 3 Mb/s), passed on 0, ...` at every start of an ITS-G5 source with `ngv=on` | The board sends its first counters with the stream's start, counting from it, so they are usually all 0 (now and then a frame heard while the board wrote the start). A changed count follows at most once a minute |
+| `<name>: this machine's clock was set +3600.000 s; the board's packet times follow it` | The machine's clock was set, by NTP, GPS or by hand, while the board captured. The helper moves the board's packet times by the same step from then on ([How It Works](How-It-Works#the-boards-clock)) |
 | `Conflict of new datasource <name>/00000000-0000-0000-0000-000000000000 and existing datasource <name> with the same UUID.` | Several local sources whose first open failed, for example because their board could not be found: none has a UUID yet. Each is retried all the same |
 | `esptool verify-flash` of the whole merged image fails with `Verification failed (digest mismatch).` once the board has booted | At its first boot about 2.2 KB of the NVS partition (0x9000 to 0x991b) is written, where the image holds blank bytes; what writes it was not identified. Verify `0x0` to `0x9000` and `0x10000` to the end instead, or verify before the first boot. See [Flashing the Firmware](Flashing-the-Firmware) |
 

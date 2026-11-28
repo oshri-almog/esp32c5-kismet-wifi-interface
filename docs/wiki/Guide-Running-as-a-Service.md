@@ -30,14 +30,15 @@ Then create `/home/pi/kismet-install/etc/kismet_site.conf` (Kismet reads it last
 
 ```ini
 # One source per board, by its stable name. Change the MACs to your boards' (ls -l /dev/serial/by-id/).
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=btle,name=c5-btle
+# type=esp32c5 opens each without Kismet's probe for its type (see below).
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=btle,name=c5-btle,type=esp32c5
 
 # Logs go here. The folder must exist and belong to the service's user.
 log_prefix=/home/pi/kismet-logs/
 ```
 
-Kismet started without `-c` picks these sources up; that was checked with simulated boards (the runs with real boards gave their sources with `-c`).
+Kismet started without `-c` picks these sources up; that was checked with simulated boards (the runs with real boards gave their sources with `-c`, and without `type=esp32c5`). Keep `type=esp32c5` on each: a service starts Kismet unattended, and without it the probe for the source's type now and then crashes this Kismet version as it starts ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)).
 
 Name the boards by their `/dev/serial/by-id/` links, not by `ttyACM` numbers, which follow the order in which the boards come up. A board that is not there yet when Kismet starts is no problem: Kismet reports the source's error and tries to open it again every 5 s until the board appears.
 

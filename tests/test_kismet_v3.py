@@ -3,9 +3,11 @@ v3 protocol, byte for byte as capture_framework.c writes it (patched by kismet/a
 an empty message out of a CONFIGREPORT), the UUIDs and hardware names the C helper gives, the source
 definition contract, one board per source, a board another process holds (not offered, and left out of
 --list), the 802.15.4 rewrap, the frequency of every packet (radiotap, TAP, BTLE), the BTLE CRC fix-up and
-channel 37, channel hopping, a channel refused as the C helper refuses it, the board's statuses in the C
-helper's words, opening a source, the reconnect loop, errors logged on one line each, the command line (the
-login from the environment, where a login and an API key go -- the Authorization header, the KISMET cookie or
+channel 37, ITS-G5 (the board's link type 147 taken and sent on as radiotap, the ITS channel in the signal
+block, 180 alone offered to Kismet), channel hopping, a channel refused as the C helper refuses it, the
+board's statuses in the C helper's words, opening a source, the reconnect loop, errors logged on one line
+each, the command line (the login from the environment, where a login and an API key go -- the
+Authorization header, the KISMET cookie or
 the address -- and a login Kismet takes neither way, localhost, the HTTP proxy in the environment, which is
 never used for a loopback address, no_proxy read as curl reads it whatever websocket-client's version, a
 missing websocket-client, stopping, exit status), a proxy's cookie
@@ -13,7 +15,8 @@ beside the key, a redirect, which is not followed, and where it points said as t
 login said by its status, a tunnel through an
 HTTP proxy, and whole sessions against a fake Kismet server over TCP
 and over a websocket, plain and (when openssl is there to make a certificate) with TLS, a board that never
-captures and one unplugged while capturing among them.
+captures and one unplugged while capturing among them, and the time of a packet from a board that keeps the time START
+gave it, as the firmware does.
 
 No serial port, no Kismet needed: the boards a test sees are the ones it hands in. The packages in
 requirements.txt are. Each check prints PASS or FAIL; the first FAIL exits with status 1, and a clean run
@@ -199,6 +202,7 @@ check("uuid from the MAC", remote.default_uuid("wifi", "74:4D:BD:A1:B2:C3", "COM
 check("uuid digit per mode", remote.default_uuid("zigbee", "74:4d:bd:a1:b2:c3", "x")[:9] == "E5C50002-" and
       remote.default_uuid("btle", "74:4D:BD:A1:B2:C3", "x") == "E5C50003-0000-0000-0000-744DBDA1B2C3")
 check("uuid without a MAC hashes the device", remote.default_uuid("wifi", None, "foobar") == "E5C50001-0000-0000-0000-4171F73967E8")
+check("uuid digit 4 for ITS-G5", remote.default_uuid("its", "74:4D:BD:A1:B2:C3", "x") == "E5C50004-0000-0000-0000-744DBDA1B2C3")
 # What make_uuid() and make_hardware() in capture_esp32c5.c print for the same boards, compiled as they are
 # (see tests/c): the same board and radio is the same source to Kismet whichever helper offers it
 C_UUIDS = {("wifi", "38:44:BE:BF:C9:10", "/dev/ttyACM0"): "E5C50001-0000-0000-0000-3844BEBFC910",
@@ -208,7 +212,9 @@ C_UUIDS = {("wifi", "38:44:BE:BF:C9:10", "/dev/ttyACM0"): "E5C50001-0000-0000-00
            ("zigbee", None, "/tmp/esp32c5-fake"): "E5C50002-0000-0000-0000-FE426C0080DD",
            ("btle", None, "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_38:44:BE:BF:C9:10-if00"):
                "E5C50003-0000-0000-0000-D218E6676F22",
-           ("wifi", None, "COM14"): "E5C50001-0000-0000-0000-22E7F16626CB"}
+           ("wifi", None, "COM14"): "E5C50001-0000-0000-0000-22E7F16626CB",
+           ("its", "38:44:BE:BF:C9:10", "/dev/ttyACM0"): "E5C50004-0000-0000-0000-3844BEBFC910",
+           ("its", None, "/dev/ttyACM0"): "E5C50004-0000-0000-0000-931F359CC900"}
 check("uuids as the C helper makes them", all(remote.default_uuid(*k) == v for k, v in C_UUIDS.items()))
 check("hardware as the C helper names it", remote.hardware_name("38:44:BE:BF:C9:10") ==
       "Espressif USB-Serial-JTAG (38:44:BE:BF:C9:10)" and remote.hardware_name(None) == "ESP32-C5")
@@ -247,6 +253,13 @@ for alias in ("zigbee", "802154", "802.15.4", "thread", "ZigBee"):
 for alias in ("btle", "ble", "bluetooth"):
     s = parse("esp32c5:mode=%s" % alias)
     check("mode %s is btle" % alias, s.mode == "btle" and s.dlt == 256 and s.channels == ["37"] and s.initial_channel == 37)
+# ITS-G5: Kismet gets radiotap, 127, and only the control channel, 180, is offered (see Source)
+for alias in ("its", "v2x", "itsg5", "80211p", "ITS", "V2X", "80211P"):
+    s = parse("esp32c5:mode=%s" % alias)
+    check("mode %s is its" % alias, s.mode == "its" and s.board_mode == bd.MODE_ITS and s.dlt == 127 and
+          s.channels == ["180"] and s.initial_channel == 180 and s.uuid[:9] == "E5C50004-" and s.hopping)
+check("unknown mode names the ITS-G5 words too: %s" % raises(remote.DefinitionError, parse, "esp32c5:mode=802.11p"),
+      "its (v2x, itsg5, 80211p)" in str(raises(remote.DefinitionError, parse, "esp32c5:mode=802.11p")))
 check("unknown mode", type(raises(remote.DefinitionError, parse, "esp32c5:mode=lora")) is remote.DefinitionError)
 check("interface must start with esp32c5",
       type(raises(remote.DefinitionError, parse, "wlan0:device=COM14")) is remote.DefinitionError)
@@ -296,7 +309,14 @@ for definition, platform, mode, device in (
         ("esp32c5-kitchen:device=/dev/ttyACM3", "linux", "wifi", "/dev/ttyACM3"),
         ("esp32c5btle:device=/dev/ttyACM3", "linux", "btle", "/dev/ttyACM3"),
         ("esp32c5kitchen", "win32", "wifi", "COM14"),
-        ("esp32c5zigbee", "win32", "zigbee", "COM14")):
+        ("esp32c5zigbee", "win32", "zigbee", "COM14"),
+        ("esp32c5its-COM32", "win32", "its", "COM32"),
+        ("esp32c5v2x-ttyACM0", "linux", "its", "/dev/ttyACM0"),
+        ("esp32c5ITSG5-ttyACM0", "linux", "its", "/dev/ttyACM0"),
+        ("esp32c580211p-ttyUSB1", "linux", "its", "/dev/ttyUSB1"),
+        ("esp32c5-ttyACM0:mode=v2x", "linux", "its", "/dev/ttyACM0"),
+        ("esp32c5its-ttyACM0:mode=wifi", "linux", "wifi", "/dev/ttyACM0"),
+        ("esp32c5its", "win32", "its", "COM14")):
     s = parse(definition, ONE, platform)
     check("%s is %s on %s" % (definition, mode, device), s.mode == mode and s.device == device)
 check("mode= that names no radio is refused, name or not",
@@ -320,11 +340,12 @@ check("a named pseudo-terminal that is not there is waited for, not swapped for 
       e is not None and "/dev/pts/77" in str(e))
 check("--list line on Windows", remote.short_definition("COM14", "wifi", "win32") == "esp32c5-COM14")
 check("--list lines for the other radios", remote.short_definition("COM14", "zigbee", "win32") == "esp32c5zigbee-COM14"
-      and remote.short_definition("COM14", "btle", "win32") == "esp32c5btle-COM14")
+      and remote.short_definition("COM14", "btle", "win32") == "esp32c5btle-COM14"
+      and remote.short_definition("COM14", "its", "win32") == "esp32c5its-COM14")
 check("--list line on Linux", remote.short_definition("/dev/ttyACM0", "zigbee", "linux") == "esp32c5zigbee-ttyACM0")
 check("--list line for an odd port", remote.short_definition("/dev/serial/by-id/usb-Espressif-if00", "btle", "linux") ==
       "esp32c5:device=/dev/serial/by-id/usb-Espressif-if00,mode=btle")
-for mode in ("wifi", "zigbee", "btle"):
+for mode in ("wifi", "zigbee", "btle", "its"):
     s = parse(remote.short_definition("COM15", mode, "win32"), TWO)
     check("the --list line for %s opens that radio on that port" % mode, s.mode == mode and s.device == "COM15")
 def list_out(platform="win32"):
@@ -336,8 +357,9 @@ def list_out(platform="win32"):
 
 bd.find_boards = lambda: TWO
 code, out = list_out()
-check("--list prints the three names of each board", "--source esp32c5zigbee-COM15" in out and
-      "--source esp32c5btle-COM14" in out and ":mode=" not in out and "Left out" not in out and code == 0)
+check("--list prints the four names of each board", "--source esp32c5zigbee-COM15" in out and
+      "--source esp32c5btle-COM14" in out and "--source esp32c5its-COM15" in out and
+      out.count("--source esp32c5") == 8 and ":mode=" not in out and "Left out" not in out and code == 0)
 # A board whose port another process holds is left out, all three of its names, as the C helper's --list
 # leaves it out (on Linux, where /proc/locks tells; board.port_locked says no elsewhere)
 real_port_locked = bd.port_locked
@@ -345,7 +367,7 @@ asked = []
 bd.port_locked = lambda device, platform=None: asked.append((device, platform)) or device == "COM15"
 try:
     code, out = list_out()
-    check("--list leaves out a board in use, all three names, and says so (%s)" % out.splitlines()[-2:],
+    check("--list leaves out a board in use, all four names, and says so (%s)" % out.splitlines()[-2:],
           "esp32c5-COM14" in out and "COM15" not in out.replace("in use by another capture: COM15", "") and
           "Left out, in use by another capture: COM15" in out and code == 0 and ("COM14", "win32") in asked)
     bd.port_locked = lambda device, platform=None: True
@@ -369,9 +391,18 @@ check("channel_hop as Kismet reads it: false and f, in any case",
 check("zigbee channel=25", parse("esp32c5zigbee-COM14:channel=25").initial_channel == 25)
 check("btle channel=38 stays on 37", parse("esp32c5btle-COM14:channel=38").initial_channel == 37)
 check("channel=0177 is 177, as strtoul reads it", parse("esp32c5-COM14:channel=0177").initial_channel == 177)
+s = parse("esp32c5its-COM14:channel=176")
+# Not 180 beside it: Kismet adds channel= to the channels offered, and would hop the two
+check("its channel=176 starts on 176, and Kismet is offered 176 alone, so the source stays there "
+      "(channels= is Kismet's)", s.initial_channel == 176 and s.channels == ["176"])
+check("its channel=184 and 172, the ends", parse("esp32c5its-COM14:channel=184").initial_channel == 184 and
+      parse("esp32c5its-COM14:channel=172").initial_channel == 172)
 for bad in ("esp32c5-COM14:channel=15", "esp32c5-COM14:channel=abc", "esp32c5-COM14:channel=+6",
             "esp32c5-COM14:channel=6.0", "esp32c5-COM14:channel=-6", "esp32c5-COM14:channel=181",
-            "esp32c5zigbee-COM14:channel=27", "esp32c5btle-COM14:channel=6", "esp32c5btle-COM14:channel=40"):
+            "esp32c5zigbee-COM14:channel=27", "esp32c5btle-COM14:channel=6", "esp32c5btle-COM14:channel=40",
+            "esp32c5-COM14:channel=180", "esp32c5-COM14:channel=184", "esp32c5its-COM14:channel=173",
+            "esp32c5its-COM14:channel=170", "esp32c5its-COM14:channel=186", "esp32c5its-COM14:channel=6",
+            "esp32c5its-COM14:channel=36"):
     e = raises(remote.DefinitionError, parse, bad)
     check("%s refused: %s" % (bad, e), type(e) is remote.DefinitionError and "not a channel the board can tune to" in str(e))
 e = raises(remote.DefinitionError, parse, "esp32c5-COM99:channel=15", ONE, "win32", exists=lambda d: False)
@@ -645,6 +676,11 @@ def radiotap(freq, flags=0x00A0, tsft=False, rate=False, ext=0):
 
 FRAME = bytes.fromhex("80000000ffffffffffff02e5c500000602e5c500000600") + bytes(30)
 FW_RADIOTAP = radiotap(2437)
+# ITS-G5: the firmware's Channel field says 5 GHz, OFDM and half rate (10 MHz); an 802.11 OCB data frame from
+# 02:1a:2b:3c:4d:5e to the broadcast address with the wildcard BSSID, LLC/SNAP, GeoNetworking
+ITS_FLAGS = 0x0100 | 0x0040 | 0x4000
+ITS_FRAME = bytes.fromhex("08000000ffffffffffff021a2b3c4d5effffffffffffc0ab" "aaaa030000008947" "11000501"
+                          "20500280002f0100")
 check("the firmware's radiotap header is 16 bytes, and its frequency is read",
       len(FW_RADIOTAP) == 16 and FW_RADIOTAP[4:8] == bytes.fromhex("6a000000") and
       remote.radiotap_freq_khz(FW_RADIOTAP + FRAME) == 2437000)
@@ -740,12 +776,18 @@ class FakeTransport:
 class FakeLink:
     synced = capturing = True
     last_status = None
+    answered_in = None
 
     def __init__(self):
         self.tuned = []
+        self.channels = []
+        self.told_channels = None
+        self.writes_fail = False  # the board reads nothing: each write times out, as BoardLink then has it
 
     def set_channels(self, channels):
         self.tuned.append(list(channels))
+        self.channels = list(channels)
+        self.told_channels = None if self.writes_fail else list(channels)
 
     def stop(self):
         pass
@@ -758,6 +800,8 @@ def connection(definition, boards=ONE, **kw):
     conn = remote.Connection(parse(definition, boards), FakeTransport(), "win32", **kw)
     conn.link, conn.hop_wait = FakeLink(), lambda seconds: True  # the hopper starts, and stops at once
     conn.channel = str(conn.source.initial_channel)  # as open() leaves it
+    conn.link.channels = [conn.source.initial_channel]
+    conn.link.told_channels = [conn.source.initial_channel]  # as START leaves it
     return conn
 
 
@@ -872,6 +916,48 @@ for channel in ("6", "40"):
           msg.fields == {1: kv3.MSG_ERROR, 2: text} and rep.code == 1 and rep.fields == {4: text, 1: 9, 2: "37"} and
           conn.channel == "37" and conn.link.tuned == [] and not conn.closed.is_set())
 
+# ITS-G5: any ITS channel is taken, as Kismet's channels= or a channel set asks for it, and nothing else
+conn = connection("esp32c5its-COM14")
+conn._tune("180")
+check("its: a hop to 180, where the board is, tells the board nothing, which would only make it retune",
+      conn.link.tuned == [] and conn.channel == "180")
+conn.dispatch(configreq({1: "184"}))
+check("its: a set to 184 tunes the board to it, reported as Kismet sent it (%s)" % conn.transport.sent[-1].fields,
+      conn.link.tuned == [[184]] and conn.transport.sent[-1].code == 1 and conn.transport.sent[-1].fields == {1: 9, 2: "184"})
+conn._tune("184")
+check("its: ... nor one to 184 once it is there", conn.link.tuned == [[184]])
+for channel in ("36", "173", "186"):
+    sent = len(conn.transport.sent)
+    conn.dispatch(configreq({1: channel}))
+    msg, rep = conn.transport.sent[sent:]
+    text = "esp32c5its-COM14 cannot tune to channel %s in its mode" % channel
+    check("its refuses %s as the C helper does: the source goes on on 184 (%s, %s)" % (channel, msg.fields, rep.fields),
+          msg.fields == {1: kv3.MSG_ERROR, 2: text} and rep.code == 1 and rep.fields == {4: text, 1: 9, 2: "184"} and
+          conn.link.tuned == [[184]] and not conn.closed.is_set())
+conn.dispatch(configreq({2: {1: 5.0, 2: False, 4: 0, 5: ["176", "180", "36", "182"]}}))
+rep = [f for f in conn.transport.sent if f.pkt_type == kv3.KDS_CONFIGREPORT][-1]
+check("its: a hop list of ITS channels (channels= in the definition) is hopped, a Wi-Fi channel in it dropped (%s)" %
+      rep.fields[3][5], rep.code == 1 and rep.fields[3][5] == ["176", "180", "182"] and
+      any(f.pkt_type == kv3.CMD_MESSAGE and "36" in f.fields[2] for f in conn.transport.sent))
+conn._cancel_hop()
+
+conn = connection("esp32c5its-COM14:channel=184")
+# Told means a write that went through: one that timed out, the board reading nothing, is sent again with the next
+# hop, and only once it goes through does a hop to the same channel tell the board nothing
+conn.link.writes_fail = True
+conn._tune("176")
+conn._tune("176")
+conn.link.writes_fail = False
+conn._tune("176")
+conn._tune("176")
+check("its: a hop whose write timed out is sent again with the next one, until one goes through (%s)" %
+      conn.link.tuned, conn.link.tuned == [[176], [176], [176]] and conn.channel == "176")
+# ... and after a lost sync or a reconnect, which forget what the board was told (BoardLink.told_channels)
+conn.link.told_channels = None
+conn._tune("176")
+check("its: once the link forgets what the board was told, the next hop tells it again", conn.link.tuned[-2:] ==
+      [[176], [176]] and len(conn.link.tuned) == 4)
+
 # BTLE packets from older firmware, and records no BTLE record can be
 conn = connection("esp32c5-COM14:mode=btle")
 for payload in (NOW, OLD, OLD, BAD, b"0123456789abcdef"):
@@ -899,6 +985,24 @@ check("Wi-Fi: the radiotap frequency goes in the signal block, the record unchan
       [f.fields.get(2) for f in data],
       [f.fields.get(2) for f in data] == [{5: 2437000}, {5: 5745000}, None] and
       data[0].fields[4][6] == FW_RADIOTAP + FRAME and all(f.fields[4][1] == 127 for f in data))
+# ITS-G5: the record unchanged, as radiotap (127), with the radiotap frequency and its ITS channel in the signal
+# block; a frequency that is no ITS channel gets no channel, and a header without a Channel field no block
+conn = connection("esp32c5its-COM14")
+for payload in (radiotap(5900, ITS_FLAGS) + ITS_FRAME, radiotap(5920, ITS_FLAGS, tsft=True) + ITS_FRAME,
+                radiotap(5860, ITS_FLAGS) + ITS_FRAME, radiotap(5700, ITS_FLAGS) + ITS_FRAME,
+                bytes.fromhex("0000080000000000") + ITS_FRAME):
+    conn._on_packet(1700000000, 5, len(payload), payload)
+data = [f for f in conn.transport.sent if f.pkt_type == kv3.KDS_PACKET]
+check("ITS-G5: 180, 184 and 172 with their frequencies in the signal block, 5700 MHz without a channel, none "
+      "without a Channel field (%s)" % [f.fields.get(2) for f in data],
+      [f.fields.get(2) for f in data] == [{7: "180", 5: 5900000}, {7: "184", 5: 5920000}, {7: "172", 5: 5860000},
+                                          {5: 5700000}, None])
+check("ITS-G5: each record goes to Kismet unchanged, as radiotap",
+      all(f.fields[4][1] == 127 for f in data) and data[0].fields[4][6] == radiotap(5900, ITS_FLAGS) + ITS_FRAME)
+check("its_channel: 5000 + 5 * channel MHz, the even channels 172 to 184 only",
+      [remote.its_channel(k) for k in (5860000, 5900000, 5920000, 5865000, 5900500, 5930000, 5180000, 0)] ==
+      ["172", "180", "184", None, None, None, None, None])
+
 # 802.15.4 as before: the channel, the signal and the frequency from the TAP header
 conn = connection("esp32c5zigbee-COM14")
 conn._on_packet(1700000000, 5, len(tap_header() + MAC), tap_header() + MAC)
@@ -917,10 +1021,17 @@ check("802.15.4: a malformed TAP header is dropped, said as the C helper says it
 
 
 class FakeBoard:
-    """Answers START the way the firmware does and then streams the given payloads in a loop."""
+    """Answers START the way the firmware does and then streams the given payloads in a loop. With firmware_clock=True
+    the records carry the time as the firmware keeps it: START's time less the board's own clock when START came,
+    then its own clock plus that (restart_stream and finish_record in esp32c5_sniffer.c); otherwise 1700000000 and
+    on, a second and a microsecond apart."""
 
-    def __init__(self, linktype, payloads, answer=True):
+    def __init__(self, linktype, payloads, answer=True, firmware_clock=False, ngv_detector=True):
         self.linktype, self.payloads, self.answer = linktype, payloads, answer
+        self.firmware_clock, self.offset_us = firmware_clock, 0
+        # START's NGV= is answered after the nonce, as the firmware does in ITS-G5 mode (147); without the
+        # detector (older firmware) the marker is a plain one
+        self.ngv_detector = ngv_detector
         self.out, self.lock, self.commands, self.n, self.started = bytearray(), threading.Lock(), [], 0, False
         self.in_waiting = 0
         self.gone = False  # unplugged: every read and write fails
@@ -931,9 +1042,15 @@ class FakeBoard:
                 raise serial.SerialException("write failed: the port is gone")
             for line in data.decode().splitlines():
                 self.commands.append(line)
-                m = re.fullmatch(r"START \d+ (\w+)", line)
+                m = re.fullmatch(r"START (\d+) (\w+)(?: NGV=(\w+))?", line)
                 if m and self.answer:
-                    self.out += b"\n<<START>> %s\n" % m.group(1).encode()
+                    self.offset_us = int(m.group(1)) - time.monotonic_ns() // 1000
+                    answer = b""
+                    if m.group(3) is not None and self.ngv_detector:
+                        word = m.group(3).upper()
+                        answer = b" NGV=" + (word.encode() if word in ("OFF", "CAND", "ALL") and
+                                             self.linktype == bd.LINKTYPE_USER0 else b"NO")
+                    self.out += b"\n<<START>> %s%s\n" % (m.group(2).encode(), answer)
                     self.out += struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, self.linktype)
                     self.started = True
         return len(data)
@@ -945,8 +1062,12 @@ class FakeBoard:
                 raise serial.SerialException("device reports readiness to read but returned no data")
             if self.started:
                 p = self.payloads[self.n % len(self.payloads)]
+                p, orig_len = p if isinstance(p, tuple) else (p, len(p))  # (record, orig_len): one cut short
                 self.n += 1
-                self.out += struct.pack("<IIII", 1700000000 + self.n, self.n, len(p), len(p)) + p
+                sec, usec = 1700000000 + self.n, self.n
+                if self.firmware_clock:
+                    sec, usec = divmod(time.monotonic_ns() // 1000 + self.offset_us, 1000000)
+                self.out += struct.pack("<IIII", sec, usec, len(p), orig_len) + p
             data, self.out[:] = bytes(self.out), b""
         return data
 
@@ -1008,12 +1129,140 @@ check("btle channel=38: open, and reported as 37, the channel the board labels e
       rep.code == 1 and rep.fields[2] == 256 and rep.fields[5] == "37" and rep.fields[4] == ["37"] and
       conn.link.channels == [37])
 conn._stop_board()
+# ITS-G5: the board answers in its link type, 147, and Kismet is told radiotap, channel 180, and 180 alone
+ITS_RECORD = radiotap(5900, ITS_FLAGS) + ITS_FRAME
+bd.open_serial = lambda port, baud=921600: FakeBoard(bd.LINKTYPE_USER0, [ITS_RECORD])
+conn = remote.Connection(parse("esp32c5its-COM14"), FakeTransport(), "win32", resolve=never)
+conn.dispatch(openreq("esp32c5its-COM14"))
+rep = conn.transport.sent[-1]
+for _ in range(250):  # the board's first records, which follow MODE_SETTLE_S after the open
+    if any(f.pkt_type == kv3.KDS_PACKET for f in conn.transport.sent):
+        break
+    time.sleep(0.02)
+data = [f for f in conn.transport.sent if f.pkt_type == kv3.KDS_PACKET]
+check("its: open on 180, Kismet told DLT 127 and the channel list 180 alone, uuid digit 4 (%s)" % rep.fields,
+      rep.code == 1 and rep.fields[2] == 127 and rep.fields[5] == "180" and rep.fields[4] == ["180"] and
+      rep.fields[8] == "E5C50004-0000-0000-0000-744DBDA1B2C3" and conn.link.channels == [180] and
+      conn.link.linktype == 147)
+check("its: the board's records in link type 147 reach Kismet as radiotap, with 180 and 5900 MHz",
+      data and data[0].fields[4][1] == 127 and data[0].fields[4][6] == ITS_RECORD and
+      data[0].fields[2] == {7: "180", 5: 5900000} and conn.link.capturing)
+conn._stop_board()
+conn = remote.Connection(parse("esp32c5its-COM14:channel=176"), FakeTransport(), "win32", resolve=never)
+conn.probe(7, "esp32c5its-COM14:channel=176")
+rep = conn.transport.sent[-1]
+check("its: the probe says the same, 176 to start on (channel=) and 176 alone to hop (%s)" % rep.fields,
+      rep.pkt_type == kv3.KDS_PROBEREPORT and rep.code == 1 and rep.fields[2][5] == "176" and rep.fields[2][6] == ["176"])
+bd.open_serial = lambda port, baud=921600: FakeBoard(bd.LINKTYPE_IEEE802_11_RADIOTAP, RADIOTAP)
+conn = remote.Connection(parse("esp32c5its-COM14"), FakeTransport(), "win32", resolve=never)
+conn.dispatch(openreq("esp32c5its-COM14"))
+for _ in range(250):  # MODE, MODE_SETTLE_S, START, and the answer in the wrong link type
+    if any(f.pkt_type == kv3.CMD_MESSAGE and "lost sync" in f.fields[2] for f in conn.transport.sent):
+        break
+    time.sleep(0.02)
+statuses = [f.fields[2] for f in conn.transport.sent if f.pkt_type == kv3.CMD_MESSAGE]
+check("its on a board without ITS-G5, which answers in Wi-Fi's 127: nothing passes, never capturing (%s)" % statuses,
+      not any(f.pkt_type == kv3.KDS_PACKET for f in conn.transport.sent) and not conn.link.capturing and
+      "esp32c5its-COM14: lost sync (the board sends link type 127, not 147); its firmware has no V2X (ITS-G5) mode: "
+      "flash the current sniffer firmware, on an ESP32-C5 (an ESP32-S3 has no 5 GHz radio)" in statuses and
+      conn.link.answered_in == 127)
+conn._stop_board()
 conn = remote.Connection(parse("esp32c5-COM14"), FakeTransport(), "win32", resolve=lambda d: parse(d))
 conn.dispatch(openreq("esp32c5-COM14:channel=15"))
 rep = conn.transport.sent[-1]
 check("an OPENREQ with a channel the radio lacks fails with the reason: %s" % rep.fields.get(9),
       rep.code == 0 and "channel=15 is not a channel the board can tune to in wifi mode" in rep.fields[9] and
       conn.closed.is_set() and conn.link is None)
+
+# The NGV (802.11bd) detector: ngv= refused as the C helper refuses it, in its words; --ngv the default of an ITS-G5
+# source without it; the stats records a MESSAGE and never a packet; the errored records passed on unchanged;
+# firmware without the detector said once, as an error, and the capture going on
+for definition, text in (("esp32c5-COM14:mode=wifi,ngv=on",
+                          "esp32c5-COM14: ngv=on needs mode its (the NGV detector is ITS-G5 only)"),
+                         ("esp32c5btle-COM14:ngv=ALL",
+                          "esp32c5btle-COM14: ngv=ALL needs mode its (the NGV detector is ITS-G5 only)"),
+                         ("esp32c5its-COM14:ngv=maybe", "esp32c5its-COM14: ngv must be off, on or all")):
+    conn = remote.Connection(parse("esp32c5-COM14"), FakeTransport(), "win32", resolve=lambda d: parse(d))
+    conn.dispatch(openreq(definition))
+    rep = conn.transport.sent[-1]
+    check("ngv: OPENREQ %s fails with the C helper's reason (%s)" % (definition, rep.fields.get(9)),
+          rep.pkt_type == kv3.KDS_OPENREPORT and rep.code == 0 and rep.fields[9] == text and conn.link is None)
+check("ngv: off, on and all in any case; off without it, on every radio",
+      [parse(d).ngv for d in ("esp32c5its-COM14", "esp32c5its-COM14:ngv=On", "esp32c5its-COM14:ngv=ALL",
+                              "esp32c5its-COM14:ngv=off", "esp32c5-COM14:ngv=off", "esp32c5-COM14")]
+      == ["off", "on", "all", "off", "off", "off"])
+remote.NGV_DEFAULT = "on"
+try:
+    check("ngv: --ngv is the default of an ITS-G5 source without ngv=, and of no other",
+          [parse(d).ngv for d in ("esp32c5its-COM14", "esp32c5its-COM14:ngv=off", "esp32c5its-COM14:ngv=all",
+                                  "esp32c5-COM14", "esp32c5zigbee-COM14")] == ["on", "off", "all", "off", "off"])
+finally:
+    remote.NGV_DEFAULT = "off"
+check("ngv: ngv= is one of the options that make a source", "ngv" in remote.SOURCE_OPTIONS and
+      not remote.same_definition("esp32c5its-COM14:ngv=on", "esp32c5its-COM14") and
+      remote.same_definition("esp32c5its-COM14:ngv=on,name=a", "esp32c5its-COM14:name=a,ngv=on"))
+
+
+def ngv_rt(it_len, flags, rate, signal, vendor_type):
+    return (struct.pack("<BBHIBBHHbb", 0, 0, it_len, 0x1000006E, flags, rate, 5900, 0x4140, signal,
+                        -128 if signal == -128 else -97)
+            + struct.pack("<HH", 30, it_len - 20) + b"\x02\xe5\xc5\x00" + struct.pack("<HH", vendor_type, 0))
+
+
+NGV_STATS = (ngv_rt(80, 0x40, 0, -128, 3) + struct.pack("<BBHI", 1, 1, 0, 5000) + struct.pack("<8I", 5, 5, 1, 2, 2, 0, 0, 0)
+             + bytes([1, 0x0B, 1, 2]) + struct.pack("<HHI", 144, 140, 0x7F))
+NGV_ERRORED = (ngv_rt(100, 0x50, 6, -61, 1) + bytes([1, 1, 2, 0]) + struct.pack("<I", 7) + b"\x5a" * 64
+               + bytes.fromhex("95626e1ceec011") + b"\xa5" * 137)
+# One cut short by the board (dump_len): 13 of 144 octets, Flags 0x40, its pcap orig_len the 100 + 144 of all of it
+NGV_CUT = (ngv_rt(100, 0x40, 6, -61, 1) + bytes([1, 1, 2, 0]) + struct.pack("<I", 8) + b"\x5a" * 64
+           + bytes.fromhex("95626e1ceec011") + bytes(6))
+bd.open_serial = lambda port, baud=921600: FakeBoard(bd.LINKTYPE_USER0, [NGV_STATS, NGV_ERRORED, (NGV_CUT, 244),
+                                                                         ITS_RECORD])
+conn = remote.Connection(parse("esp32c5its-COM14:ngv=on"), FakeTransport(), "win32", resolve=never)
+conn.dispatch(openreq("esp32c5its-COM14:ngv=on"))
+for _ in range(250):
+    if len([f for f in conn.transport.sent if f.pkt_type == kv3.KDS_PACKET]) >= 6:
+        break
+    time.sleep(0.02)
+ser = conn.link._ser if conn.link else None
+starts = [c for c in ser.commands if c.startswith("START")] if ser else []
+conn._stop_board()
+data = [f.fields[4][6] for f in conn.transport.sent if f.pkt_type == kv3.KDS_PACKET]
+lengths = [(f.fields[4][6], f.fields[4][4]) for f in conn.transport.sent if f.pkt_type == kv3.KDS_PACKET]
+messages = [(f.fields[1], f.fields[2]) for f in conn.transport.sent if f.pkt_type == kv3.CMD_MESSAGE]
+check("ngv: START asks for the detector, NGV=CAND (%s)" % starts[:1],
+      starts and re.fullmatch(r"START \d+ [0-9a-f]{8} NGV=CAND", starts[0]) is not None)
+check("ngv: \"esp32c5its-COM14 capturing (its, NGV detector on)\" (%s)" % messages,
+      (kv3.MSG_INFO, "esp32c5its-COM14 capturing (its, NGV detector on)") in messages)
+check("ngv: the stats record is a MESSAGE, said once, and no DATA (%d packets)" % len(data),
+      [m for m in messages if "NGV detector on: the board heard" in m[1]] ==
+      [(kv3.MSG_INFO, "esp32c5its-COM14: NGV detector on: the board heard 5 frames with errors (1 metadata only, 2 at "
+                      "3 Mb/s), passed on 2, dropped 0 over the rate limit and 0 for a full buffer")] and
+      len(data) >= 6 and NGV_STATS not in data)
+check("ngv: the errored frame goes to Kismet unchanged, beside the other records",
+      NGV_ERRORED in data and ITS_RECORD in data and data[0] == NGV_ERRORED)
+check("ngv: a record the board cut short keeps its orig_len (244, not its %d octets) as the packet's length, the "
+      "whole one its own (%s)" % (len(NGV_CUT), sorted(set((len(c), n) for c, n in lengths))),
+      (NGV_CUT, 244) in lengths and (NGV_ERRORED, len(NGV_ERRORED)) in lengths
+      and all(n == (244 if c == NGV_CUT else len(c)) for c, n in lengths))
+
+# firmware without the detector: once, as an error, and the capture goes on
+bd.open_serial = lambda port, baud=921600: FakeBoard(bd.LINKTYPE_USER0, [ITS_RECORD], ngv_detector=False)
+conn = remote.Connection(parse("esp32c5its-COM14:ngv=all"), FakeTransport(), "win32", resolve=never)
+conn.dispatch(openreq("esp32c5its-COM14:ngv=all"))
+for _ in range(250):
+    if len([f for f in conn.transport.sent if f.pkt_type == kv3.KDS_PACKET]) >= 5:
+        break
+    time.sleep(0.02)
+conn._stop_board()
+messages = [(f.fields[1], f.fields[2]) for f in conn.transport.sent if f.pkt_type == kv3.CMD_MESSAGE]
+check("ngv: on firmware without the detector, the old-firmware MESSAGE once, as an error (%s)" % messages,
+      [m for m in messages if "NGV" in m[1]] ==
+      [(kv3.MSG_ERROR, "esp32c5its-COM14: the board's firmware has no NGV (802.11bd) detector, so ngv=all does nothing: "
+                       "flash the current sniffer firmware")] and
+      (kv3.MSG_INFO, "esp32c5its-COM14 capturing (its)") in messages)
+check("ngv: ... and the capture goes on",
+      len([f for f in conn.transport.sent if f.pkt_type == kv3.KDS_PACKET]) >= 5)
 
 
 # A port that cannot be opened fails the open, with the reason, as the C helper's open callback does
@@ -1070,6 +1319,33 @@ check("the sync timeout is said in the C helper's words, with what the board las
       err and err[0].fields[1] == "desk: no capture from the board on COM14 for 15 seconds (last: desk: could not "
       "open port 'COM14': OSError(22, 'error 31')); is it flashed with the esp32c5 sniffer firmware, and is nothing "
       "else holding the port?")
+# ITS-G5 on a board that answers in another link type: not a question, as in the C helper, but what it lacks
+clock = [1000.0]
+conn = connection("esp32c5its-COM14", clock=lambda: clock[0])
+conn.link.capturing, conn.link.answered_in = False, 127
+conn.link.last_status = "esp32c5its-COM14: lost sync (the board sends link type 127, not 147); " + bd.NO_ITS_MODE
+conn._watchdog()
+clock[0] += remote.SYNC_TIMEOUT_S + 1
+conn.last_ping = clock[0]
+conn._watchdog()
+err = [f for f in conn.transport.sent if f.pkt_type == kv3.CMD_ERROR]
+check("its: the sync timeout says the board answers in 127 and lacks the mode: %s" %
+      (err[0].fields[1] if err else None),
+      err and err[0].fields[1] == "esp32c5its-COM14: no capture from the board on COM14 for 15 seconds: it answers "
+      "in link type 127, not 147; its firmware has no V2X (ITS-G5) mode: flash the current sniffer firmware, on an "
+      "ESP32-C5 (an ESP32-S3 has no 5 GHz radio)")
+# ... and a board that is away, in ITS-G5 mode too, gets the question
+clock = [1000.0]
+conn = connection("esp32c5its-COM14", clock=lambda: clock[0])
+conn.link.capturing = False
+conn._watchdog()
+clock[0] += remote.SYNC_TIMEOUT_S + 1
+conn.last_ping = clock[0]
+conn._watchdog()
+err = [f for f in conn.transport.sent if f.pkt_type == kv3.CMD_ERROR]
+check("its: a board that never answered gets the question (%s)" % (err[0].fields[1] if err else None),
+      err and err[0].fields[1].endswith("; is it flashed with the esp32c5 sniffer firmware, and is nothing else "
+                                        "holding the port?"))
 # Kismet silent for longer than capture_framework.c waits for a PING: the connection ends, said in its words
 clock = [1000.0]
 conn = connection("esp32c5-COM14", clock=lambda: clock[0])
@@ -1628,6 +1904,16 @@ code, err = main_exit(["--connect", "127.0.0.1:2501", "--tcp", "--source", "esp3
 check("two sources without a port are refused at startup (%s)" % code, code == 2 and "name no port" in err)
 code, err = main_exit(["--connect", "127.0.0.1:2501", "--tcp", "--source", "esp32c5:mode=wifi,channel=15"])
 check("a channel the radio lacks is refused at startup (%s)" % code, code == 2 and "channel=15" in err)
+code, err = main_exit(["--connect", "127.0.0.1:2501", "--tcp", "--source", "esp32c5:mode=wifi,ngv=on"])
+check("ngv=on on Wi-Fi is refused at startup, in the C helper's words (%s)" % code,
+      code == 2 and "esp32c5: ngv=on needs mode its (the NGV detector is ITS-G5 only)" in err)
+code, err = main_exit(["--connect", "127.0.0.1:2501", "--tcp", "--ngv", "maybe", "--source", "esp32c5its-COM14"])
+check("--ngv takes off, on or all (%s)" % code, code == 2 and "--ngv" in err and "invalid choice" in err)
+code, err = main_exit(["--connect", "127.0.0.1:2501", "--tcp", "--ngv", "all", "--source", "esp32c5:mode=wifi,channel=15"])
+ngv_set = remote.NGV_DEFAULT
+code2, err = main_exit(["--connect", "127.0.0.1:2501", "--tcp", "--source", "esp32c5:mode=wifi,channel=15"])
+check("--ngv all sets the default of ITS-G5 sources, and without it the default is off (%s, %s)" %
+      (ngv_set, remote.NGV_DEFAULT), ngv_set == "all" and remote.NGV_DEFAULT == "off")
 
 
 class DummySource(threading.Thread):
@@ -2142,7 +2428,7 @@ check("TCP: stops cleanly", not rs.is_alive())
 
 # --- Wi-Fi over the websocket, with an API key that needs escaping, and localhost ---
 
-fake = FakeBoard(bd.LINKTYPE_IEEE802_11_RADIOTAP, RADIOTAP)
+fake = FakeBoard(bd.LINKTYPE_IEEE802_11_RADIOTAP, RADIOTAP, firmware_clock=True)
 server = FakeKismet(websocket=True)
 args = types.SimpleNamespace(tcp=False, user=None, password=None, apikey="k3y/+=", ssl=False, ssl_certificate=None,
                              endpoint=remote.WS_ENDPOINT)
@@ -2171,6 +2457,10 @@ d = sess.expect(kv3.KDS_PACKET)
 check("WS: radiotap passes through unchanged as DLT 127, its frequency in the signal block",
       d.fields[2] == {5: 2437000} and d.fields[4][1] == 127 and d.fields[4][6] == RADIOTAP[0] and
       d.fields[4][4] == len(RADIOTAP[0]))
+# The board keeps the time START gave it, as the firmware does: the packet's is this machine's, to the second
+check("WS: the packet has the board's time, which START set from this machine's clock (%s.%06d, now %.6f)" %
+      (d.fields[4][2], d.fields[4][3], time.time()),
+      abs(d.fields[4][2] + d.fields[4][3] / 1e6 - time.time()) < 5)
 check("WS: board opened on Wi-Fi, channel 6 first", fake.commands[:2] == ["MODE WIFI", "CHANNELS 6"])
 ping = sess.send(kv3.CMD_PING)
 check("WS: PONG", sess.expect(kv3.CMD_PONG).seqno == ping)

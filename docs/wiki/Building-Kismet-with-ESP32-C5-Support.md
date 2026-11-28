@@ -10,8 +10,9 @@ A Kismet capture source has two halves, and the Kismet you run needs both:
 |---|---|---|
 | The server side, which registers the source type `esp32c5` | [`kismet/datasource_esp32c5.h`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/datasource_esp32c5.h) | Compiled into the `kismet` program |
 | The C helper, `kismet_cap_esp32c5`, which talks to the board | [`kismet/capture_esp32c5/capture_esp32c5.c`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/capture_esp32c5/capture_esp32c5.c) | A program of its own, installed next to `kismet` |
+| The ITSG5 phy, which decodes ITS-G5 (V2X) frames into devices of their own, with its decoder and web UI module | [`kismet/phy_itsg5.cc`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/phy_itsg5.cc), [`kismet/its_decode.c`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/its_decode.c), [`kismet/http_data/js/kismet.ui.itsg5.js`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/http_data/js/kismet.ui.itsg5.js) | Compiled into the `kismet` program; the module is served by Kismet's web server |
 
-The server side is compiled into Kismet itself, so it cannot be added to a Kismet that is already installed. No Kismet release contains it yet, and neither do Kismet's distribution packages. A Kismet without it cannot open these boards, and it also turns away remote sources of this type: when a remote helper connects, it logs `Kismet could not find a datasource driver for incoming remote source 'esp32c5' ...`.
+The server side, and the ITSG5 phy, are compiled into Kismet itself, so they cannot be added to a Kismet that is already installed. No Kismet release contains it yet, and neither do Kismet's distribution packages. A Kismet without it cannot open these boards, and it also turns away remote sources of this type: when a remote helper connects, it logs `Kismet could not find a datasource driver for incoming remote source 'esp32c5' ...`.
 
 The `kismet/` folder is licensed GPL-2.0-or-later, like Kismet, so that it can become part of Kismet. Until a Kismet release has it, you build Kismet from source with this project's files added. The [Docker image](Install-with-Docker) is the same build, done for you.
 
@@ -80,9 +81,10 @@ Every change it makes, in the Kismet tree:
 |---|---|
 | `datasource_esp32c5.h` | Copied in; on later runs, only when this project's copy differs |
 | `capture_esp32c5/capture_esp32c5.c`, `capture_esp32c5/Makefile.in` | Copied into a new folder; on later runs, likewise only when they differ |
-| `kismet_server.cc` | Includes `datasource_esp32c5.h` and registers the `esp32c5` source type, right after Kismet's CatSniffer Zigbee source |
+| `phy_itsg5.h`, `phy_itsg5.cc`, `its_decode.h`, `its_decode.c`, `http_data/js/kismet.ui.itsg5.js` | The ITSG5 phy, its decoder and its web UI module, copied in; on later runs, likewise only when they differ |
+| `kismet_server.cc` | Includes `datasource_esp32c5.h` and registers the `esp32c5` source type, right after Kismet's CatSniffer Zigbee source. Includes `phy_itsg5.h` and registers the ITSG5 phy after Kismet's last phy, the radiation one, so that Kismet's own phys keep their numbers |
 | `configure.ac` | Always builds the helper, which needs only a serial port, so there is no platform test and no new dependency. Adds `capture_esp32c5/Makefile` to the generated files and a `ESP32-C5: yes` line to the summary |
-| `Makefile.in` | A build rule for `capture_esp32c5/kismet_cap_esp32c5`, a line in `make clean`, and install lines copied from both of the CatSniffer helper's install blocks, the plain one and the setuid one (see "Installing" below) |
+| `Makefile.in` | A build rule for `capture_esp32c5/kismet_cap_esp32c5`, a line in `make clean`, and install lines copied from both of the CatSniffer helper's install blocks, the plain one and the setuid one (see "Installing" below). The phy's two objects, `its_decode.c.o` and `phy_itsg5.cc.o`, in the `kismet` program's list |
 | `.gitignore` | Ignores the built helper |
 | `capture_framework.c` | Seven upstream bug fixes (next section) |
 | `capture_framework.h` | Three fields that the login fix needs, and one that the Host header fix needs |
@@ -94,6 +96,11 @@ It prints a line for each file it copies and each edit it makes, so a file chang
   copied datasource_esp32c5.h
   copied capture_esp32c5/capture_esp32c5.c
   copied capture_esp32c5/Makefile.in
+  copied its_decode.h
+  copied its_decode.c
+  copied phy_itsg5.h
+  copied phy_itsg5.cc
+  copied http_data/js/kismet.ui.itsg5.js
   edited kismet_server.cc
   edited kismet_server.cc
   edited Makefile.in
@@ -106,6 +113,9 @@ It prints a line for each file it copies and each edit it makes, so a file chang
   edited configure.ac
   edited configure.ac
   edited .gitignore
+  edited kismet_server.cc
+  edited kismet_server.cc
+  edited Makefile.in
   edited capture_framework.c
   edited capture_framework.c
   edited capture_framework.c
@@ -136,7 +146,14 @@ git -C ~/src/kismet status --short
  M kismet_server.cc
 ?? capture_esp32c5/
 ?? datasource_esp32c5.h
+?? http_data/js/kismet.ui.itsg5.js
+?? its_decode.c
+?? its_decode.h
+?? phy_itsg5.cc
+?? phy_itsg5.h
 ```
+
+That output, and the status, are from the current script on a clean `cfe427074` tree, in a container of the project's image build; a second run printed only its `Done.` line.
 
 Running the script again is safe: every edit is skipped when it is already there, a file is copied only when its content differs from the tree's copy, and `configure` is regenerated only when `configure.ac` is newer than it. A second run changes no file and prints only its `Done.` line. That is how an updated helper gets into the tree without rebuilding more than it has to ("Rebuilding after a helper change" below). On the test Pi (2026-10-02), a run after updating this project printed only the two helper files it copied and the framework edits that were new, `datasource_esp32c5.h` kept its time, and a second run changed nothing.
 
@@ -439,21 +456,22 @@ Kismet compiles with debug information and `make install` copies the programs as
 | `kismet_cap_esp32c5 --list` | The boards it can see, on stderr, hence `2>&1` | 2 |
 | `kismet_cap_esp32c5 --help` | The usage of Kismet's capture framework, with the remote capture options | 255 |
 
-The exit statuses are upstream behaviour, not failures; a script should check the text. `--list` reads only Linux sysfs and `/proc/locks` and never opens a port, since opening one can reset the board. With one idle board on `ttyACM0` it prints each board three times, once per radio:
+The exit statuses are upstream behaviour, not failures; a script should check the text. `--list` reads only Linux sysfs and `/proc/locks` and never opens a port, since opening one can reset the board. With one idle board on `ttyACM0` it prints each board four times, once per radio:
 
 ```text
 esp32c5 supported data sources:
     esp32c5-ttyACM0:mode=wifi (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5zigbee-ttyACM0:mode=zigbee (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5btle-ttyACM0:mode=btle (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
+    esp32c5its-ttyACM0:mode=its (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
 ```
 
-- The three lines are alternatives: a board captures with one radio at a time.
-- A board that a running source is using is left out, all three lines of it.
+- The four lines are alternatives: a board captures with one radio at a time. The `its` line (ITS-G5) is offered for every board, though only an ESP32-C5 with current firmware can capture it.
+- A board that a running source is using is left out, all four lines of it.
 - Every Espressif chip on its native USB port has the same USB ID, `303a:1001`, so other ESP32 boards are listed too. The hardware label names the USB device, not the chip, for that reason.
 - With no free board: `esp32c5 - No supported data sources found...`
 
-Finally, Kismet itself has to know the source type. Start it with a board as on [Install on Linux](Install-on-Linux) and look for `Found type 'esp32c5'` in its output. A Kismet built without `add-to-kismet.sh` answers a definition with `type=esp32c5` with `Unable to find datasource for 'esp32c5'.`
+Finally, Kismet itself has to know the source type. Start it with a board as on [Install on Linux](Install-on-Linux) and look for `Found type 'esp32c5'` in its output, and for `Registered PHY handler 'ITSG5'`, which says the ITSG5 phy is in. A Kismet built without `add-to-kismet.sh` answers a definition with `type=esp32c5` with `Unable to find datasource for 'esp32c5'.`
 
 The project's C test harness also runs against a built tree: `sh tests/c/run.sh ~/src/kismet`, run in this project's folder, compiles the repo's helper against the tree's `libkismetdatasource.a` and prints `ALL OK`. See [Development and Testing](Development-and-Testing).
 
@@ -483,6 +501,7 @@ A new version of the C helper does not need a new Kismet build:
    This rebuilds only what the new files change, not all of Kismet. A file the script did not copy keeps its time, so `make` leaves alone what depends on it:
 
    - A new `capture_esp32c5.c`: only the C helper is compiled again, in seconds.
+   - A new phy file (`phy_itsg5.cc`, `phy_itsg5.h`, `its_decode.c`, `its_decode.h`): those are compiled again, with `kismet_server.cc`, which includes the phy's header, and `kismet` is linked again. A new `kismet.ui.itsg5.js` only needs `make install`, which copies it into Kismet's web directory.
    - A new `datasource_esp32c5.h`: `kismet_server.cc`, which includes it, is compiled again, and the `kismet` program (about 490 MB) is linked again. That took 87 seconds on a 4-core x86_64 machine, and about 3 minutes on the test Pi 4 in a rebuild that also relinked every capture helper.
    - A capture framework fix new to this tree: every capture helper is rebuilt once, but not `kismet`. On the test Pi, `libkismetdatasource.a` and all 19 capture helpers took 8.5 s at `-j4`.
 
@@ -503,7 +522,7 @@ A new version of the C helper does not need a new Kismet build:
 
 This was checked on the test Pi on 2026-10-02: the script, as of commit `f8e6792`, copied the new helper files, brought the login fix up to date and added two more framework fixes; `make` rebuilt the capture helpers in 8.5 s and left `kismet` as it was; and `make install` without sudo put the new helper next to it. Later that day the current script updated the same tree in place: it copied `capture_esp32c5.c`, made the redirect and `Host` header edits to `capture_framework.c` and `capture_framework.h`, and on a second run printed only its `Done.` line; the tree then matched a fresh `cfe427074` tree patched by the same script, `make` took 9.2 s, and `make install` again needed no sudo. The Pi's earlier rebuilds ran with a first version of the script, which copied the files on every run, so that `kismet` was relinked every time.
 
-For the Docker image, a change to `capture_esp32c5.c` alone rebuilds in about a minute on the Pi, because the Kismet layer stays cached. A change to `datasource_esp32c5.h`, `add-to-kismet.sh` or the helper's `Makefile.in` rebuilds Kismet from the start (about 80 minutes on a Pi 4). [Guide: Updating](Guide-Updating) covers updating the helper, the firmware and the image together.
+For the Docker image, a change to `capture_esp32c5.c` alone rebuilds in about a minute on the Pi, because the Kismet layer stays cached. A change to the ITSG5 phy's files recompiles only them, `kismet_server.cc` and the link, on a layer of their own: about 1 to 1.5 minutes on a Windows PC. A change to `datasource_esp32c5.h`, `add-to-kismet.sh` or the helper's `Makefile.in` rebuilds Kismet from the start (about 80 minutes on a Pi 4). [Guide: Updating](Guide-Updating) covers updating the helper, the firmware and the image together.
 
 ## Uninstalling
 

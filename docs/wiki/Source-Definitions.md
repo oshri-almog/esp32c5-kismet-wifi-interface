@@ -23,14 +23,15 @@ The name alone can say which radio and which port. The table uses a board on `/d
 | `esp32c5-ttyACM0` | Wi-Fi | `/dev/ttyACM0` |
 | `esp32c5zigbee-ttyACM0` | 802.15.4 (Zigbee, Thread) | `/dev/ttyACM0` |
 | `esp32c5btle-ttyACM0` | Bluetooth LE advertising | `/dev/ttyACM0` |
+| `esp32c5its-ttyACM0` | ITS-G5 / V2X (IEEE 802.11p at 5.9 GHz, receive only; ESP32-C5 only) | `/dev/ttyACM0` |
 | `esp32c5-ttyACM0:mode=zigbee` | 802.15.4 (`mode=` wins over the name) | `/dev/ttyACM0` |
 | `esp32c5zigbee-ttyACM0:mode=wifi` | Wi-Fi (`mode=` wins) | `/dev/ttyACM0` |
 | `esp32c5:device=/dev/ttyACM1,mode=btle` | Bluetooth LE | `/dev/ttyACM1`, given outright |
 | `esp32c5` | Wi-Fi | the only board plugged in |
-| `esp32c5zigbee`, `esp32c5btle` | 802.15.4, Bluetooth LE | the only board plugged in |
+| `esp32c5zigbee`, `esp32c5btle`, `esp32c5its` | 802.15.4, Bluetooth LE, ITS-G5 | the only board plugged in |
 | `esp32c5-kitchen` | Wi-Fi | `kitchen` is a name, not a port: the only board plugged in, or add `device=` |
 | `esp32c5btle-kitchen:device=/dev/ttyACM3` | Bluetooth LE | `/dev/ttyACM3` |
-| `esp32c5ble-ttyUSB1`, `esp32c5thread-ttyACM2`, `esp32c5802154-ttyACM2` | the radio aliases below also work in the name | as named |
+| `esp32c5ble-ttyUSB1`, `esp32c5thread-ttyACM2`, `esp32c5802154-ttyACM2`, `esp32c5v2x-ttyACM3` | the radio aliases below also work in the name | as named |
 
 The two helpers use the same names and rules. The C helper `kismet_cap_esp32c5` runs inside Kismet on Linux; the Python remote helper runs anywhere Python does, mainly Windows. Where they differ, this page says so.
 
@@ -43,8 +44,9 @@ The radio is written the same way in the name and in `mode=`. Case does not matt
 | Wi-Fi | `wifi` |
 | 802.15.4 (Zigbee, Thread) | `zigbee`, `802154`, `802.15.4`, `thread` |
 | Bluetooth LE advertising | `btle`, `ble`, `bluetooth` |
+| ITS-G5 / V2X (IEEE 802.11p) | `its`, `v2x`, `itsg5`, `80211p` |
 
-This page and the helpers' messages call the three radios **wifi**, **zigbee** and **btle**.
+This page and the helpers' messages call the four radios **wifi**, **zigbee**, **btle** and **its**. ITS-G5 needs an ESP32-C5 with firmware that has the mode, and a Kismet with this project's ITSG5 phy; see [ITS-G5 Capture](ITS-G5-Capture).
 
 ## How the radio is chosen
 
@@ -55,8 +57,8 @@ This page and the helpers' messages call the three radios **wifi**, **zigbee** a
 A `mode=` value that is not a radio word stops the source. The two helpers word it differently:
 
 ```text
-esp32c5-ttyACM0: mode must be wifi, zigbee or btle                                   # C helper
-unknown mode 'lora': use wifi, zigbee (802154, 802.15.4, thread) or btle (ble, bluetooth)   # Python remote helper
+esp32c5-ttyACM0: mode must be wifi, zigbee, btle or its                                                      # C helper
+unknown mode 'lora': use wifi, zigbee (802154, 802.15.4, thread), btle (ble, bluetooth) or its (v2x, itsg5, 80211p)   # Python remote helper
 ```
 
 ## How the port is chosen
@@ -123,31 +125,36 @@ The C helper also checks, whenever it reopens a port, that the port still holds 
 |---|---|---|---|---|
 | `mode=` | a radio word | from the name | The radio. Wins over the name. | both |
 | `device=` | a port path | from the name, else the only board | The serial port. Wins over the name. | both |
-| `channel=` | a channel number | Wi-Fi 6, zigbee 15, btle 37 | The channel to start on, and with `channel_hop=false` the one to stay on. | both |
+| `channel=` | a channel number | Wi-Fi 6, zigbee 15, btle 37, its 180 | The channel to start on, and with `channel_hop=false` the one to stay on. For ITS-G5, the one to stay on either way. | both |
 | `name=` | text | the interface | The source's name in Kismet and in the helper's messages. | both |
 | `uuid=` | `8-4-4-4-12` hex | worked out from the board's MAC | A fixed Kismet UUID for the source. | both |
 | `dwell=` | 20 to 60000 (ms) | 250 | Checked, then has no effect: the helper only ever gives the board one channel at a time, and Kismet's hop rate sets the timing. | Python only |
+| `ngv=` | `off`, `on` or `all`, in any case | `off`; for the Python remote helper, `--ngv`'s value | ITS-G5 only: the 802.11bd (NGV) detector, experimental. `on` has the board pass on the frames it received with errors at 3 Mb/s, in which Kismet's ITSG5 phy looks for NGV packets; `all` every frame with errors, for diagnosis. See [ITS-G5 Capture](ITS-G5-Capture#the-ngv-detector-experimental). | both |
+
+`ngv=` is checked before the port is touched, as `channel=` is. Another value stops the source with `esp32c5its-ttyACM0: ngv must be off, on or all`, and `on` or `all` on another radio with `esp32c5-ttyACM0: ngv=on needs mode its (the NGV detector is ITS-G5 only)`. Kismet shows the reason only when the definition has `type=esp32c5` ([below](#probing-and-when-to-add-typeesp32c5)); the Python remote helper prints it and exits with status 2. On firmware without the detector, the source captures all the same, and says once that `ngv=` does nothing.
 
 The Python remote helper also reads Kismet's `channel_hop=`, only to know whether Kismet will hop the source. It ignores every other option and leaves it to Kismet. A repeated option counts once: the first one wins.
 
 ### channel= in detail
 
-- It must be plain decimal digits, at most 177, and a channel the radio can tune to:
+- It must be plain decimal digits, at most 184, and a channel the radio can tune to:
 
   | Radio | Channels |
   |---|---|
   | wifi | 1-14; 36-64, 100-144 and 149-177 in steps of 4 (42 channels) |
   | zigbee | 11-26 |
   | btle | 37, 38 or 39 are accepted; the source stays on 37, because the board scans all three advertising channels together |
+  | its | 172-184 in steps of 2 (7 channels, 5860-5920 MHz) |
 
 - Anything else stops the source before the port is touched: `esp32c5-ttyACM0: channel=15 is not a channel the board can tune to in wifi mode`. Values such as `+6`, `6.0` and `6HT40` are refused too.
-- **`channel=` alone does not lock the channel, nor even set where the source starts.** Kismet adds it to the hop list and then hops the whole list. Its hopping starts at once, before the helper has finished starting the board, so the first channel the board gets is already one from the hop list. To stay on one channel, add `channel_hop=false`:
+- **On Wi-Fi and 802.15.4, `channel=` alone does not lock the channel, nor even set where the source starts.** Kismet adds it to the hop list and then hops the whole list. Its hopping starts at once, before the helper has finished starting the board, so the first channel the board gets is already one from the hop list. To stay on one channel, add `channel_hop=false`:
 
   ```text
   esp32c5zigbee-ttyACM0:channel=20,channel_hop=false
   ```
 
 - For BTLE, `channel=38` or `39` is accepted and shown as 37; Kismet adds the number to its hop list, which changes nothing.
+- **For ITS-G5, `channel=` alone does keep the source there.** An ITS-G5 source offers Kismet one channel only, 180 or the one `channel=` names, so Kismet has nothing else to hop: `esp32c5its-ttyACM0:channel=176` stays on 176. To hop ITS-G5 channels, name them in Kismet's `channels=`, such as `channels="176,180"`. [ITS-G5 Capture](ITS-G5-Capture#channels) says why.
 
 With `channel_hop=false`, both helpers kept real boards on the channel given: 802.15.4 on 20 received all 200 test frames another board sent, and Wi-Fi on 36 put every frame at 5180 MHz.
 
@@ -192,7 +199,7 @@ The C helper answers like this:
 | Definition | Claimed? | What you see |
 |---|---|---|
 | Well-formed, board found | yes | The source opens. |
-| Named the helper's way (`esp32c5`, `esp32c5-kitchen`, `esp32c5zigbee`, `esp32c5btle-<name>` ...), but no board can be picked now (none, or several) | yes, for a local source | The open fails with the reason, and Kismet retries every 5 s until the board is there. |
+| Named the helper's way (`esp32c5`, `esp32c5-kitchen`, `esp32c5zigbee`, `esp32c5btle-<name>`, `esp32c5its` ...), but no board can be picked now (none, or several) | yes, for a local source | The open fails with the reason, and Kismet retries every 5 s until the board is there. |
 | A port by name that is not plugged in (`esp32c5-ttyACM9`) | yes | `cannot open /dev/ttyACM9: No such file or directory`, retried every 5 s. |
 | Any `device=` | yes | An open error if the device is missing, retried. |
 | A wrong `mode=` or `channel=` | no | `Unable to find driver ...`. With `type=esp32c5` you see the real reason instead. |
@@ -210,19 +217,21 @@ kismet -c 'esp32c5:mode=zigbee,channel=27,type=esp32c5'
 
 Kismet then opens the source directly and shows the helper's own reason, here `esp32c5: channel=27 is not a channel the board can tune to in zigbee mode`. If Kismet answers `Unable to find datasource for 'esp32c5'` instead, this Kismet was built without the esp32c5 source; see [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support).
 
+Add it as well to every definition Kismet starts with unattended: the `source=` lines of `kismet_site.conf`, as this wiki's examples have it, those of Kismet run as a service, and the Docker image's `KISMET_SOURCES`. At `cfe427074`, the probe itself now and then crashes Kismet at start (SIGSEGV): once a helper says yes, Kismet cancels the other helpers' probes, and in doing so can read a connection another thread has just closed. In the project's tests, in containers with the fake board, that happened about once in 15 to 120 starts without `type=`, and in none of 120 with `type=esp32c5`. The Docker image therefore gives `type=esp32c5` to every board it finds. On the command line it may be left out, as this wiki's shorter `-c` examples do: a Kismet that crashed just after `Found type 'esp32c5' for ...` is started again ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)). One catch: with `type=esp32c5`, a `kismet_cap_esp32c5` missing from Kismet's `bin` folder makes this Kismet version stop at start, where without it Kismet says `Unable to find driver` ([Troubleshooting](Troubleshooting#kismet-stops-with-kis_external-tried-to-write-with-no-io-handler)). A replayed pcap file skips the probe with `type=pcapfile`.
+
 A remote C helper (`kismet_cap_esp32c5 --connect ...`) checks its own definition before every connection. It stops there, with `FATAL: Could not probe local source prior to connecting to the remote host: <reason>`, when a definition that names no port (a bare `esp32c5`, or a free-form name such as `esp32c5-kitchen`) finds no board or more than one, when `mode=` or `channel=` is wrong, and, on Linux, when another capture holds the port. Unless you give `--disable-retry`, the helper then tries again every 5 s by itself, in the Docker image's `helper` role as anywhere else, so a board plugged in later is picked up. A definition that names a port (`esp32c5-ttyACM0`, `device=`, a by-id link) connects even while that port is missing; the open fails, Kismet logs `Error connecting new remote source <name> (<uuid>) - cannot open /dev/ttyACM9: No such file or directory` and does not list the source, and the helper tries again every 5 s until the board is there.
 
 ## What Kismet shows for a source
 
 | Field | Value | Example |
 |---|---|---|
-| UUID | `E5C5000<M>-0000-0000-0000-<MAC>`, with M = 1 wifi, 2 zigbee, 3 btle | `E5C50002-0000-0000-0000-F0F5BD010203` |
+| UUID | `E5C5000<M>-0000-0000-0000-<MAC>`, with M = 1 wifi, 2 zigbee, 3 btle, 4 its | `E5C50002-0000-0000-0000-F0F5BD010203` |
 | Hardware | `Espressif USB-Serial-JTAG (<MAC>)`, or `ESP32-C5` when the MAC is not known | `Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03)` |
 | Capture interface | C helper: `esp32c5-<tty>`, however the source was defined. Python remote helper: the port it opened, as the definition names it (`COM14`, `/dev/ttyACM0`, a by-id path) or as found for a definition that names none. | `esp32c5-ttyACM0`; `COM14` |
 
 These are the values Kismet's REST API gave for real boards with both helpers, local and remote; the web UI shows the same fields but was not looked at in a browser. Older builds showed the hardware as `ESP32-C5 (<MAC>)`.
 
-- One board has three UUIDs, one per radio. They stay the same across ttyACM renumbering and across the two helpers, so Kismet recognises a board it has seen before.
+- One board has four UUIDs, one per radio. They stay the same across ttyACM renumbering and across the two helpers, so Kismet recognises a board it has seen before.
 - Without a MAC the UUID comes from a hash of the device path, and a different path then means a different UUID. That happens with the fake board, with a board not identifiable at that moment, and with the C helper on macOS and the BSDs, where it has no Linux sysfs to read the MAC from. The Python remote helper reads the MAC from pyserial's port list, which should give it on macOS too, and perhaps on the BSDs; neither has been tried.
 - Kismet matches remote sources by UUID only, and keeps a source in error in its list. A UUID that changes therefore leaves a second, stale entry. Pin it with `uuid=` if you need to, or name the board by its by-id link.
 - Within one Kismet run, a remote source that reconnects under a UUID Kismet knows keeps every option of its earlier definition that the new one leaves out, such as `channel_hop=false` or `name=`; options the new definition gives replace the old ones. After a session with `channel_hop=false`, a plain `esp32c5-ttyACM0` from the same board stays locked. Write `channel_hop=true`, or restart Kismet. This is Kismet's doing, and the same with both remote helpers.
@@ -237,7 +246,7 @@ A board captures with one radio at a time, and every change of radio reboots it.
 
 - To change radio, close the source and open one for the other radio. The board reboots. In the last hardware runs that took about 1.5 s from "launched" to "capturing" with either helper (2.5 to 3 s when the board's USB port went away and came back), against about 1 to 1.5 s when the board was already on that radio: both helpers send the radio first and wait 0.8 s before they start the capture, even when the board is on it already.
 - Now and then a board stops answering after a change of radio: its USB port goes away and comes back, and the board then sends nothing until it is reset with esptool or unplugged and plugged in again ([Troubleshooting](Troubleshooting#a-board-stops-answering-after-a-radio-switch)).
-- On Linux both helpers' `--list` leave out a board that is in use, all three of its names (the Python remote helper adds a `Left out, in use by another capture: <port>` line), and Kismet's list of interfaces, which the Data Sources panel shows, stops offering it. That was checked through Kismet's REST API, not in a browser.
+- On Linux both helpers' `--list` leave out a board that is in use, all four of its names (the Python remote helper adds a `Left out, in use by another capture: <port>` line), and Kismet's list of interfaces, which the Data Sources panel shows, stops offering it. That was checked through Kismet's REST API, not in a browser.
 - The Python remote helper refuses at startup, with exit code 2, two definitions that want the same port (`esp32c5-COM14 and esp32c5:device=com14,mode=zigbee both want COM14`) and two that name no port (`esp32c5:mode=wifi and esp32c5:mode=zigbee name no port, so both would take the same board; ...`).
 - On Linux the lock is an `flock` on the device node, plus the tty's exclusive mode (TIOCEXCL), under which every other open of the port fails; on Windows it is the exclusive open that every COM port has. The C helper and the Python remote helper take the same lock, so they keep out of each other's way, and esptool is refused too. The exclusive mode is not used on a pseudo-terminal, such as the fake board's. macOS and the BSDs have not been tried.
 
@@ -260,11 +269,12 @@ A board captures with one radio at a time, and every change of radio reboots it.
 Put permanent sources in `kismet_site.conf` in Kismet's config directory (for example `~/kismet-install/etc/kismet_site.conf` for a build with `--prefix=$HOME/kismet-install`). Kismet loads it last. Change the device names to your boards':
 
 ```ini
-source=esp32c5-ttyACM0:name=c5-wifi
-source=esp32c5zigbee-ttyACM1:name=c5-zigbee,channel=20,channel_hop=false
-source=esp32c5btle-ttyACM2:name=c5-btle
+source=esp32c5-ttyACM0:name=c5-wifi,type=esp32c5
+source=esp32c5zigbee-ttyACM1:name=c5-zigbee,channel=20,channel_hop=false,type=esp32c5
+source=esp32c5btle-ttyACM2:name=c5-btle,type=esp32c5
 ```
 
+- Each line carries `type=esp32c5`, so that Kismet opens it without probing for its type ([above](#probing-and-when-to-add-typeesp32c5)).
 - Every `source=` line in `kismet_site.conf` is used. Together they replace any `source=` lines in the base config files (Kismet ships none). Write `source+=` instead if you want to add to base-file sources.
 - **Any `-c` on the command line makes Kismet ignore every `source=` line.** Kismet says so: `Data sources passed on the command line (via -c source), ignoring source= definitions in the Kismet config file.`
 - There are no inline comments. `source=esp32c5-ttyACM0 # kitchen` puts `# kitchen` into the definition. Put comments on their own line, starting with `#`.
@@ -282,15 +292,15 @@ kismet -c 'esp32c5-ttyACM0:channels="1,6,11",name=c5-24ghz'
 
 ### The web UI
 
-Kismet's **Data Sources** panel lists what the helpers can see. The C helper lists each free board three times, once per radio:
+Kismet's **Data Sources** panel lists what the helpers can see. The C helper lists each free board four times, once per radio:
 
 ```text
-esp32c5-ttyACM0    esp32c5zigbee-ttyACM0    esp32c5btle-ttyACM0
+esp32c5-ttyACM0    esp32c5zigbee-ttyACM0    esp32c5btle-ttyACM0    esp32c5its-ttyACM0
 ```
 
-These are alternatives: pick one. **Enable Source** opens it as `<listed name>:type=esp32c5`, for example `esp32c5zigbee-ttyACM0:type=esp32c5`. The board then drops out of the list, all three of its names. If you enable another of its names from a list that has not refreshed yet, that source fails with "already in use".
+These are alternatives: pick one. **Enable Source** opens it as `<listed name>:type=esp32c5`, for example `esp32c5zigbee-ttyACM0:type=esp32c5`. The board then drops out of the list, all four of its names. If you enable another of its names from a list that has not refreshed yet, that source fails with "already in use".
 
-Only Kismet's REST API was checked, with four real boards: its list of interfaces had three rows per board, and all three rows of a board went away while a source of either helper held it. The panel itself has not been looked at in a browser; what **Enable Source** sends is read from the web UI's code.
+Only Kismet's REST API was checked, with four real boards, before the ITS-G5 radio was added: its list of interfaces had three rows per board, and all three rows of a board went away while a source of either helper held it. The panel itself has not been looked at in a browser; what **Enable Source** sends is read from the web UI's code.
 
 ### The REST API
 
@@ -328,10 +338,10 @@ Do not add a board as a local source, with `add_source.cmd` or the web UI, while
 
 ### Docker
 
-The image's `kismet` role adds one source per board it finds, each in `ESP32C5_MODE` (default `wifi`). The demo image does not look for boards; it adds only its fake board and whatever `KISMET_SOURCES` holds. To choose the sources yourself, set `KISMET_SOURCES`, with the definitions separated by spaces. A definition cannot contain a space. Set it too when other ESP32 boards are plugged in, since the image finds boards by USB ID and would add those as well.
+The image's `kismet` role adds one source per board it finds, each in `ESP32C5_MODE` (default `wifi`; `zigbee`, `btle` and `its` choose the other radios) and with `type=esp32c5` ([above](#probing-and-when-to-add-typeesp32c5)). With `ESP32C5_MODE=its`, `ESP32C5_NGV=on` (or `all`) adds `ngv=on` to each. The demo image does not look for boards; it adds only its fake board and whatever `KISMET_SOURCES` holds. To choose the sources yourself, set `KISMET_SOURCES`, with the definitions separated by spaces. A definition cannot contain a space; give each one `type=esp32c5`, as below. Set `KISMET_SOURCES` also when other ESP32 boards are plugged in, since the image finds boards by USB ID and would add those as well.
 
 ```bash
-KISMET_SOURCES="esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee esp32c5-ttyACM2:mode=btle"
+KISMET_SOURCES="esp32c5-ttyACM0:mode=wifi,type=esp32c5 esp32c5-ttyACM1:mode=zigbee,type=esp32c5 esp32c5-ttyACM2:mode=btle,type=esp32c5"
 ```
 
 The container makes the same `/dev/serial/by-id/...` links as the host, so a by-id definition works there too. On the Raspberry Pi, a container made the links for its four boards and ran four sources named by them, on three radios.
@@ -380,10 +390,15 @@ Change the port names, the address and the key to yours. The first group is for 
 | A friendly name in Kismet | `esp32c5btle-ttyACM2:name=hall-ble` |
 | Zigbee locked on channel 20 | `esp32c5zigbee-ttyACM1:channel=20,channel_hop=false` |
 | Wi-Fi locked on channel 36 | `esp32c5-ttyACM0:channel=36,channel_hop=false` |
+| ITS-G5 (V2X) on the control channel, 180 | `esp32c5its-ttyACM0` |
+| ITS-G5 on channel 176 | `esp32c5its-ttyACM0:channel=176` |
+| ITS-G5 hopping 176 and 180 | `esp32c5its-ttyACM0:channels="176,180"` |
+| ITS-G5 with the 802.11bd (NGV) detector | `esp32c5its-ttyACM0:ngv=on,type=esp32c5` |
 | Wi-Fi hopping 1, 6 and 11 only | `esp32c5-ttyACM0:channels="1,6,11"` |
 | Wi-Fi hopping 5 GHz UNII-1 and UNII-3 only (no DFS channels) | `esp32c5-ttyACM0:channels="36,40,44,48,149,153,157,161,165"` |
 | Wi-Fi without 12-14 | `esp32c5-ttyACM0:block_channels="12,13,14"` |
 | Show the reason a definition does not open | `esp32c5:type=esp32c5` |
+| Any of these opened without the probe, as in `kismet_site.conf` | the same with `,type=esp32c5` at the end, or `:type=esp32c5` after a bare name: `esp32c5zigbee-ttyACM1:channel=20,channel_hop=false,type=esp32c5`, `esp32c5its-ttyACM0:type=esp32c5` |
 | The fake board | `esp32c5:device=/tmp/esp32c5-fake,mode=wifi` |
 | Windows, Python remote helper, Wi-Fi on COM14 | `esp32c5-COM14` |
 | Windows, the same board for Zigbee on channel 15, locked | `esp32c5zigbee-COM14:channel=15,channel_hop=false` |

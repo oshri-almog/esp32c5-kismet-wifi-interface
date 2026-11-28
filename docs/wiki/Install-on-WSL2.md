@@ -39,7 +39,7 @@ flowchart LR
 | What | Result |
 |---|---|
 | Building Kismet in WSL2 | WSL2 Ubuntu 24.04 (x86_64) on Windows 11 Pro. Kismet at commit `cfe427074` with the ESP32-C5 source, built and installed as root into `/root/kismet-install`. It reports `Kismet 2026.09.0-cfe427074`. |
-| Way A with a real board | One board on COM32, the Python remote helper on Windows (Python 3.13.2), Kismet in WSL2 with WSL's default networking (no `.wslconfig`). On 2026-10-02 (firmware image 01a50bd6), with an API key, a Wi-Fi source found 82 Wi-Fi devices in about 40 s and came back by itself after Kismet restarts, through `127.0.0.1` and through `localhost`. Later that day the current helper ran Wi-Fi with a login, and Bluetooth LE and 802.15.4 with an API key, through `127.0.0.1`; the 802.15.4 source saw no packets, with no Zigbee or Thread devices nearby. Earlier, with an older version of the helper, Wi-Fi on both bands, Bluetooth LE and 802.15.4 sources all ran, with a login; a second board, on COM30, was wedged with Windows error 31 for most of that run ([Install on Windows](Install-on-Windows) explains the error). |
+| Way A with a real board | One board on COM32, the Python remote helper on Windows (Python 3.13.2), Kismet in WSL2 with WSL's default networking (no `.wslconfig`). On 2026-10-02 (firmware image 01a50bd6), with an API key, a Wi-Fi source found 82 Wi-Fi devices in about 40 s and came back by itself after Kismet restarts, through `127.0.0.1` and through `localhost`. Later that day the helper as of `v0.1.0` ran Wi-Fi with a login, and Bluetooth LE and 802.15.4 with an API key, through `127.0.0.1`; the 802.15.4 source saw no packets, with no Zigbee or Thread devices nearby. Earlier, with an older version of the helper, Wi-Fi on both bands, Bluetooth LE and 802.15.4 sources all ran, with a login; a second board, on COM30, was wedged with Windows error 31 for most of that run ([Install on Windows](Install-on-Windows) explains the error). |
 | The fake board | The project's end-to-end tests with the fake board and a real Kismet, for the C helper and for the Python remote helper ([Development and Testing](Development-and-Testing)), ran in WSL2. |
 | Not tested | Way B (usbipd-win); any board inside WSL2; Kismet in WSL2 as a normal user; reaching Kismet in WSL2 from another machine; Windows 10. |
 
@@ -280,7 +280,7 @@ usbipd-win shares a USB device from Windows over USB/IP, and WSL2 attaches it as
    ~/kismet-install/bin/kismet_cap_esp32c5 --list 2>&1
    ```
 
-   `--list` should show the board three times, once per radio, as on any Linux machine; it writes to stderr and exits with status 2, which is normal. <!-- VERIFY: that an attached board appears as /dev/ttyACM0 in WSL2 (the cdc_acm driver in the WSL2 kernel) and that --list finds it through sysfs -->
+   `--list` should show the board four times, once per radio, as on any Linux machine; it writes to stderr and exits with status 2, which is normal. <!-- VERIFY: that an attached board appears as /dev/ttyACM0 in WSL2 (the cdc_acm driver in the WSL2 kernel) and that --list finds it through sysfs -->
 9. Stop the Kismet from step 3 with Ctrl+C in its window. Only one Kismet can have port 2501: a second one exits with `Could not initialize HTTP server on 0.0.0.0:2501, could not bind socket`. Then, in the root shell from step 4, start Kismet again with the board as a local source. Change `ttyACM0` to the board's port:
 
    ```bash
@@ -290,7 +290,7 @@ usbipd-win shares a USB device from Windows over USB/IP, and WSL2 attaches it as
 
    Look for `INFO: c5-wifi capturing (wifi)`. `esp32c5zigbee-ttyACM0` and `esp32c5btle-ttyACM0` select the other radios; [Source Definitions](Source-Definitions) has every form. Kismet runs as root here, so it can open the port. As a normal user you would need the port's group, as on [Install on Linux](Install-on-Linux).
 
-   Instead of restarting, you can leave the Kismet from step 3 running and enable the board in the web UI's **Data Sources** panel, where the C helper offers it once per radio (`esp32c5-ttyACM0`, `esp32c5zigbee-ttyACM0`, `esp32c5btle-ttyACM0`), as on [Install on Linux](Install-on-Linux). <!-- VERIFY: that a board attached through usbipd-win after Kismet started appears in the Data Sources panel and can be enabled there -->
+   Instead of restarting, you can leave the Kismet from step 3 running and enable the board in the web UI's **Data Sources** panel, where the C helper offers it once per radio (`esp32c5-ttyACM0`, `esp32c5zigbee-ttyACM0`, `esp32c5btle-ttyACM0`, `esp32c5its-ttyACM0`), as on [Install on Linux](Install-on-Linux). <!-- VERIFY: that a board attached through usbipd-win after Kismet started appears in the Data Sources panel and can be enabled there -->
 10. To give the board back to Windows, stop Kismet and detach it:
 
     ```powershell

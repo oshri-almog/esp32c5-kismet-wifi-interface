@@ -17,12 +17,15 @@
 - [WSL2](Install-on-WSL2)
 - [macOS and BSD](Install-on-macOS-and-BSD)
 - [Docker](Install-with-Docker)
+- [Android phone](Android-App)
 
 **Features**
 
 - [Wi-Fi capture](Wi-Fi-Capture)
 - [Zigbee and Thread capture](Zigbee-and-Thread-Capture)
 - [Bluetooth LE capture](Bluetooth-LE-Capture)
+- [ITS-G5 (V2X) capture](ITS-G5-Capture)
+- [Aircraft and radiosondes](Aircraft-and-Radiosondes)
 - [Channel control](Channel-Control)
 - [Multiple boards](Multiple-Boards)
 - [Remote capture](Remote-Capture)
@@ -36,6 +39,7 @@
 - [Windows boards to a Pi](Guide-Windows-Boards-to-a-Pi)
 - [Running as a service](Guide-Running-as-a-Service)
 - [Exporting to Wireshark](Guide-Exporting-to-Wireshark)
+- [Cabled RF test](Guide-Cabled-RF-Test)
 - [Updating](Guide-Updating)
 
 **Reference**

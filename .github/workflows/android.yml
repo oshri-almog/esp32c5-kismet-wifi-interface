@@ -1,0 +1,156 @@
+# Builds the Android app in android/ with the sniffer firmware bundled for its flasher:
+#   firmware   the firmware in firmware/ for the ESP32-C5, and for the ESP32-S3 when the checkout
+#              has its sdkconfig.defaults.esp32s3, with ESP-IDF v5.5.5 in Espressif's image (the
+#              same image and digest as firmware.yml)
+#   apk        the native parts (libusb, patched librtlsdr, rtl_433, dump978, rs1729's radiosonde
+#              decoders: android/native/sources.env), their tests on recordings, the unit tests and
+#              the release APK, by android/build-env/build.sh, on GitHub's Ubuntu runner with its
+#              Android SDK; the APK is uploaded as the "android-app" artifact, and next to it, as
+#              "android-app-source", the corresponding source of its GPL programs (GPL-2.0 s. 3,
+#              GPL-3.0 s. 6): this repository at the commit built, and the upstream sources
+#              android/native/sources.env pins, as fetched. The APK carries the licence texts and
+#              says where its source is (Settings, Licences).
+#
+# The APK is signed with the runner's debug key unless KR_KEYSTORE and its passwords are set
+# (android/app/build.gradle.kts): fine for sideloading, but each runner's key differs, so an APK
+# from another run does not install over it without uninstalling first.
+#
+# Actions are pinned to commit SHAs (the version is in the comment), as in the other workflows.
+
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
+    paths:
+      - "android/**"
+      - "firmware/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "firmware/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container:
+      # v5.5.5 (linux/amd64 and linux/arm64)
+      image: espressif/idf:v5.5.5@sha256:a9231d0697ab8f7517cc072e93b7c83e04907bfbfba80b6440d7dbbf90665cf2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Let git use the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # One build directory and one sdkconfig per chip, so the two builds do not share a config
+      - name: Build the firmware for each chip
+        working-directory: firmware
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -B build_c5 -D SDKCONFIG=build_c5/sdkconfig set-target esp32c5
+          idf.py -B build_c5 -D SDKCONFIG=build_c5/sdkconfig build
+          if [ -f sdkconfig.defaults.esp32s3 ]; then
+            idf.py -B build_s3 -D SDKCONFIG=build_s3/sdkconfig set-target esp32s3
+            idf.py -B build_s3 -D SDKCONFIG=build_s3/sdkconfig build
+          else
+            echo "no ESP32-S3 configuration in this checkout: the app bundles the ESP32-C5 build alone"
+          fi
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: firmware-builds
+          path: |
+            firmware/build_*/flasher_args.json
+            firmware/build_*/project_description.json
+            firmware/build_*/bootloader/bootloader.bin
+            firmware/build_*/partition_table/partition-table.bin
+            firmware/build_*/esp32c5_sniffer.bin
+          if-no-files-found: error
+
+  apk:
+    needs: firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: firmware-builds
+          path: firmware
+
+      # The NDK and CMake versions build-native.sh expects, next to what the runner image has
+      - name: Android SDK parts
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+
+      # The app's ADS-B demodulator, built for the runner, on dump1090's Mode S recording: it has to
+      # find frames whose CRC checks out (133 of them when this was written)
+      - name: ADS-B demodulator on a recording
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/modes1.bin" https://raw.githubusercontent.com/antirez/dump1090/7ca5a4b3a40293343be92f4b9840259935340597/testfiles/modes1.bin
+          echo "3a33e16025da8669149c780075950b4e908ca036ea21f9583c113f60d5fb3094  $RUNNER_TEMP/modes1.bin" | sha256sum -c -
+          cc -O2 -o "$RUNNER_TEMP/adsb_test" android/native/test/adsb_test.c -lpthread
+          "$RUNNER_TEMP/adsb_test" "$RUNNER_TEMP/modes1.bin" > /dev/null
+
+      # The app's UAT decoder and radiosonde front end, built for the runner with rs1729's decoders,
+      # on recordings from the pinned sources: dump978's 1143 sample messages bit for bit, the RS
+      # repository's RS41 and DFM recordings decoded through kr-sonde as by the decoder alone, its
+      # iMet-1-AB named and left, and kr-sonde's scan. It leaves the PC builds the app's end-to-end
+      # unit tests run on. No radio; the radiosonde_auto_rx samples, unlicensed, are not used here.
+      - name: Native decoders on recordings (UAT, radiosondes)
+        run: |
+          sh android/native/fetch-sources.sh
+          sh android/native/test/run-native-tests.sh
+
+      - name: Build and test the app
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          builds=""
+          for d in firmware/build_c5 firmware/build_s3; do
+            [ -f "$d/flasher_args.json" ] && builds="$builds $PWD/$d"
+          done
+          KR_NATIVE_TESTS=0 FIRMWARE_BUILDS="$builds" OUT="$PWD/dist" sh android/build-env/build.sh .
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-app
+          path: dist/*.apk
+          if-no-files-found: error
+
+      # The source the APK's GPL programs were built from, which its SOURCES.txt points to: the
+      # repository at this commit, and third_party/ as fetch-sources.sh fetched it (librtlsdr
+      # patched), without the upstream repositories' git data
+      - name: The APK's corresponding source
+        run: |
+          mkdir -p source
+          git archive --format=tar.gz --prefix=esp32c5-kismet-wifi-interface/ -o source/repository.tar.gz HEAD
+          tar -czf source/android-native-third-party.tar.gz --exclude=.git -C android/native third_party
+          ls -l source
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-app-source
+          path: source/*.tar.gz
+          if-no-files-found: error

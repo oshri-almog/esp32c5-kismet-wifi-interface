@@ -90,7 +90,7 @@ On the test Pi this kept the source on channel 20, with the C helper and with th
 
 A channel the radio does not have is refused before the board is touched, for example `channel=27`: `esp32c5zigbee-ttyACM0: channel=27 is not a channel the board can tune to in zigbee mode`. Without `type=esp32c5` in the definition, Kismet shows only `Unable to find driver for ...` for such a mistake; add it to see the reason.
 
-To keep the lock across restarts, put the same definition in `~/kismet-install/etc/kismet_site.conf` as `source=esp32c5zigbee-ttyACM0:name=c5-zigbee,channel=20,channel_hop=false`, and start Kismet without `-c`.
+To keep the lock across restarts, put the same definition in `~/kismet-install/etc/kismet_site.conf`, with `type=esp32c5` so that Kismet opens it without probing for its type ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)), as `source=esp32c5zigbee-ttyACM0:name=c5-zigbee,channel=20,channel_hop=false,type=esp32c5`, and start Kismet without `-c`.
 
 **In the web UI,** while Kismet runs: open **Data Sources**, expand the source, and under **Channel Options** press **Lock**. That locks the source on the first channel of its list; then click the channel you want among the channel buttons. **Hop** goes back to hopping. <!-- VERIFY: the Lock / channel-button sequence in Kismet's Data Sources panel in a browser, with an esp32c5 source (only the REST calls below were run) -->
 

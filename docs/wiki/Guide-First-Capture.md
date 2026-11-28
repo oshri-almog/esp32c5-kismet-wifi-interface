@@ -242,6 +242,7 @@ The capture stays in `~/kismet-logs`, in a file named like `Kismet-20260928-14-0
 | `Unable to find datasource for 'esp32c5'` | This Kismet has no ESP32-C5 source type: it was built without `add-to-kismet.sh`, or you started another Kismet, such as a distribution package's. Start `~/kismet-install/bin/kismet`, and check that the configure summary in step 3 showed `ESP32-C5: yes` |
 | Kismet stops at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace | A source with `type=esp32c5` while the C helper is missing: this Kismet version crashes instead of saying so. Check for `kismet_cap_esp32c5` in `~/kismet-install/bin`, and run `make install` from step 3 again |
 | `c5-wifi: no capture from the board on /dev/ttyACM0 for 15 seconds; is it flashed with the esp32c5 sniffer firmware, and is nothing else holding the port?` in Kismet's log, and Kismet tries again 5 s later. Kismet records only `IPC connection closed` as the source's error, so look for the reason in the log | Replug the board (it may be stuck in download mode), or flash it again (step 1) |
+| Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashes this Kismet version as it starts. Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
 | `Unable to open KismetDB log at ...` and Kismet exits | Start Kismet in a directory you can write to, as in step 5 |
 
 [Troubleshooting](Troubleshooting) has the rest.
@@ -309,7 +310,7 @@ Differences from the native route:
 
 - `docker compose up` downloads the published arm64 image, about 48 MB, instead of compiling Kismet on the Pi; building the image there took about 80 minutes on the test Pi 4 (8 GB). <!-- VERIFY: the published image pulls on a Pi 4 (its arm64 image is on ghcr.io, but has not been pulled there with Docker yet) -->
 - Debian's `docker.io` package does not include Compose; [Install with Docker](Install-with-Docker) says what to install, or use the plain `docker run` command on [Install on Raspberry Pi](Install-on-Raspberry-Pi).
-- On the test Pi, four real boards captured in the container with the current image, found by themselves and named by their `/dev/serial/by-id/` links.
+- On the test Pi, four real boards captured in the container with the image as of `v0.1.0`, found by themselves and named by their `/dev/serial/by-id/` links.
 
 ## Next steps
 

@@ -13,6 +13,12 @@
 # The smoke test (tests/docker_smoke.sh) runs every container with Docker's default capabilities,
 # so it also checks that nothing in the image needs NET_ADMIN (see docker/kismet_site.conf).
 #
+# The decoder job runs tests/c/run_its.sh, the tests of the ITSG5 phy's frame decoder
+# (kismet/its_decode.c), which needs nothing but the runner's C compiler and takes seconds, and
+# tests/c/run_adsb_ext.sh and run_radiosonde.sh, the record parsers of the ADS-B extension and the
+# RADIOSONDE phy (kismet/adsb_ext_records.h, radiosonde_records.h) on tests/sdr/*.jsonl, which need
+# only nlohmann/json.hpp from Kismet at KISMET_REF (keep it equal to docker/Dockerfile's).
+#
 # Each architecture builds on its own native runner: Kismet is a large C++ build, and under QEMU
 # emulation it would take hours. The arm64 runner (ubuntu-24.04-arm) is free in public
 # repositories, and since 2026-01-29 it runs in private ones too, on fewer cores and on the plan's
@@ -36,6 +42,13 @@ on:
       - ".dockerignore"
       - "tools/fake_board.py"
       - "tests/docker_smoke.sh"
+      - "tests/c/run_its.sh"
+      - "tests/c/test_its_decode.c"
+      - "tests/c/run_adsb_ext.sh"
+      - "tests/c/test_adsb_ext.cc"
+      - "tests/c/run_radiosonde.sh"
+      - "tests/c/test_radiosonde.cc"
+      - "tests/sdr/**"
       - ".github/workflows/docker.yml"
   pull_request:
     paths:
@@ -44,6 +57,13 @@ on:
       - ".dockerignore"
       - "tools/fake_board.py"
       - "tests/docker_smoke.sh"
+      - "tests/c/run_its.sh"
+      - "tests/c/test_its_decode.c"
+      - "tests/c/run_adsb_ext.sh"
+      - "tests/c/test_adsb_ext.cc"
+      - "tests/c/run_radiosonde.sh"
+      - "tests/c/test_radiosonde.cc"
+      - "tests/sdr/**"
       - ".github/workflows/docker.yml"
   workflow_dispatch:
 
@@ -56,6 +76,39 @@ env:
   PUSH: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  # The decoder as C99 and C++, and its tests with the address and undefined behaviour sanitizers
+  decoder:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A runner's kernel can randomise mmap addresses over more bits than an older address
+      # sanitizer runtime handles, which then fails as the test starts; 28 bits it handles
+      - name: ITS-G5 decoder tests
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          sh tests/c/run_its.sh
+
+      # Only Kismet's nlohmann/ directory, for json.hpp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kismetwireless/kismet
+          ref: cfe427074b7ffcfcbc055a123c1df3b3cde60d59 # KISMET_REF in docker/Dockerfile
+          path: kismet-src
+          sparse-checkout: nlohmann
+          persist-credentials: false
+
+      - name: ADS-B extension and radiosonde record parser tests
+        run: |
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          sh tests/c/run_adsb_ext.sh kismet-src
+          sh tests/c/run_radiosonde.sh kismet-src
+
   build:
     strategy:
       fail-fast: false
@@ -99,7 +152,7 @@ jobs:
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=${{ env.PLATFORM_PAIR }}
 
-      - name: Smoke test (fake board, all three radios, the helper role)
+      - name: Smoke test (fake board, all four radios with ITS-G5, the helper role)
         run: sh tests/docker_smoke.sh esp32c5-kismet:demo
 
       - name: Log in to ghcr.io
@@ -119,7 +172,7 @@ jobs:
           images: ${{ env.REGISTRY_IMAGE }}
           labels: |
             org.opencontainers.image.title=esp32c5-kismet
-            org.opencontainers.image.description=Kismet with the ESP32-C5 capture source: Wi-Fi 2.4/5 GHz, Zigbee/Thread and BLE advertising from ESP32-C5 boards
+            org.opencontainers.image.description=Kismet with the ESP32-C5 capture source: Wi-Fi 2.4/5 GHz, Zigbee/Thread, BLE advertising and ITS-G5 (V2X, 802.11p) from ESP32-C5 boards
             org.opencontainers.image.licenses=GPL-2.0-or-later
 
       # From the cache the demo build filled, so nothing compiles again here. The push only when

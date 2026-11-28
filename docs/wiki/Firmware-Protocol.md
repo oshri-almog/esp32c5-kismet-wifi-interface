@@ -1,4 +1,4 @@
-The board speaks a small line protocol over its native USB port: text commands in, a PCAP stream out. This page is for people who write their own host software for the board, or debug one with a serial terminal. It covers the commands, what the board sends back, the byte layout of the stream for each radio, and the board's habits: the reboot on a change of radio, the reset lines, throughput and the remembered radio. The C helper and the Python remote helper are two implementations of the host side; the rules they follow are summed up in [Syncing on the stream](#syncing-on-the-stream).
+The board speaks a small line protocol over its native USB port: text commands in, a PCAP stream out. This page is for people who write their own host software for the board, or debug one with a serial terminal. It covers the commands, what the board sends back, the byte layout of the stream for each radio, the 802.11bd (NGV) detector of ITS-G5 mode, and the board's habits: the reboot on a change of radio, the reset lines, throughput and the remembered radio. The C helper and the Python remote helper are two implementations of the host side; the rules they follow are summed up in [Syncing on the stream](#syncing-on-the-stream).
 
 The firmware is one C file: [firmware/main/esp32c5_sniffer.c](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/firmware/main/esp32c5_sniffer.c). The protocol is the same as in the sibling project esp32c5-wireshark-sniffer, so a board flashed for one is expected to work with the other. A board on the sibling's published 1.2.0 firmware captured all three radios under this project's helpers in the tests; a board on this project's firmware has not been tried in the sibling's Wireshark extcap. Differences in older builds are listed below.
 
@@ -47,39 +47,79 @@ Commands are ASCII lines ending in `\n`.
 
 | Command | What it does | Answer on USB |
 |---|---|---|
-| `START [<unix time in µs>\|0] [<nonce>]` | Restart the stream: marker line, PCAP global header, records. Optionally set the clock. | yes |
+| `START [<unix time in µs>\|0] [<nonce>] [NGV=OFF\|CAND\|ALL]` | Restart the stream: marker line, PCAP global header, records. Optionally set the clock, and in ITS-G5 mode turn the NGV detector on. | yes |
 | `CHANNELS <spec>` (also `CHANNEL`) | Set the channel list: one channel locks, several hop. `0` or `AUTO` restores the built-in list. | no |
 | `DWELL <ms>` | Time on each channel of a list: 20 to 60000 ms. | no |
-| `MODE WIFI\|802154\|BLE` | Choose the radio. Another radio than the current one reboots the board. | no (the board reboots and restarts the stream) |
+| `MODE WIFI\|802154\|BLE\|ITS` | Choose the radio. Another radio than the current one reboots the board. | no (the board reboots and restarts the stream) |
 | `TXTEST [n]` | Transmit `n` 802.15.4 test frames. 802.15.4 mode only. | no |
 
 ### START
 
 ```text
-START [<unix time in µs>|0] [<nonce>]
+START [<unix time in µs>|0] [<nonce>] [NGV=OFF|CAND|ALL]
 ```
 
-- **Time**: decimal digits only, non-zero. When valid, packet timestamps are wall-clock time from now on. When it is absent, `0` or invalid, the clock is left as it was: counting from boot after a reset, or from the last valid `START` time.
+- **Time**: decimal digits only, non-zero. When valid, packet timestamps are wall-clock time from now on, run on by the board's crystal. When it is absent, `0` or invalid, the clock is left as it was: counting from boot after a reset, or from the last valid `START` time. Nothing tells the board the time again while it captures: a host whose clock may be set meanwhile should move the packet times by the step itself, as both helpers do ([How It Works](How-It-Works#the-boards-clock)), rather than send `START` again, which restarts the stream.
 - **Nonce**: 1 to 16 characters, letters and digits only. Anything else is ignored, and the answer then carries no nonce. To send a nonce without a time, write `START 0 <nonce>`.
+- **`NGV=`**: the 802.11bd (NGV) detector for this stream. It is read only as the third word, after a time (`0` counts) and a valid nonce, and its value in any case. Without it the detector is off and the answer is what it always was. See [The NGV detector](#the-ngv-detector-start--ngv).
 
 What happens:
 
 1. The request goes into a queue that holds one. Of several `START`s close together, only the last one counts.
 2. The board's writer task picks it up within about 100 ms.
 3. It **discards every frame already buffered**: those belong to the previous stream.
-4. It applies the time.
+4. It applies the time as of when the line was read. The command task notes the board's clock as the line's last bytes arrive, and from then on the board's clock reads the time `START` gave, counted from that moment. So it runs behind the host's only by the time the line took to cross USB, estimated at about a millisecond (not measured), and not by the writer task's wait. Firmware from before the NGV detector took the time when the writer picked the request up, up to about 0.1 s later on a quiet channel.
 5. It sends the answer, in one USB write:
 
 ```text
-\n<<START>> <nonce>\n  followed by the 24-byte PCAP global header
-\n<<START>>\n          (without a nonce)
+\n<<START>> <nonce>\n           followed by the 24-byte PCAP global header
+\n<<START>>\n                   (without a nonce)
+\n<<START>> <nonce> NGV=CAND\n  (to a START with NGV=: the mode taken, OFF, CAND or ALL, or NO)
 ```
 
 Note the **leading `\n`** before the marker. PCAP records follow. The last test measured about 0.11 s from `START` to the answer.
 
 Use a fresh nonce for every `START`, and sync only on the marker with your own nonce. Anything before it is boot text, or an older stream. The helpers send 8 lower-case hex characters.
 
-UART0 logs `stream restarted by host` (or `..., clock synchronised`). If the answer cannot be written because nobody reads the port, it logs `start marker not sent, is the host reading the port?`.
+UART0 logs `stream restarted by host, NGV OFF`, or `stream restarted by host, clock synchronised, NGV OFF` for a `START` with a time; the last word is the detector's mode, or `NO`. If the answer cannot be written because nobody reads the port, it logs `start marker not sent, is the host reading the port?`.
+
+### The NGV detector: START ... NGV=
+
+An ESP32-C5 cannot decode an 802.11bd (NGV) packet, but its 802.11p receiver probably delivers one as a 3 Mb/s frame whose FCS fails, and whose first 7 octets give the packet away ([ITS-G5 Capture](ITS-G5-Capture#the-ngv-detector-experimental)). The firmware normally drops every frame received with errors. The detector makes it pass them on, in records of their own, so that the host can look at them. It is a mode of the stream, which each host chooses with each `START`, and the board never stores it.
+
+| Word | Mode | What the board passes on, besides its usual records |
+|---|---|---|
+| none | off | nothing: the stream is what it always was |
+| `NGV=OFF` | off | the same, with the answer `NGV=OFF` |
+| `NGV=CAND` | candidates | frames received with errors (`rx_state` not 0), not metadata only, that the radio reports at rate code `0x0B` (L-SIG RATE 3 Mb/s at 10 MHz, `WIFI_PHY_RATE_6M`), with at least 7 octets |
+| `NGV=ALL` | all | every callback the usual path drops: every frame received with errors, and every metadata-only (MISC) callback |
+
+**The answer.** To a `START` with the word, the marker ends with the mode the board took: `\n<<START>> <nonce> NGV=CAND\n`, then the global header. `NO` is a refusal, with a reason on UART0: `NGV needs the ITS-G5 radio` in another mode, also on an ESP32-S3, whose build has no detector at all; `NGV needs OFF, CAND or ALL` for another value. A `START` without the word gets the plain answer, so firmware from before the detector, which ignores the word, answers a plain marker, and that is how a host knows it.
+
+**Turning it on and off.**
+
+- Only in ITS-G5 mode. Wi-Fi, 802.15.4 and Bluetooth LE never change.
+- On, the firmware widens the promiscuous filter to MGMT, CTRL, DATA, MISC, DATA_MPDU, DATA_AMPDU and FCSFAIL (`0x7F`), and the control-frame filter to every subtype, without turning promiscuous mode off and on. CTRL is needed because a frame received with errors is typed by its damaged frame-control field. Espressif documents `WIFI_PROMIS_FILTER_MASK_FCSFAIL` as not to be opened in general. Good frames go on as before: a good control frame is still dropped in a build without `SNIFFER_CAPTURE_CTRL_FRAMES`.
+- Off again, it puts both filters back as they were: `0x37` with this project's build.
+- The mode changes only at a `START`. `CHANNELS` and `DWELL` leave it alone, and the records carry the channel the board is on. A reboot, a change of radio with `MODE` included, comes back with it off. So does a host that sends `START` without the word.
+- A record of the detector's already queued when it goes off is dropped by the writer task.
+
+**What is passed on.**
+
+- **Errored frames** (vendor type 1): `min(sig_len, 4095)` octets, FCS included. 4095 is the largest L-SIG length, so an NGV packet is never cut that way. When the radio's reception ended early, so that `dump_len` + 4 is below `sig_len`, the driver's copy holds only the `dump_len` octets the MAC wrote, and only those are passed on, without an FCS. Nor is more passed on than the driver's block holds: the firmware takes the block's size from the heap (`heap_caps_get_allocated_size()`; the driver allocates a block for each callback, its 64-byte `rx_ctrl` and the octets written, and frees it after the callback) and cuts the frame to the block less 64, for a reception cut within the FCS or a `dump_len` that says more than was written. The heap may hand out a block up to 15 octets larger than asked (the TLSF heap of this build), so such a record may end in up to 15 octets the radio did not write, and when they reach `sig_len` it has Flags `0x50`; nothing past the block is read. Every cut is counted as `truncated`.
+- **Metadata only** (vendor type 2, `ngv=all` alone): the receive details without a frame.
+- **The detector's counters** (vendor type 3): the first record after the marker, then every 5 s, written straight to the port. The counters are cleared, and the detector set to the new mode, just before the marker is written, so the first record is usually all zero but may count a frame heard meanwhile.
+- **Rate limit**: two token buckets for each stream, records (50 a second, bursts of 100) and bytes (record header, radiotap and frame: 65536 a second, bursts of 65536). A record needs a token from both; one that misses either is dropped and counted as rate-limited. The board's usual records are never limited.
+
+The layouts are under [NGV detector records](#ngv-detector-records). UART0 says the mode at each `START` (above), the filter as read back at the first `START` and whenever it changes, `promiscuous filter 0x0000007f`, and every 10 s, while the detector is on, a line of its counters after the usual status line:
+
+```text
+I (123456) sniffer: NGV CAND since START: seen 120 (errored 120, misc 0, candidates 24) | passed on 24 | rate-limited 0, buffer full 0, truncated 0 | last: rx_state 0x01 rate 0x0b format 1 type 2 sig_len 144 dump_len 140 block 208 | filter 0x0000007f
+```
+
+`block` is the size of the driver's block for the last callback: 64 plus the octets in it, as the heap rounds it up; 0 after a `START`. With the whole frame there it should be about 64 + `sig_len`, which is what the host test's model of the driver gives; on a board it has not been looked at yet.
+
+None of this has run on a board: whether the radio passes frames with a bad FCS to the firmware at all, with their octets, and whether the filter change takes effect at once, are not known. The detector's code was checked by building both targets and by running the firmware's source on a PC against the fake board's records, in `tests/c/run_fw.sh` ([Development and Testing](Development-and-Testing#the-firmware-host-test)), whose Wi-Fi driver is a model.
 
 ### CHANNELS
 
@@ -93,6 +133,7 @@ CHANNELS AUTO
 
 - **One channel is a lock.** The board tunes once and stays. If the radio refuses the channel, the board retries every second, with a `channel <n> not set: <error>` warning each time.
 - **Several channels hop**, `DWELL` ms on each, in the order given. A channel the radio refuses is logged once and skipped for the rest of that list.
+- **The lock the board is already on changes nothing.** A one-channel spec that names the channel the board is locked on and tuned to is passed over, without a log line; the hosts resend the channel they are on. A lock the radio has not reached yet is set again, which retries it at once.
 - The list is not stored: every boot starts with the built-in list.
 
 **Spec grammar:**
@@ -104,7 +145,7 @@ item  = N | N "-" M
 
 | Rule | Example |
 |---|---|
-| Decimal numbers, 1 to 177. `0` inside a list, or a number over 177, refuses the whole spec. | `CHANNELS 1,0` is refused |
+| Decimal numbers, 1 to 177; in ITS-G5 mode 1 to 184. `0` inside a list, or a number over that, refuses the whole spec. | `CHANNELS 1,0` is refused; Wi-Fi: `CHANNELS 1-184` is refused |
 | No spaces inside the spec: the command is split on spaces. | `CHANNELS 1, 6` reads only `1,` and gives `[1]` |
 | A single number must be a channel of the current radio, or the whole spec is refused. | Wi-Fi: `CHANNELS 1,6,20` is refused |
 | A range keeps only the valid channels inside it. It needs `M >= N`. | Wi-Fi: `36-64` gives 36, 40, ..., 64 |
@@ -113,7 +154,7 @@ item  = N | N "-" M
 | A trailing comma is accepted. | `1,6,11,` |
 | At most 42 channels. More refuses the spec rather than cutting it short (with duplicates removed this cannot happen). | |
 
-Examples in Wi-Fi mode: `6`, `1,6,11`, `1-11`, `1-13,36,149-165`, `1-177` (all 42). In 802.15.4 mode: `15`, `11-26`.
+Examples in Wi-Fi mode: `6`, `1,6,11`, `1-11`, `1-13,36,149-165`, `1-177` (all 42). In 802.15.4 mode: `15`, `11-26`. In ITS-G5 mode: `180`, `176,180`, `172-184` (all 7).
 
 **Channels per radio:**
 
@@ -123,8 +164,12 @@ Examples in Wi-Fi mode: `6`, `1,6,11`, `1-11`, `1-13,36,149-165`, `1-177` (all 4
 | Wi-Fi 5 GHz | 36-64, 100-144, 149-177, in steps of 4 (28 channels) | 5000 + 5 × ch MHz (36 is 5180, 177 is 5885) |
 | 802.15.4 | 11-26, page 0 | 2405 + 5 × (ch − 11) MHz |
 | Bluetooth LE | 37 only | stands for all three advertising channels |
+| ITS-G5 | 172-184, in steps of 2 (7 channels) | 5000 + 5 × ch MHz (172 is 5860, 180 is 5900, 184 is 5920), 10 MHz wide |
 
 - Wi-Fi is 20 MHz wide on 2.4 GHz. On 5 GHz the driver picks the secondary channel itself.
+- Wi-Fi takes only the channels of the build's bands, `SNIFFER_BAND` ([Build-time settings](#build-time-settings)). A chip without the 5 GHz radio, such as the ESP32-S3 the same source builds for, and an ESP32-C5 built for 2.4 GHz alone, refuse 5 GHz numbers: `CHANNELS 36` is refused, and so is `1-13,36,149-165`, whose 36 is no channel of the build, while a range keeps its 2.4 GHz channels (`1-177` gives 1-14). An ESP32-C5 built for 5 GHz alone refuses 2.4 GHz numbers the same way: `CHANNELS 6` is refused, and `1-177` gives the 28 channels of 5 GHz. The Wi-Fi examples above are for this project's build, which has both bands.
+- The helpers cannot tell which bands a board has, and offer Kismet all 42 Wi-Fi channels for every board. On a board with one band, a hop to a channel of the other is refused without a word to the host, and the board stays where it was. Give such a board a `channels=` list of its own band ([Channel Control](Channel-Control#channel-lists)).
+- ITS-G5's channels are even, Wi-Fi's 173 and 177 odd: in ITS-G5 mode `CHANNELS 177` is refused, and in Wi-Fi mode `CHANNELS 180`. In ITS-G5 mode the PHY is tuned straight to the frequency, never through the Wi-Fi driver, and it takes any frequency it is handed, so the parser is the only check.
 - In one field test Kismet's channel tracker on the Pi reported frequencies up to 2484 MHz (channel 14); no packet on 2484 MHz is in the kept logs. Whether the board tunes to channels 144 and 169–177 and receives on them has not been tested (no traffic was ever seen there).
 - 802.15.4 channels outside 11-26 are refused by the parser, because the radio driver would assert and panic the board.
 - Bluetooth LE: the controller scans advertising channels 37, 38 and 39 together and cannot be restricted to one. `CHANNELS 37` is the only valid list; `38` and `39` are refused.
@@ -136,6 +181,7 @@ Examples in Wi-Fi mode: `6`, `1,6,11`, `1-11`, `1-13,36,149-165`, `1-177` (all 4
 | Wi-Fi | `6` | locked on 6 |
 | 802.15.4 | `11-26` | hopping 11, 12, ..., 26 at 250 ms each |
 | Bluetooth LE | `37` | all three advertising channels |
+| ITS-G5 | `180` | locked on 180, the control channel, whatever the build's Wi-Fi settings |
 
 A host that never sends `CHANNELS` gets exactly this. The Kismet helpers send one channel at a time, and Kismet does the hopping.
 
@@ -156,6 +202,7 @@ DWELL <ms>
 MODE WIFI
 MODE 802154
 MODE BLE
+MODE ITS
 ```
 
 | Radio | Words accepted (any case) | Link type after the switch |
@@ -163,8 +210,12 @@ MODE BLE
 | Wi-Fi | `WIFI` | 127 |
 | 802.15.4 (Zigbee, Thread) | `802154`, `ZIGBEE`, `THREAD` | 283 |
 | Bluetooth LE advertising | `BLE`, `BT`, `BLUETOOTH` | 256 |
+| ITS-G5 (V2X, IEEE 802.11p), receive only | `ITS`, `V2X`, `ITSG5`, `80211P` | 147 |
 
-`802.15.4` with dots is not accepted by the firmware (`unknown mode '802.15.4'`). The helpers accept it in source definitions and send `802154`.
+`802.15.4` with dots is not accepted by the firmware (`unknown mode '802.15.4'`). The helpers accept it in source definitions and send `802154`. For ITS-G5 they send `ITS`.
+
+- **A chip without the radio refuses its word and stays where it is.** The same source builds for the ESP32-S3, which has neither the 5 GHz radio nor 802.15.4: there `MODE ITS` (or `V2X`, `ITSG5`, `80211P`) logs `ITS-G5 (802.11p) is not supported on this chip; it has no 5 GHz radio`, and `MODE 802154` logs `802.15.4 (Zigbee/Thread) is not supported on this chip; it has no such radio`. Nothing reboots, and the stream keeps the link type of the radio the board is on, which is how a host learns of it. Firmware from before ITS-G5 mode, such as this project's `v0.1.0`, logs `unknown mode 'ITS'` and does the same.
+- **ITS-G5 is the Wi-Fi radio retuned**, not a radio of its own: see [ITS-G5 records](#its-g5-records-link-type-147-radiotap) and [Boot sequence](#boot-sequence). Leaving it, the board turns promiscuous mode off, hands the PHY back from 802.11p to Wi-Fi and stops Wi-Fi before it stores the new radio and reboots. Whether Wi-Fi then comes up healthy has not been tried on a board.
 
 - **The radio already running:** nothing happens, no reboot.
 - **Another radio:** the board shuts the current radio down cleanly, stores the new one, logs `restarting to capture with the <radio> radio`, waits 50 ms and reboots.
@@ -183,7 +234,7 @@ Why a reboot: switching the radio at run time left the radio in a state that no 
 TXTEST [n]
 ```
 
-> **Warning:** This is the only command that makes the board transmit. Nothing else ever transmits: Wi-Fi runs receive-only, Bluetooth LE scans passively, and 802.15.4 receives in promiscuous mode. Use `TXTEST` only where you are allowed to transmit on the 2.4 GHz band, and only on networks and devices you own or are authorised to test.
+> **Warning:** This is the only command that makes the board transmit. Nothing else ever transmits: Wi-Fi runs receive-only, Bluetooth LE scans passively, 802.15.4 receives in promiscuous mode, and ITS-G5 only receives; nothing ever transmits at 5.9 GHz. Use `TXTEST` only where you are allowed to transmit on the 2.4 GHz band, and only on networks and devices you own or are authorised to test.
 
 It sends 802.15.4 test frames, so that a second board can prove its receive path when there is no Zigbee or Thread equipment around.
 
@@ -233,7 +284,7 @@ Everything is little-endian. A stream starts:
 | 8 | 4 | thiszone | 0 |
 | 12 | 4 | sigfigs | 0 |
 | 16 | 4 | snaplen | 65535 |
-| 20 | 4 | network (link type) | **127** Wi-Fi, **283** 802.15.4, **256** Bluetooth LE |
+| 20 | 4 | network (link type) | **127** Wi-Fi, **283** 802.15.4, **256** Bluetooth LE, **147** ITS-G5 |
 
 ### PCAP record header (16 bytes)
 
@@ -244,7 +295,7 @@ Everything is little-endian. A stream starts:
 | 8 | 4 | incl_len |
 | 12 | 4 | orig_len |
 
-`incl_len` always equals `orig_len`: frames are never truncated. Timestamps are taken when the frame reaches the firmware (the Wi-Fi callback, the 802.15.4 interrupt, the Bluetooth host task), not the time on air. They count from boot until a `START` with a time makes them wall-clock time.
+`incl_len` equals `orig_len`: frames are never truncated. The one exception is an [NGV detector record](#ngv-detector-records) of a frame longer than 4095 octets, or of a reception that ended early, which has `incl_len` below `orig_len`. Timestamps are taken when the frame reaches the firmware (the Wi-Fi callback, the 802.15.4 interrupt, the Bluetooth host task), not the time on air. They count from boot until a `START` with a time makes them wall-clock time.
 
 ### Wi-Fi records (link type 127, radiotap)
 
@@ -264,9 +315,64 @@ Each record is a 16-byte radiotap header and the 802.11 frame **without its FCS*
 | 15 | 1 | dBm antenna noise | signed, the noise floor |
 
 - Captured: management, data and control frames (ACK, RTS, CTS, Block Ack, PS-Poll, CF-End).
-- Not captured: frames the radio received with errors, including every frame with a bad FCS. A capture never holds bad-FCS frames.
+- Not captured: frames the radio received with errors, including every frame with a bad FCS. A Wi-Fi capture never holds bad-FCS frames; only ITS-G5 mode, with the NGV detector on, passes them on ([NGV detector records](#ngv-detector-records)).
 - No rate, MCS, bandwidth, HT/VHT/HE, TSFT or antenna fields.
 - Frames over 11454 bytes (after the FCS is removed) are dropped and counted as "oversize". The longest record is 11486 bytes.
+
+### ITS-G5 records (link type 147, radiotap)
+
+ITS-G5 mode is the Wi-Fi radio with its PHY switched to 802.11p, so each record is a Wi-Fi record: the same 16-byte radiotap header, `it_present` `0x0000006A`, and the 802.11 frame **without its FCS**. Three things differ:
+
+| Field | In ITS-G5 mode |
+|---|---|
+| PCAP link type | **147** (`LINKTYPE_USER0`), not 127 |
+| Channel frequency | 5000 + 5 × the channel the firmware tuned the PHY to, in MHz: 5900 for channel 180. Never the driver's channel: the driver goes on believing it is on Wi-Fi channel 140 (5700 MHz) |
+| Channel flags | `0x4140`: 5 GHz (`0x0100`), OFDM (`0x0040`) and half rate (`0x4000`), for the 10 MHz channel |
+
+Flags stay 0 (no FCS), and the signal and noise come from the Wi-Fi driver as in Wi-Fi mode, which has not been checked at 10 MHz. On channel 180 the header is `00 00 10 00 6a 00 00 00 00 00 0c 17 40 41`, then the signal and noise bytes. A build whose Wi-Fi link type is plain 802.11 (105) still sends this header in ITS-G5 mode.
+
+- **Why 147.** The bytes are radiotap all the same, and the hosts relabel them 127 on the way to Kismet. But firmware without the mode, and an ESP32-S3, ignore or refuse `MODE ITS` and go on sending in the link type of the radio they are on, Wi-Fi's 127 as a rule; a link type of its own is how a host knows the board really switched. The helpers say `lost sync (the board sends link type 127, not 147)` and what the board lacks ([Troubleshooting](Troubleshooting#an-its-g5-source-never-captures-its-firmware-has-no-v2x-its-g5-mode)).
+- **What arrives**: whatever the radio receives in promiscuous mode on the channel, with the same filter as Wi-Fi mode, unless the NGV detector is on. ITS-G5 stations send 802.11 data frames outside any BSS, to the broadcast address, holding LLC/SNAP and GeoNetworking (ethertype `0x8947`). What Kismet makes of them is on [ITS-G5 Capture](ITS-G5-Capture).
+- **The frames are passed on as received**, the MAC header with its Duration/ID included, which is how Kismet tells a Release 2 (802.11bd) station ([ITS-G5 Capture](ITS-G5-Capture#release-2-stations-the-durationid-rule)).
+- **Not shown on hardware.** No board has received an ITS-G5 frame with this firmware yet. The layout above was checked against the fake board's byte for byte, from the firmware's own `fill_radiotap()` compiled on a PC.
+
+### NGV detector records
+
+With the [NGV detector](#the-ngv-detector-start--ngv) on, an ITS-G5 stream also carries records of three more kinds, under the same link type, 147. Each has a radiotap header of its own, 100 bytes long (80 for the counters), which ends in a vendor-namespace field (radiotap TLV type 30), then the frame for an errored one. The usual 16-byte header has no such field, so a host tells them apart by the radiotap length, and by the Flags, which in a usual record are 0. Everything is little-endian.
+
+| Offset | Size | Field | Value |
+|---|---|---|---|
+| 0 | 1 | it_version | 0 |
+| 1 | 1 | it_pad | 0 |
+| 2 | 2 | it_len | 100 (types 1 and 2); 80 (type 3) |
+| 4 | 4 | it_present | `0x1000006E`: Flags, Rate, Channel, dBm antenna signal, dBm antenna noise, and TLVs (bit 28) |
+| 8 | 1 | Flags | `0x50` (FCS at the end, and FCS failed) when the whole frame is there, with its FCS; `0x40` (FCS failed) otherwise, and in types 2 and 3 |
+| 9 | 1 | Rate | in 500 kb/s, from the radio's L-SIG rate code at half rate: `0x0B` 6 (3 Mb/s), `0x0F` 9, `0x0A` 12, `0x0E` 18, `0x09` 24, `0x0D` 36, `0x08` 48, `0x0C` 54; 0 for any other code, and in type 3 |
+| 10 | 2 | Channel frequency | MHz, as in an ITS-G5 record |
+| 12 | 2 | Channel flags | `0x4140` |
+| 14 | 1 | dBm antenna signal | the radio's; -128 in type 3 |
+| 15 | 1 | dBm antenna noise | the radio's noise floor; -128 in type 3 |
+| 16 | 2 | TLV type | 30: vendor namespace |
+| 18 | 2 | TLV length | 80 (types 1 and 2); 60 (type 3) |
+| 20 | 3 | OUI | `02 E5 C5`: a locally administered placeholder, which the IEEE never assigns; the project holds no OUI of its own |
+| 23 | 1 | sub-namespace | 0 |
+| 24 | 2 | vendor type | 1 an errored frame, 2 metadata only, 3 the detector's counters |
+| 26 | 2 | reserved | 0 |
+| 28 | | vendor data | below |
+
+**Types 1 and 2** (72 bytes of vendor data, at offset 28): version (1 byte, 1); the mode (1 byte: 1 `CAND`, 2 `ALL`); the packet type the driver gave (1 byte: 0 MGMT, 1 CTRL, 2 DATA, 3 MISC); 1 byte 0; the callback's number in this stream (4 bytes, from 1); then, from offset 36, the driver's `wifi_pkt_rx_ctrl_t` as it is, 64 bytes (ESP-IDF v5.5.5, the ESP32-C5's layout). Type 1 then has the frame, from offset 100.
+
+| Record | `incl_len` | `orig_len` |
+|---|---|---|
+| Type 1 | 100 + `min(sig_len, 4095)`, or 100 + `dump_len` when `dump_len` + 4 < `sig_len` and `dump_len` is the smaller; never more than 100 + the driver's block less 64 | 100 + `sig_len` |
+| Type 2 | 100 | 100 |
+| Type 3 | 80 | 80 |
+
+Some offsets in the 64 bytes of `rx_ctrl`, for tools that read them: `rssi` 0; the rate code, byte 1, bits 0 to 4; `rxend_state` 8; `timestamp` 12 to 15; `noise_floor` 20; the driver's channel 28 (140 in ITS-G5 mode); `cur_bb_format`, byte 37, bits 4 to 7; `sig_len` 56 to 57 and `dump_len` 58 to 59, 14 bits each; `rx_state` 60. Two fields no header names are thought to be the L-SIG's length (bytes 2 to 3, bits 0 to 11) and its first 7 bits (byte 31, bits 1 to 7), from Espressif's debug output; that is not confirmed.
+
+**Type 3, the counters** (52 bytes of vendor data, no frame): version (1 byte, 1); the mode (1 byte); 2 bytes 0; the board's uptime in ms (4 bytes); then 4 bytes each, counted since the stream's `START`: `seen` (every callback the detector looked at), `errored` (`rx_state` not 0), `misc` (metadata only), `candidates` (the `CAND` rule), `forwarded` (types 1 and 2 queued), `rate_limited`, `ring_full` and `truncated` (frames cut at 4095 octets, at `dump_len` or at the driver's block); then the last callback's `rx_state`, rate code, `cur_bb_format` and packet type (1 byte each), its `sig_len` and `dump_len` (2 bytes each); and the promiscuous filter as read back (4 bytes; 0 when it could not be read). A `START` clears the counters and the last callback's fields, so a stream's first record has them all 0.
+
+A host recognises type 3 by every fixed byte, all but the frequency: `incl_len` 80, bytes 0 to 9 `00 00 50 00 6E 00 00 10 40 00`, bytes 12 to 15 `40 41 80 80`, bytes 16 to 27 `1E 00 3C 00 02 E5 C5 00 03 00 00 00`, and byte 28 `01`. Both helpers turn it into a message for Kismet and never pass it on as a packet. They pass types 1 and 2 to Kismet as they are, as radiotap (127); Kismet reads Flags, Rate, Channel and the two signals, and goes past the vendor field by `it_len`.
 
 ### 802.15.4 records (link type 283, IEEE 802.15.4 TAP)
 
@@ -316,8 +422,8 @@ Why the CRC flags matter: Kismet trusts a packet's CRC only when "CRC checked" i
 
 How the helpers read the stream; a robust host does the same:
 
-1. After sending `START <time> <nonce>`, discard everything until `<<START>> <nonce>` followed by `\n` or `\r\n`. Only your own nonce counts.
-2. Read 24 bytes and check that they start `d4 c3 b2 a1 02 00 04 00`, and that the link type at offset 20 is the one you asked for. A different link type means the board is still on another radio (or its firmware lacks that radio): send `MODE` again.
+1. After sending `START <time> <nonce>`, discard everything until `<<START>> <nonce>` followed by `\n` or `\r\n`. Only your own nonce counts. After a `START` with `NGV=`, the nonce may be followed by ` NGV=OFF`, ` NGV=CAND`, ` NGV=ALL` or ` NGV=NO` before the line end; any other word after the nonce makes it no marker of yours. No answer at all means firmware without the detector.
+2. Read 24 bytes and check that they start `d4 c3 b2 a1 02 00 04 00`, and that the link type at offset 20 is the one you asked for. A different link type means the board is still on another radio (or its firmware lacks that radio, or the chip does, as an ESP32-S3 lacks ITS-G5): send `MODE` again. For ITS-G5 that check is the whole reason for link type 147: a 127 there is Wi-Fi, from a board that did not switch.
 3. Read records. Treat a record as damaged, and look for your marker again, when `ts_usec` is not below 1000000, `incl_len` is 0 or over 16384, or `incl_len` is greater than `orig_len`.
 4. **Never read anything inside a record as protocol.** A Wi-Fi frame can carry the bytes `<<START>>` and a PCAP header in its payload; anyone on the air can send one.
 5. A marker between records means the stream restarted: the board rebooted, or answered another `START`. Treat it as lost sync, and send `CHANNELS` and `START` with a new nonce (with `MODE` first if the header shows another radio). Do not carry on with the new stream as it is: a boot marker has no nonce, its timestamps count from boot, and the board is back on its built-in channel list. The helpers log this as `lost sync (the board restarted the stream)`.
@@ -349,11 +455,11 @@ The helpers' timings, which suit the board:
 | Give up when not synced | after 15 s |
 | Once synced | silence is a quiet channel, not an error |
 
-The helpers always send `MODE` in the first handshake after opening the port. On a later resync they skip it when the last global header already had the right link type. They send `CHANNELS <n>` and `START` together in one write.
+The helpers always send `MODE` in the first handshake after opening the port. On a later resync they skip it when the last global header already had the right link type. They send `CHANNELS <n>` and `START` together in one write. In ITS-G5 mode, between `START`s, they send `CHANNELS` only for a channel the board was not last told ([Channel Control](Channel-Control#its-g5-one-channel-by-default)). A write that failed may have left the start of a line behind, so the next one begins with a `\n` of its own, which the board takes as an empty line.
 
 ## The remembered radio
 
-The board stores its radio in NVS (namespace `sniffer`, key `mode`, one byte: 0 Wi-Fi, 1 802.15.4, 2 Bluetooth LE) and boots into it. A board that has never been told, or whose value is missing or unreadable, boots Wi-Fi.
+The board stores its radio in NVS (namespace `sniffer`, key `mode`, one byte: 0 Wi-Fi, 1 802.15.4, 2 Bluetooth LE, 3 ITS-G5) and boots into it. A board that has never been told, or whose value is missing or unreadable, boots Wi-Fi. So does a chip that lacks the stored radio: an ESP32-S3 reads 1 and 3 as Wi-Fi.
 
 | Action | Stored radio |
 |---|---|
@@ -372,14 +478,23 @@ A board left on 802.15.4 or Bluetooth LE boots into it, sends `<<START>>` and a 
 
 1. Start the USB driver (TX buffer 32 KB, RX buffer 256 bytes).
 2. Initialise NVS and read the stored radio.
-3. Set the link type in the PCAP global header: 127, 283 or 256.
+3. Set the link type in the PCAP global header: 127, 283, 256 or 147.
 4. Create the ring buffer and the default channel list for the radio.
 5. Start the writer task, which **sends `\n<<START>>\n` and a global header at once**, with no nonce and timestamps counting from boot. So a reset on its own also starts a capture.
-6. Start only the radio of this boot. The other two are never started.
+6. Start only the radio of this boot. The others are never started.
 7. Start the hop task and the command task.
-8. Log `capturing with the <Wi-Fi|802.15.4|Bluetooth LE> radio`, then a status line every 10 s.
+8. Log `capturing with the <Wi-Fi|802.15.4|Bluetooth LE|ITS-G5> radio`, then a status line every 10 s.
 
 Wi-Fi starts in receive-only mode (no beacons, probes or association), in dual-band mode, then promiscuous. 802.15.4 starts promiscuous on channel 15, then hops the built-in list. Bluetooth LE starts a passive scan when the controller is ready.
+
+ITS-G5 starts Wi-Fi the same way, in both bands whatever the build's band setting, then moves it to 802.11p before promiscuous mode starts:
+
+1. `esp_wifi_set_channel(140)`: the Wi-Fi driver onto a 5 GHz channel. Why 140 in particular is not known; it is what the other ESP32-C5 ITS-G5 receivers do.
+2. `phy_11p_set(1, 0)`: the PHY to 802.11p.
+3. `phy_change_channel(5900, 1, 0, 0)`: the PHY to channel 180. Every later retune in this mode, hops included, is this call alone, `phy_change_channel(5000 + 5 × channel, 1, 0, 0)`, never the Wi-Fi driver.
+4. Log `802.11p on, channel 180 (5900 MHz), receive only`.
+
+`phy_11p_set` and `phy_change_channel` are functions of Espressif's PHY library, `libphy.a`, that no header declares and no document describes. What is known of them comes from a disassembly of ESP-IDF v5.5.5's library, the version the CI builds with, and is written down next to the calls in the firmware's source; the 802.11p setting survives every retune, as the library's own channel change applies it again. Whether the board then receives 802.11p has not been shown on hardware.
 
 ## Throughput and drops
 
@@ -399,7 +514,7 @@ The board counts its drops in three counters:
 | `usb` | A record could not be queued to USB within 100 ms. |
 | `oversize` | A frame too long for its format. |
 
-The counters are shown **only on UART0**, in the status line every 10 s. Nothing reports them over USB, so no host, Kismet included, can see drops on the board.
+The counters are shown **only on UART0**, in the status line every 10 s. Nothing reports them over USB, so no host, Kismet included, can see drops on the board. The NGV detector's own counters, its rate limit and full buffer among them, are the exception: they come in its counters record every 5 s, and the helpers say them in Kismet's messages ([NGV detector records](#ngv-detector-records)).
 
 ## UART0 log
 
@@ -411,28 +526,35 @@ Lines look like `I (<ms since boot>) sniffer: <text>`. The standard ESP-IDF boot
 
 | Level | Message | When |
 |---|---|---|
-| I | `capturing with the Wi-Fi radio` (or `802.15.4`, `Bluetooth LE`) | boot |
-| I | `Wi-Fi ch   6 of 1 (250 ms) \| captured 1234 \| dropped: buffer 0, usb 0, oversize 0` | every 10 s |
+| I | `capturing with the Wi-Fi radio` (or `802.15.4`, `Bluetooth LE`, `ITS-G5`) | boot |
+| I | `802.11p on, channel 180 (5900 MHz), receive only` | ITS-G5 boot |
+| I | `Wi-Fi ch   6 of 1 (250 ms) \| captured 1234 \| dropped: buffer 0, usb 0, oversize 0` (in ITS-G5 mode `ITS-G5 ch 180 of 1 ...`) | every 10 s |
 | I | `scanning <n> channel(s): <list>` | a new channel list |
 | W | `cannot use channel list '<spec>'` | a refused `CHANNELS` |
 | W | `channel <ch> not set: <error>` | the radio refused a channel |
 | I | `dwell time <ms> ms` | `DWELL` accepted |
 | W | `DWELL needs a time in ms between 20 and 60000` | `DWELL` refused |
-| W | `MODE needs WIFI, 802154 or BLE` | `MODE` without an argument |
+| W | `MODE needs WIFI, 802154, BLE or ITS` | `MODE` without an argument |
 | W | `unknown mode '<word>'` | `MODE` refused |
-| I | `restarting to capture with the 802.15.4 radio` (or `Bluetooth LE`, `Wi-Fi`) | `MODE` to another radio |
+| W | `ITS-G5 (802.11p) is not supported on this chip; it has no 5 GHz radio` | `MODE ITS` on a chip without 5 GHz, such as the ESP32-S3 |
+| W | `802.15.4 (Zigbee/Thread) is not supported on this chip; it has no such radio` | `MODE 802154` on a chip without 802.15.4, such as the ESP32-S3 |
+| I | `restarting to capture with the 802.15.4 radio` (or `Bluetooth LE`, `Wi-Fi`, `ITS-G5`) | `MODE` to another radio |
 | E | `cannot open NVS to remember the mode: <error>`, `cannot remember the mode: <error>` | the radio could not be stored |
 | W | `TXTEST only works in 802.15.4 mode` | `TXTEST` in another radio |
 | W | `transmit failed: <error>` | `TXTEST` stopped |
 | I | `sent <n> test frames on channel <ch>` | `TXTEST` done |
 | W | `unknown command '<word>'` | anything else |
-| I | `stream restarted by host` (`, clock synchronised`) | `START` |
+| I | `stream restarted by host, NGV OFF` (`stream restarted by host, clock synchronised, NGV OFF`; the mode, or `NO`, last) | `START` |
+| I | `promiscuous filter 0x0000007f` | the first host `START` in ITS-G5 mode, and each later one after which the filter, read back, has changed: `0x0000007f` with the NGV detector on, `0x00000037` with it off (this project's build) |
+| I | `NGV CAND since START: seen <n> (errored <n>, misc <n>, candidates <n>) \| passed on <n> \| rate-limited <n>, buffer full <n>, truncated <n> \| last: rx_state 0x.. rate 0x.. format <n> type <n> sig_len <n> dump_len <n> block <n> \| filter 0x........` (or `NGV ALL ...`) | every 10 s while the NGV detector is on |
+| W | `NGV needs the ITS-G5 radio` | `START ... NGV=` in another radio, or on a chip without the detector |
+| W | `NGV needs OFF, CAND or ALL` | `START ... NGV=` with another value |
 | W | `start marker not sent, is the host reading the port?` | `START` answer not written |
 | I | `Bluetooth controller ready, scanning all three advertising channels` | Bluetooth LE boot |
 | W | `Bluetooth scan did not start: rc=<n>` | the scan failed to start |
 | E | `out of memory` | boot failed |
 
-Builds from before these two texts were corrected print `MODE needs WIFI or 802154`, and say "Wi-Fi" in the restart line when switching to Bluetooth LE. The image on the four test boards already has the corrected texts.
+Builds from before these two texts were corrected print `MODE needs WIFI or 802154`, and say "Wi-Fi" in the restart line when switching to Bluetooth LE. The image on the four test boards already has the corrected texts. Builds from before ITS-G5 mode print `MODE needs WIFI, 802154 or BLE`.
 
 ## Differences from older firmware
 
@@ -440,14 +562,17 @@ Boards flashed from the sibling project's browser flasher, or with its older bui
 
 | Build | Radios | Differences that matter to a host |
 |---|---|---|
-| This project | Wi-Fi, 802.15.4, BLE | none |
+| This project | Wi-Fi, 802.15.4, BLE, ITS-G5 | none |
+| This project, ITS-G5 builds from before the NGV detector | Wi-Fi, 802.15.4, BLE, ITS-G5 | no NGV detector: `START`'s `NGV=` is ignored and the answer is a plain marker; `START`'s time is taken when the writer task picks the request up, up to about 0.1 s late |
+| This project's `v0.1.0` | Wi-Fi, 802.15.4, BLE | no ITS-G5: `MODE ITS` is refused as `unknown mode 'ITS'`, and the stream keeps its link type; `CHANNELS` that repeats the lock logs a line every time |
 | Sibling 1.2.0 (the sibling's browser flasher) | Wi-Fi, 802.15.4, BLE | BLE flags `0x0013` and a zeroed CRC; command lines at most 63 characters; channel lists cut at 39 entries, so `CHANNELS 1-177` loses 169, 173 and 177; two of four boards on it did not answer `START` in one test (below) |
 | Sibling 1.1.0 | Wi-Fi, 802.15.4 | no BLE: `MODE BLE` is ignored, with no reboot, and the stream keeps its link type; the default partition table |
 | Sibling 1.0.0 | Wi-Fi only | no `MODE`, no `TXTEST`; the default partition table; on the test board it answered `START` but sent no Wi-Fi records at all (the board had been on 802.15.4 when flashed; cause not isolated) |
 
 - With 1.2.0, Kismet would drop every BLE packet, because the CRC flags are clear. Both Kismet helpers detect this, fill in the CRC and the flags, and say so once each time the source opens. In the tests a board on the published 1.2.0 image captured Wi-Fi, 802.15.4 and BLE under the C helper, local and remote, and under the Python remote helper, with its BLE packets put right this way.
-- In an earlier hardware run, all four boards came with the sibling's 1.2.0 build (app version `5cdab32-dirty`, the same build as the sibling's browser flasher image). In the flashing script's 3 s check, two of them answered `START` and two streamed Wi-Fi but did not answer it. The cause is unknown. After this project's firmware was flashed (a development build), all four worked. They now run an image (SHA-256 starting `01a50bd6`) that differs from a build of the current source only in what it prints on UART0, such as its version and build time. The board flashed back to 1.2.0 for the later test answered `START` every time.
+- In an earlier hardware run, all four boards came with the sibling's 1.2.0 build (app version `5cdab32-dirty`, the same build as the sibling's browser flasher image). In the flashing script's 3 s check, two of them answered `START` and two streamed Wi-Fi but did not answer it. The cause is unknown. After this project's firmware was flashed (a development build), all four worked. They now run the firmware of `v0.1.0`, an image (SHA-256 starting `01a50bd6`) that differed from a build of the source of the time only in what it prints on UART0, such as its version and build time. It has no ITS-G5 mode (the table above): for ITS-G5, flash a build of the current source. The board flashed back to 1.2.0 for the later test answered `START` every time.
 - With 1.0.0 and 1.1.0, the missing radios never sync: the board keeps sending the old link type. The helpers report `<name>: lost sync (the board sends link type 127, not 256)` (or `127, not 283`, or `283, not 256`), never `capturing`, and give up after 15 s.
+- Every firmware before ITS-G5 mode, the sibling's and `v0.1.0` included, does the same for an ITS-G5 source, and so does an ESP32-S3: `<name>: lost sync (the board sends link type 127, not 147); its firmware has no V2X (ITS-G5) mode: flash the current sniffer firmware, on an ESP32-C5 (an ESP32-S3 has no 5 GHz radio)`.
 - Upgrading 1.0.0 or 1.1.0 needs the new partition table: flash the merged image at 0x0 (this project's web flasher does), not the app alone.
 
 There is no command to ask the board for its firmware version. Read the `App version:` line on UART0, or watch for the helpers' one-time BLE message under Kismet. See [Flashing the Firmware](Flashing-the-Firmware).
@@ -458,12 +583,12 @@ There is no command to ask the board for its firmware version. Read the `App ver
 
 | Option | This project | Meaning |
 |---|---|---|
-| `SNIFFER_CHANNEL_HOPPING` | off | Built-in Wi-Fi list: every channel of the band (on) or the start channel only (off) |
+| `SNIFFER_CHANNEL_HOPPING` | off | Built-in Wi-Fi list: every channel of the band (on) or the start channel only (off). ITS-G5 always starts on 180 alone |
 | `SNIFFER_HOP_INTERVAL_MS` | 250 | Default dwell. menuconfig allows 50 to 60000; `DWELL` at run time allows 20 to 60000 |
 | `SNIFFER_START_CHANNEL` | 6 | Wi-Fi channel after boot |
 | `SNIFFER_2G_MAX_CHANNEL` | 13 | Top of the 2.4 GHz part of the built-in hop list (hopping on only) |
-| `SNIFFER_BAND` | DUAL | 2.4 GHz, 5 GHz or both |
-| `SNIFFER_LINKTYPE` | RADIOTAP (127) | Wi-Fi link type. The Kismet helpers need 127 and refuse a 105 build. |
+| `SNIFFER_BAND` | DUAL | 2.4 GHz, 5 GHz or both, in Wi-Fi mode: the driver's band mode, and the only channels `CHANNELS` takes ([CHANNELS](#channels)). ITS-G5 mode always runs the driver in both bands, so a 2.4 GHz build still has it |
+| `SNIFFER_LINKTYPE` | RADIOTAP (127) | Wi-Fi link type. The Kismet helpers need 127 and refuse a 105 build. ITS-G5 is always 147, with the radiotap header, whatever is chosen here |
 | `SNIFFER_CAPTURE_CTRL_FRAMES` | on | Capture control frames too |
 | `SNIFFER_RINGBUF_SIZE` | 65536 | Capture ring buffer, bytes |
 | `SNIFFER_USB_TX_BUF_SIZE` | 32768 | USB driver transmit buffer, bytes |
@@ -475,5 +600,6 @@ With hopping on, the built-in 5 GHz list has 25 channels and leaves out 169, 173
 - [How It Works](How-It-Works): where the board, the helpers and Kismet fit together.
 - [Flashing the Firmware](Flashing-the-Firmware): building and flashing, backups, erasing.
 - [Channel Control](Channel-Control): channels as Kismet drives them.
+- [ITS-G5 Capture](ITS-G5-Capture): what Kismet makes of the ITS-G5 records, and what is not yet known about the mode.
 - [Troubleshooting](Troubleshooting): boards that stay quiet, reset, or disappear.
 - [Development and Testing](Development-and-Testing): the fake board, which speaks this protocol on a pseudo-terminal.

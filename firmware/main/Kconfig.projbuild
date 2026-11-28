@@ -7,7 +7,7 @@ menu "Packet Sniffer Configuration"
             Wi-Fi: hop through the channels of the bands below (2.4 GHz 1 to SNIFFER_2G_MAX_CHANNEL;
             5 GHz 36-165), staying SNIFFER_HOP_INTERVAL_MS on each, starting from the lowest. When disabled the sniffer stays on
             SNIFFER_START_CHANNEL. (802.15.4 always starts hopping 11-26; Bluetooth LE has nothing
-            to hop.)
+            to hop; ITS-G5 always starts on its control channel, 180, without hopping.)
             The host can override this at run time with the "CHANNELS <spec>" command;
             the Kismet helpers send one channel at a time as Kismet hops.
 
@@ -44,7 +44,10 @@ menu "Packet Sniffer Configuration"
         default SNIFFER_BAND_2G
         help
             The ESP32-C5 radio is dual band but tunes to one channel at a time, so hopping over both
-            bands makes a full lap over the channel list take longer.
+            bands makes a full lap over the channel list take longer. The host's CHANNELS command
+            takes only channels of the chosen bands, as on the ESP32-S3, which has 2.4 GHz alone.
+            Wi-Fi mode only: ITS-G5 mode (802.11p at 5.9 GHz) always enables both bands, so an
+            ESP32-C5 built for 2.4 GHz only still captures ITS-G5.
 
         config SNIFFER_BAND_2G
             bool "2.4 GHz only"
@@ -61,7 +64,8 @@ menu "Packet Sniffer Configuration"
         default SNIFFER_LINKTYPE_RADIOTAP
         help
             Link type announced in the PCAP global header in Wi-Fi mode (802.15.4 is always 283,
-            Bluetooth LE 256). The Kismet helpers need radiotap (127) and never start capturing
+            Bluetooth LE 256, and ITS-G5 147, which carries the same radiotap header whatever is
+            chosen here). The Kismet helpers need radiotap (127) and never start capturing
             from a board that announces 105.
 
         config SNIFFER_LINKTYPE_RADIOTAP

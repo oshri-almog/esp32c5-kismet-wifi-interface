@@ -13,29 +13,35 @@ the details: https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/wiki/C
 
 Each --source is one board on one radio with its own connection to Kismet. A definition reads
 
-    esp32c5-COM14, esp32c5zigbee-COM14, esp32c5btle-ttyACM0        the radio and the port in the name
-    esp32c5[anything]:device=<port>,mode=<wifi|zigbee|btle>         or said outright
-    esp32c5, esp32c5zigbee, esp32c5btle                             the only board plugged in
+    esp32c5-COM14, esp32c5zigbee-COM14, esp32c5btle-ttyACM0,       the radio and the port in the name
+    esp32c5its-ttyACM0
+    esp32c5[anything]:device=<port>,mode=<wifi|zigbee|btle|its>     or said outright
+    esp32c5, esp32c5zigbee, esp32c5btle, esp32c5its                 the only board plugged in
 
-followed by options after a ':' (comma separated): mode=, device=, name=, uuid=, dwell=<ms> and
-channel=<n>. The radio is mode= when it is given, otherwise the word between "esp32c5" and the first '-':
-zigbee (802154, 802.15.4, thread), btle (ble, bluetooth) or wifi; anything else, or nothing, is Wi-Fi. The
-port follows the first '-': COM14 on Windows, in any case; elsewhere a name serial ports have under /dev --
-tty*, cu.*, cua*, dty* or pts/N, ttyACM0 for /dev/ttyACM0 -- taken as written, whether or not it is there
-right now: a port that is not there is waited for, not swapped for another board. Any other name, such as
-esp32c5-kitchen, is only a name, and whatever /dev holds by it is left alone. device= may be left out when
-the name gives the port or when exactly one board is plugged in; a definition without a port then keeps to
-the board it found first, by its MAC. channel= is the channel to start on, and with channel_hop=false the
-one to stay on. dwell= is checked and then has no effect, as the board is only ever given one channel.
-Bluetooth LE scans the three advertising channels together, so any of 37, 38 and 39 is accepted and
-reported to Kismet as 37 -- at open, when Kismet sets a channel and in a hop list -- and any other is
-refused. A channel Kismet sets that the radio does not have is refused the way the C helper and Kismet's
-own helpers refuse one: the capture goes on where it was, Kismet is answered with that channel, not with a
-failure (on which it would put the source in error and close it), and the reason goes to Kismet as an
-error message, which it logs. Kismet's other options (channels=, channel_hop= ...) are Kismet's business;
-channel_hop= is read as well, only to tell Kismet that a source it will not hop does not hop. A value that
-holds commas goes in double quotes, channels="1,6,11", or Kismet reads only its first item. These are the
-names and rules of kismet_cap_esp32c5, the C helper.
+followed by options after a ':' (comma separated): mode=, device=, name=, uuid=, dwell=<ms>, channel=<n> and
+ngv=off|on|all (the 802.11bd detector, ITS-G5 only; --ngv gives the default for ITS-G5 sources without it).
+The radio is mode= when it is given, otherwise the word between "esp32c5" and the first '-': zigbee (802154,
+802.15.4, thread), btle (ble, bluetooth), its (v2x, itsg5, 80211p: ITS-G5, IEEE 802.11p at 5.9 GHz, received
+only) or wifi; anything else, or nothing, is Wi-Fi. The port follows the first '-': COM14 on Windows, in any
+case; elsewhere a name serial ports have under /dev -- tty*, cu.*, cua*, dty* or pts/N, ttyACM0 for
+/dev/ttyACM0 -- taken as written, whether or not it is there right now: a port that is not there is waited
+for, not swapped for another board. Any other name, such as esp32c5-kitchen, is only a name, and whatever
+/dev holds by it is left alone. device= may be left out when the name gives the port or when exactly one
+board is plugged in; a definition without a port then keeps to the board it found first, by its MAC.
+channel= is the channel to start on, and with channel_hop=false the one to stay on. dwell= is checked and
+then has no effect, as the board is only ever given one channel. Bluetooth LE scans the three advertising
+channels together, so any of 37, 38 and 39 is accepted and reported to Kismet as 37 -- at open, when Kismet
+sets a channel and in a hop list -- and any other is refused. ITS-G5 starts on 180, the control channel
+(5900 MHz), or on channel=, and offers Kismet that one channel alone, so that Kismet does not hop it: off the
+channel nearly everything is sent on, nor between 180 and a channel= (which Kismet would add to the list), so
+in ITS-G5 channel= is where to stay. Its channels, the even ones from 172 to 184, are taken in channel=, in
+Kismet's channels= (which Kismet hops) and when Kismet sets one. A channel Kismet sets that the radio does not
+have is refused the way the C helper and Kismet's own helpers refuse one: the capture goes on where it was,
+Kismet is answered with that channel, not with a failure (on which it would put the source in error and close
+it), and the reason goes to Kismet as an error message, which it logs. Kismet's other options (channels=,
+channel_hop= ...) are Kismet's business; channel_hop= is read as well, only to tell Kismet that a source it
+will not hop does not hop. A value that holds commas goes in double quotes, channels="1,6,11", or Kismet
+reads only its first item. These are the names and rules of kismet_cap_esp32c5, the C helper.
 
 A board captures with one radio at a time, so a port belongs to one source: two definitions for one
 port, or two that name no port, are refused at startup, and the port is held exclusively while it is in
@@ -46,14 +52,17 @@ a source whose port another process holds (board.port_locked: a capture from eit
 esp32c5 source included) is not offered to Kismet at all, and looked at again every 5 s while the other
 sources go on. Offered anyway, it could only fail to open -- or, under the uuid of a source Kismet has
 running (the same board and radio), make Kismet close that one. --list leaves such a board out, all
-three of its names, as the C helper's --list does.
+four of its names, as the C helper's --list does.
 
 Kismet does not hop a remote source itself: it hands the helper a channel list and a rate, and the helper
 retunes the board on its own timer, as capture_framework.c does for the C capture tools.
 
 Every packet carries its frequency in the signal block, as the C helper sends it: from the radiotap header's
-Channel field for Wi-Fi (the firmware always writes one; a header without it gets no signal block), from
-the TAP header's channel for 802.15.4, and 2402 MHz (channel 37) for Bluetooth LE.
+Channel field for Wi-Fi (the firmware always writes one; a header without it gets no signal block) and for
+ITS-G5, which has the ITS channel of that frequency there as well, from the TAP header's channel for
+802.15.4, and 2402 MHz (channel 37) for Bluetooth LE. The board sends ITS-G5 in a link type of its own,
+LINKTYPE_USER0, so that firmware without the mode cannot pass its Wi-Fi off as ITS-G5; Kismet gets it as
+radiotap, unchanged.
 
 Only a stop ends a source. Whatever else goes wrong -- Kismet down or restarting, no PING from it for 15 s,
 the board not plugged in, a board that has not been capturing for 15 s -- is logged, and the source is
@@ -115,20 +124,24 @@ HELPER_VERSION = "esp32c5_kismet-%s" % __version__
 WS_ENDPOINT = "/datasource/remote/remotesource.ws"
 LEGACY_TCP_PORT = 3501
 
-# Kismet's names for the three radios, and what a definition may call them
+# Kismet's names for the four radios, and what a definition may call them
 MODE_ALIASES = {"wifi": "wifi", "zigbee": "zigbee", "802154": "zigbee", "802.15.4": "zigbee", "thread": "zigbee",
-                "btle": "btle", "ble": "btle", "bluetooth": "btle"}
-MODE_NAME_WORD = {"wifi": "", "zigbee": "zigbee", "btle": "btle"}  # esp32c5<word>-<port>, as --list names them
-BOARD_MODE = {"wifi": bd.MODE_WIFI, "zigbee": bd.MODE_154, "btle": bd.MODE_BLE}
-UUID_MODE_DIGIT = {"wifi": 1, "zigbee": 2, "btle": 3}
-INITIAL_CHANNEL = {"wifi": 6, "zigbee": 15, "btle": 37}
+                "btle": "btle", "ble": "btle", "bluetooth": "btle",
+                "its": "its", "v2x": "its", "itsg5": "its", "80211p": "its"}
+# esp32c5<word>-<port>, as --list names them
+MODE_NAME_WORD = {"wifi": "", "zigbee": "zigbee", "btle": "btle", "its": "its"}
+BOARD_MODE = {"wifi": bd.MODE_WIFI, "zigbee": bd.MODE_154, "btle": bd.MODE_BLE, "its": bd.MODE_ITS}
+UUID_MODE_DIGIT = {"wifi": 1, "zigbee": 2, "btle": 3, "its": 4}
+INITIAL_CHANNEL = {"wifi": 6, "zigbee": 15, "btle": 37, "its": 180}
 # Bluetooth LE: the controller scans 37, 38 and 39 together, and the firmware labels every packet 37
 BTLE_CHANNEL = "37"
 BTLE_FREQ_KHZ = 2402000
 
 LINKTYPE_IEEE802_15_4_NOFCS = 230
+# What Kismet gets each radio's packets as. ITS-G5's come from the board in a link type of its own
+# (board.MODE_LINKTYPE), and go to Kismet as radiotap.
 KISMET_DLT = {"wifi": bd.LINKTYPE_IEEE802_11_RADIOTAP, "zigbee": LINKTYPE_IEEE802_15_4_NOFCS,
-              "btle": bd.LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR}
+              "btle": bd.LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR, "its": bd.LINKTYPE_IEEE802_11_RADIOTAP}
 
 DEFAULT_DWELL_MS = 250     # only used if the board is given several channels, which this helper never does
 SYNC_TIMEOUT_S = 15.0      # a board that has not been capturing for this long takes its source down
@@ -220,7 +233,25 @@ def split_definition(definition):
 
 
 # What the helper takes from a definition. The other options are Kismet's, channels= for one.
-SOURCE_OPTIONS = ("device", "mode", "name", "uuid", "dwell", "channel", "channel_hop")
+SOURCE_OPTIONS = ("device", "mode", "name", "uuid", "dwell", "channel", "channel_hop", "ngv")
+
+# The NGV detector of an ITS-G5 source without ngv= (--ngv); other radios ignore it
+NGV_DEFAULT = "off"
+
+
+def ngv_of(interface, flags, mode, default=None):
+    """ngv=off|on|all, in any case, for an ITS-G5 source; without it the default (--ngv) for ITS-G5 and off for the
+    other radios. ngv=on or all on another radio is wrong in itself, as another value is: parse_ngv() in the C helper,
+    in its words."""
+    text = flags.get("ngv", "")
+    if not text:
+        return (NGV_DEFAULT if default is None else default) if mode == "its" else "off"
+    ngv = text.lower()
+    if ngv not in bd.NGV_MODES:
+        raise DefinitionError("%s: ngv must be off, on or all" % interface)
+    if ngv != "off" and mode != "its":
+        raise DefinitionError("%s: ngv=%s needs mode its (the NGV detector is ITS-G5 only)" % (interface, text))
+    return ngv
 
 
 def same_definition(a, b):
@@ -276,8 +307,8 @@ def mode_of(interface, flags):
     if word:
         mode = MODE_ALIASES.get(word.lower())
         if mode is None:
-            raise DefinitionError("unknown mode %r: use wifi, zigbee (802154, 802.15.4, thread) "
-                                  "or btle (ble, bluetooth)" % word)
+            raise DefinitionError("unknown mode %r: use wifi, zigbee (802154, 802.15.4, thread), btle (ble, "
+                                  "bluetooth) or its (v2x, itsg5, 80211p)" % word)
         return mode
     word = interface[len(SOURCE_TYPE):].partition("-")[0]
     return MODE_ALIASES.get(word.lower(), "wifi")
@@ -315,8 +346,9 @@ class Source:
     """A definition resolved to a port and a radio."""
 
     def __init__(self, definition, interface, device, mode, dwell_ms, uuid, mac, channel=None, hopping=True,
-                 name=None, key=None, explicit_uuid=False, platform=None):
+                 name=None, key=None, explicit_uuid=False, platform=None, ngv="off"):
         self.definition = definition
+        self.ngv = ngv if mode == "its" else "off"  # the NGV detector, "off", "on" or "all" (board.NGV_MODES)
         self.interface = interface
         self.name = name or interface
         self.device = device
@@ -330,8 +362,16 @@ class Source:
         self.dlt = KISMET_DLT[mode]
         self.initial_channel = INITIAL_CHANNEL[mode] if channel is None else channel
         self.hopping = hopping  # False for channel_hop=false: Kismet will never send a hop list
-        # Bluetooth LE reports 37 alone: the controller scans 37, 38 and 39 together and cannot be restricted
-        self.channels = [str(c) for c in bd.all_channels(self.board_mode)]
+        # Bluetooth LE reports 37 alone: the controller scans 37, 38 and 39 together and cannot be restricted.
+        # ITS-G5 offers the channel it starts on alone, the control channel or channel=, as the C helper's
+        # fill_channels() does: Kismet hops a source through every channel it offers, and the control channel,
+        # which carries nearly all the traffic, would get a seventh of the time. Nor is the control channel offered
+        # beside a channel= that names another: Kismet adds channel= to the list itself, and would hop the two.
+        # Kismet hops the channels= of the definition instead, and a channel set to any ITS channel is taken.
+        if mode == "its":
+            self.channels = [str(self.initial_channel)]
+        else:
+            self.channels = [str(c) for c in bd.all_channels(self.board_mode)]
         self.hardware = hardware_name(mac)
 
     def adopt(self, mac, uuid):
@@ -339,9 +379,10 @@ class Source:
         self.mac, self.uuid, self.hardware = mac, uuid, hardware_name(mac)
 
 
-def parse_definition(definition, boards=None, platform=None, exists=None, pinned_mac=None):
+def parse_definition(definition, boards=None, platform=None, exists=None, pinned_mac=None, ngv_default=None):
     """Resolve a --source definition. The port is device= if given, else the one the name gives, else the
-    board with pinned_mac, else the only board plugged in.
+    board with pinned_mac, else the only board plugged in. ngv= is checked with the mode and channel=, before any port
+    is looked at; an ITS-G5 source without it takes ngv_default, or NGV_DEFAULT (--ngv) when that is None.
 
     boards defaults to the boards plugged in now. exists(device) says whether a port the definition names
     is there; it defaults to bd.port_exists when boards is not given, and to not asking when it is, so a
@@ -361,11 +402,12 @@ def parse_definition(definition, boards=None, platform=None, exists=None, pinned
         raise DefinitionError("dwell must be between %d and %d ms" % (bd.MIN_DWELL_MS, bd.MAX_DWELL_MS))
 
     # channel= is where to start, and with channel_hop=false where to stay: Kismet only adds it to the
-    # channel list and never tunes a source to it. Checked before any port is looked at.
+    # channel list and never tunes a source to it. In ITS-G5 mode it is where to stay either way, the one channel
+    # offered (see Source). Checked before any port is looked at.
     channel = INITIAL_CHANNEL[mode]
     text = flags.get("channel", "")
     if text:
-        ok = re.fullmatch(r"[0-9]+", text) is not None and int(text) <= 177
+        ok = re.fullmatch(r"[0-9]+", text) is not None and int(text) <= bd.MAX_CHANNEL
         if ok:
             # BTLE scans the three advertising channels together: any of them is 37
             ok = 37 <= int(text) <= 39 if mode == "btle" else bd.channel_is_valid(int(text), BOARD_MODE[mode])
@@ -374,6 +416,7 @@ def parse_definition(definition, boards=None, platform=None, exists=None, pinned
                                   % (interface, text, mode))
         if mode != "btle":
             channel = int(text)
+    ngv = ngv_of(interface, flags, mode, ngv_default)
     # Kismet's own reading of the option (string_to_bool: "false" or "f", in any case)
     hopping = flags.get("channel_hop", "").lower() not in ("false", "f")
 
@@ -404,7 +447,7 @@ def parse_definition(definition, boards=None, platform=None, exists=None, pinned
     mac = bd.mac_of_port(device, boards, platform)
     uuid = flags.get("uuid") or default_uuid(mode, mac, device)
     return Source(definition, interface, device, mode, dwell, uuid, mac, channel=channel, hopping=hopping,
-                  name=flags.get("name"), explicit_uuid=bool(flags.get("uuid")), platform=platform)
+                  name=flags.get("name"), explicit_uuid=bool(flags.get("uuid")), platform=platform, ngv=ngv)
 
 
 def check_sources(definitions, boards=None, platform=None, exists=None):
@@ -497,6 +540,15 @@ def rewrap_tap(record):
 
 def zigbee_freq_khz(channel):
     return (2405 + 5 * (channel - 11)) * 1000
+
+
+def its_channel(freq_khz):
+    """The ITS-G5 channel a frequency in kHz is, as a string ("180" for 5900 MHz: 5000 + 5 * channel, as the
+    firmware numbers its channels), for the signal block; None for a frequency that is no ITS channel."""
+    mhz, rest = divmod(freq_khz, 1000)
+    if rest or mhz < 5000 or (mhz - 5000) % 5 or not bd.channel_is_valid((mhz - 5000) // 5, bd.MODE_ITS):
+        return None
+    return str((mhz - 5000) // 5)
 
 
 def c_round(x):
@@ -912,7 +964,13 @@ class Connection:
             self.unsynced_since = now
         elif now - self.unsynced_since > SYNC_TIMEOUT_S:
             # The C helper's words, and what the board last said: this reason is what Kismet shows as the
-            # source's error (see fail), where the statuses before it are only in its log
+            # source's error (see fail), where the statuses before it are only in its log. Not a question for a
+            # board that answers ITS-G5 in another link type: it lacks the mode.
+            if self.source.mode == "its" and link.answered_in is not None:
+                self.fail("%s: no capture from the board on %s for %.0f seconds: it answers in link type %d, not "
+                          "%d; %s" % (self.source.name, self.source.device, SYNC_TIMEOUT_S, link.answered_in,
+                                      bd.MODE_LINKTYPE[bd.MODE_ITS], bd.NO_ITS_MODE))
+                return
             last = " (last: %s)" % link.last_status if link.last_status else ""
             self.fail("%s: no capture from the board on %s for %.0f seconds%s; is it flashed with the esp32c5 "
                       "sniffer firmware, and is nothing else holding the port?"
@@ -963,7 +1021,7 @@ class Connection:
         self.source = src
         self.channel = str(src.initial_channel)
         link = bd.BoardLink(src.device, src.board_mode, [src.initial_channel], src.dwell_ms,
-                            self._on_packet, self._on_status, mac=src.mac, name=src.name)
+                            self._on_packet, self._on_status, mac=src.mac, name=src.name, ngv=src.ngv)
         self.link = link
         log.info("%s: opening %s for %s", src.definition, src.device, src.mode)
         link.start()
@@ -1071,8 +1129,17 @@ class Connection:
         number = channel_number(channel)
         self.channel = str(number)
         link = self.link
-        if link is not None:
-            link.set_channels([number])
+        if link is None:
+            return
+        # ITS-G5: the channel the board was last told is not sent again. Kismet hops a source through its one
+        # channel as through many, and the firmware can retune its radio for every CHANNELS, which reloads the
+        # radio's gain tables and calibrates it, time in which it may hear nothing (chancontrol_callback in the
+        # C helper). Told means by a write that went through (BoardLink.told_channels): after one that failed, a
+        # lost sync or a reconnect the next hop is sent. The board is told its channels with every START all the
+        # same.
+        if self.source.mode == "its" and link.told_channels == [number]:
+            return
+        link.set_channels([number])
 
     def _cancel_hop(self):
         hopper, self.hopper = self.hopper, None
@@ -1114,6 +1181,15 @@ class Connection:
             self.send(kv3.datareport(self.next_seqno(), src.dlt, ts_sec, ts_usec, orig_len, payload,
                                      freq_khz=radiotap_freq_khz(payload)))
             return
+        if src.mode == "its":
+            # Radiotap, as Wi-Fi, under Kismet's link type for it (src.dlt), the record unchanged; the signal block
+            # has the ITS channel of the radiotap frequency as well, as the C helper's send_its() writes it. The NGV
+            # detector's errored and metadata records go the same way, FCS, Flags and an orig_len above the record's
+            # length included; its stats records never get here (BoardLink says them)
+            freq = radiotap_freq_khz(payload)
+            self.send(kv3.datareport(self.next_seqno(), src.dlt, ts_sec, ts_usec, orig_len, payload,
+                                     channel=its_channel(freq), freq_khz=freq))
+            return
         parts = rewrap_tap(payload)
         if parts is None:
             self.malformed += 1
@@ -1134,9 +1210,17 @@ class Connection:
 
         opened, capturing and lost sync go once per change between them, so a port that opens and fails
         every second says "opened" once. The same error or notice goes at most once every STATUS_REPEAT_S,
-        with how often it came meanwhile. Everything is in the debug log.
+        with how often it came meanwhile. Everything is in the debug log. The NGV detector's go as the board link
+        gives them, which says each once ("ngv", an error for Kismet, as the C helper sends it) or paces them itself
+        ("ngv-stats").
         """
         now = self.clock()
+        if kind == "ngv":
+            self._say(text, kv3.MSG_ERROR)
+            return
+        if kind == "ngv-stats":
+            self._say(text)
+            return
         if kind in ("opened", "capturing", "lost"):
             if kind == self._state:
                 log.debug("%s", text)
@@ -1594,7 +1678,7 @@ def list_boards(platform=None):
     for each radio. Returns the exit status, 1 when it lists none.
 
     No port is opened (opening one moves DTR and RTS, which can reset a board). On Linux a board whose port
-    another process holds (board.port_locked) is left out, all three of its names, as the C helper's --list
+    another process holds (board.port_locked) is left out, all four of its names, as the C helper's --list
     leaves it out: a source on it could only fail. A line after the list names what was left out. Elsewhere
     a board in use is listed too, as there is no telling without opening it."""
     boards = bd.find_boards()
@@ -1606,7 +1690,7 @@ def list_boards(platform=None):
         if p.device in held:
             continue
         print("%s  %s" % (p.device, bd.board_mac(p) or "(no MAC in its USB serial number)"))
-        for mode in ("wifi", "zigbee", "btle"):
+        for mode in ("wifi", "zigbee", "btle", "its"):
             print("    --source %s" % short_definition(p.device, mode, platform))
     if held:
         print("Left out, in use by another capture: %s" % ", ".join(held))
@@ -1636,27 +1720,37 @@ source definitions (--source DEF):
   esp32c5-<port>          Wi-Fi on the board on <port>
   esp32c5zigbee-<port>    802.15.4 (Zigbee, Thread) on that board
   esp32c5btle-<port>      Bluetooth LE advertising on that board
-  esp32c5:device=<port>,mode=wifi|zigbee|btle
+  esp32c5its-<port>       ITS-G5 / V2X (802.11p at 5.9 GHz, receive only)
+  esp32c5:device=<port>,mode=wifi|zigbee|btle|its
                           the port and the radio said outright
-  esp32c5                 Wi-Fi on the only board plugged in (esp32c5zigbee
-                          and esp32c5btle likewise)
+  esp32c5                 Wi-Fi on the only board plugged in (esp32c5zigbee,
+                          esp32c5btle and esp32c5its likewise)
   <port> is COMn on Windows, in any case (esp32c5-COM14); elsewhere a serial
   port's name under /dev: tty* (esp32c5-ttyACM0), cu.*, cua*, dty* or pts/N.
   A named port that is not there is waited for. Any other name after the '-'
   (esp32c5-kitchen) is only a name: the port is then device=, or the only
   board plugged in. Options follow a ':', separated by commas:
-    mode=<radio>          wifi, zigbee (802154, 802.15.4, thread) or btle
-                          (ble, bluetooth); wins over the name
+    mode=<radio>          wifi, zigbee (802154, 802.15.4, thread), btle
+                          (ble, bluetooth) or its (v2x, itsg5, 80211p);
+                          wins over the name
     device=<port>         COM14, /dev/ttyACM0, a /dev/serial/by-id/ link
     channel=<n>           the channel to start on, and with channel_hop=false
                           the one to stay on (default wifi 6, zigbee 15,
                           btle 37: BTLE scans 37, 38 and 39 together, and
-                          takes and reports any of them as 37, no other)
+                          takes and reports any of them as 37, no other;
+                          its 180. ITS-G5 offers Kismet this one channel
+                          alone, so the source stays on it: the even ones
+                          from 172 to 184 are taken here, and channels=
+                          hops them)
     name=<text>           the source's name in Kismet
     uuid=<uuid>           a fixed Kismet UUID (8-4-4-4-12 hex); by default it
                           comes from the board's MAC and the radio
     dwell=<ms>            20 to 60000; checked, then of no effect (the board
                           is given one channel at a time)
+    ngv=off|on|all        its only: the 802.11bd (NGV) detector. on passes
+                          Kismet the frames the board heard with errors at
+                          3 Mb/s, all every errored frame; off by default,
+                          or --ngv's value
   Kismet's own options (channels=, channel_hop=, ...) go to Kismet. A value
   that holds commas goes in double quotes, channels="1,6,11", and the shell
   has to pass them on (PowerShell and cmd: see Source-Definitions). A board
@@ -1736,10 +1830,15 @@ def main(argv=None, exiting=False):
     p.add_argument("--list", action="store_true",
                    help="list the boards plugged in (USB ID 303a:1001), each with a --source per radio, and "
                         "exit. Opens no port; on Linux a board that another capture holds is left out")
+    p.add_argument("--ngv", choices=bd.NGV_MODES, default="off",
+                   help="the 802.11bd (NGV) detector of each its source without ngv= in its definition: on or all "
+                        "(see ngv= below); other radios ignore it (default: %(default)s)")
     p.add_argument("--debug", action="store_true",
                    help="log every protocol message except packets, the stop signal, and where the login "
                         "came from")
     args = p.parse_args(argv)
+    global NGV_DEFAULT
+    NGV_DEFAULT = args.ngv
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO,
                         format="%(asctime)s %(levelname)s: %(message)s", datefmt="%H:%M:%S")
 

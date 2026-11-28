@@ -4,7 +4,7 @@ This page covers the hardware: which boards work, antennas, cables and hubs, how
 
 Any ESP32-C5 board works if its **native USB port** is wired to a USB connector. That port is the chip's own USB-Serial-JTAG interface, USB ID `303a:1001`. The firmware sends the capture stream over it and nothing else.
 
-- **ESP32-C5 only.** The firmware is built for the `esp32c5` target and does not run on other ESP32 chips.
+- **ESP32-C5.** The firmware is built for the `esp32c5` target. The same source also builds for the ESP32-S3, which has 2.4 GHz Wi-Fi and Bluetooth LE only: no 5 GHz, no 802.15.4 and no ITS-G5 ([`firmware/README.md`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/firmware/README.md)). Other ESP32 chips do not run it.
 - **Flash: 2 MB or more.** The firmware's partition table lays out exactly 2 MB (the application partition ends at 2 MB), so any ESP32-C5 module with 2 MB or more works. The firmware image itself is about 1.1 MB. On a bigger flash the firmware uses the first 2 MB.
 - **Boards with two USB connectors.** Many development boards have one connector for the native USB port and one marked "UART", which goes through a USB-to-serial chip to the chip's UART0. Plug into the **native USB** one, for capturing and for flashing alike, with the [web flasher](https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/) or with esptool. The UART connector carries only the firmware's log (115200 baud), which is useful for troubleshooting but carries no capture.
 - **Boards with one USB-C connector**, such as the Seeed Studio XIAO ESP32C5, use it for the native USB port. To read the firmware's log on such a board you need a USB-to-serial adapter on UART0: TX is GPIO11, RX is GPIO12. <!-- VERIFY: which header pins GPIO11 and GPIO12 are on the XIAO ESP32C5 -->
@@ -22,11 +22,11 @@ The sibling project's web flasher page reports that two of the three boards it w
 
 ## Antennas
 
-A board has one antenna, and all three radios share it: Wi-Fi (both bands), 802.15.4 and Bluetooth LE. If your board has an antenna connector (u.FL, also called IPEX), fit an antenna rated for both 2.4 GHz and 5 GHz, or 5 GHz reception suffers; that is general radio practice.
+A board has one antenna, and all its radios share it: Wi-Fi (both bands), 802.15.4, Bluetooth LE, and ITS-G5, which is the Wi-Fi radio at 5.9 GHz. If your board has an antenna connector (u.FL, also called IPEX), fit an antenna rated for both 2.4 GHz and 5 GHz, or 5 GHz reception suffers; that is general radio practice. For ITS-G5 it should cover 5.9 GHz too, just above the 5 GHz Wi-Fi band; how well the boards' antennas do there has not been measured.
 
 This project has not compared antennas. Kismet shows the signal strength of every packet in dBm (from radiotap for Wi-Fi; for 802.15.4, from the board's TAP header, which the helper reads and passes on; from the pseudo-header for BLE), so you can compare two antennas on the same device yourself.
 
-The boards only listen. The one exception is the 802.15.4 self-test command `TXTEST`, which transmits test frames when you send it ([Firmware Protocol](Firmware-Protocol)). Wi-Fi runs in receive-only promiscuous mode and never sends a beacon, probe or association; BLE runs a passive scan and never advertises or connects.
+The boards only listen. The one exception is the 802.15.4 self-test command `TXTEST`, which transmits test frames when you send it ([Firmware Protocol](Firmware-Protocol)). Wi-Fi runs in receive-only promiscuous mode and never sends a beacon, probe or association; BLE runs a passive scan and never advertises or connects; ITS-G5 only receives, and nothing ever transmits at 5.9 GHz.
 
 ## USB cables and powered hubs
 
@@ -71,7 +71,7 @@ Boards on the same radio do not duplicate each other's work: Kismet shares the c
 
 The chip's USB-Serial-JTAG port reports the board's MAC address as its USB serial number, on any ESP32 with native USB and whatever firmware it runs. On a test board it stayed the same with four different firmware images and in the chip's download mode. So the MAC tells boards apart, but, like the USB ID, it does not say what runs on them. Both helpers use it to recognise a board:
 
-- The source UUID Kismet sees is `E5C5000M-0000-0000-0000-<MAC>`, where M is 1 for Wi-Fi, 2 for Zigbee and 3 for BLE, and the MAC is written in capitals without colons. For the board `F0:F5:BD:01:02:03`, the Wi-Fi source is `E5C50001-0000-0000-0000-F0F5BD010203`. A board keeps the same UUID for each radio across port names, reboots and reconnects.
+- The source UUID Kismet sees is `E5C5000M-0000-0000-0000-<MAC>`, where M is 1 for Wi-Fi, 2 for Zigbee, 3 for BLE and 4 for ITS-G5, and the MAC is written in capitals without colons. For the board `F0:F5:BD:01:02:03`, the Wi-Fi source is `E5C50001-0000-0000-0000-F0F5BD010203`. A board keeps the same UUID for each radio across port names, reboots and reconnects.
 - The hardware label Kismet records for the source is `Espressif USB-Serial-JTAG (<MAC>)`, the same from either helper. It names the USB device, not the chip, because the helper cannot know which chip it is.
 - When a board comes back under another port name, the helpers look for it by MAC.
 
@@ -128,6 +128,7 @@ COM14  F0:F5:BD:01:02:03
     --source esp32c5-COM14
     --source esp32c5zigbee-COM14
     --source esp32c5btle-COM14
+    --source esp32c5its-COM14
 One source per board: it captures with one radio at a time. Every ESP32 on its native USB port has this USB ID, so a board listed here need not be an ESP32-C5 sniffer.
 ```
 
@@ -142,11 +143,12 @@ esp32c5 supported data sources:
     esp32c5-ttyACM0:mode=wifi (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5zigbee-ttyACM0:mode=zigbee (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5btle-ttyACM0:mode=btle (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
+    esp32c5its-ttyACM0:mode=its (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
 ```
 
-Both were run on the test Pi with its four boards and printed these lines for each board (the Python remote helper's closing line once); on Linux the Python remote helper names the port as `/dev/ttyACM0`.
+Both were run on the test Pi with its four boards and printed these lines for each board, all but the `its` one, which came later (the Python remote helper's closing line once); on Linux the Python remote helper names the port as `/dev/ttyACM0`. The `its` line is offered for every board, though only an ESP32-C5 with current firmware can capture ITS-G5.
 
-On Linux, both helpers leave out a board whose port another capture holds, all three names of it together. They find that out from the system's lock table, without opening the port. A board held from a container, or from the host when the helper runs in one, is still listed; opening it then fails as in use. The Python remote helper then adds a line such as `Left out, in use by another capture: /dev/ttyACM0`. On Windows it lists every board, in use or not.
+On Linux, both helpers leave out a board whose port another capture holds, all four names of it together. They find that out from the system's lock table, without opening the port. A board held from a container, or from the host when the helper runs in one, is still listed; opening it then fails as in use. The Python remote helper then adds a line such as `Left out, in use by another capture: /dev/ttyACM0`. On Windows it lists every board, in use or not.
 
 On the test Pi (Debian 13) the ports were `root:dialout` with mode 0660, so the user that runs Kismet or a helper has to be in the `dialout` group to open them. The install pages show how.
 
@@ -154,15 +156,16 @@ On the test Pi (Debian 13) the ports were `root:dialout` with mode 0660, so the 
 
 A board runs **one radio at a time**. The source definition chooses it, and switching reboots the board: the new radio is up about 0.53 s after the command. The board remembers its last radio in flash and boots into it. On the Pi some switches also made the board drop off USB and come back within about 0.3 to 2.5 s, which the helpers ride out. Now and then a board hangs in a switch: it drops off USB, comes back and answers nothing until it is reset or replugged; on the test Pi only one board did this, mostly at a Kismet start with sources for mixed radios ([Troubleshooting](Troubleshooting#a-board-stops-answering-after-a-radio-switch)).
 
-| | Wi-Fi | Zigbee and Thread (IEEE 802.15.4) | Bluetooth LE |
-|---|---|---|---|
-| Channels | 42: 2.4 GHz 1–14; 5 GHz 36–64, 100–144 and 149–177 (every fourth) | 11–26 | Advertising channels 37, 38 and 39, all three together |
-| At once | One channel | One channel | All three advertising channels |
-| Captures | Management, data and control frames (ACK, RTS, CTS, Block Ack, PS-Poll, CF-End) | Every frame the radio receives | Advertising packets from a passive scan: ADV_IND, ADV_DIRECT_IND, ADV_NONCONN_IND, ADV_SCAN_IND |
-| Per-packet metadata | Channel, frequency, signal and noise in dBm | Channel and signal in dBm. The board also records LQI, which does not reach Kismet | Signal in dBm |
-| Leaves out | Frames that failed their checksum; the FCS itself; data rate, MCS and bandwidth | The FCS, which the radio checks and does not pass on | Which of the three channels a packet came on; connections; Bluetooth Classic |
-| Transmits | Never | Only on `TXTEST` | Never |
-| Kismet receives it as | radiotap (link type 127) | 802.15.4 without FCS (230) | LE link layer with pseudo-header (256) |
+| | Wi-Fi | Zigbee and Thread (IEEE 802.15.4) | Bluetooth LE | ITS-G5 / V2X (IEEE 802.11p) |
+|---|---|---|---|---|
+| Channels | 42: 2.4 GHz 1–14; 5 GHz 36–64, 100–144 and 149–177 (every fourth) | 11–26 | Advertising channels 37, 38 and 39, all three together | 7: 172–184 (every second), 10 MHz each; 180 by default |
+| At once | One channel | One channel | All three advertising channels | One channel |
+| Captures | Management, data and control frames (ACK, RTS, CTS, Block Ack, PS-Poll, CF-End) | Every frame the radio receives | Advertising packets from a passive scan: ADV_IND, ADV_DIRECT_IND, ADV_NONCONN_IND, ADV_SCAN_IND | What the Wi-Fi radio receives at 5.9 GHz once its PHY is set to 802.11p: CAMs, DENMs and the other ITS messages. Not yet shown on hardware |
+| Per-packet metadata | Channel, frequency, signal and noise in dBm | Channel and signal in dBm. The board also records LQI, which does not reach Kismet | Signal in dBm | As Wi-Fi; the signal and noise are unchecked at 10 MHz |
+| Leaves out | Frames that failed their checksum; the FCS itself; data rate, MCS and bandwidth | The FCS, which the radio checks and does not pass on | Which of the three channels a packet came on; connections; Bluetooth Classic | As Wi-Fi, but for frames with a bad FCS when a source asks for the experimental NGV detector; the contents of 802.11bd (NGV) packets, which no ESP32-C5 can decode; and C-V2X, a cellular radio, entirely |
+| Transmits | Never | Only on `TXTEST` | Never | Never |
+| Kismet receives it as | radiotap (link type 127) | 802.15.4 without FCS (230) | LE link layer with pseudo-header (256) | radiotap (127); the board sends it as 147 |
+| Chips | ESP32-C5; ESP32-S3 on 2.4 GHz | ESP32-C5 | ESP32-C5, ESP32-S3 | ESP32-C5 only |
 
 What follows from that:
 
@@ -171,6 +174,8 @@ What follows from that:
 - **Bluetooth LE:** advertising only. The ESP32-C5 has no promiscuous Bluetooth mode, only a passive scan, and no Bluetooth Classic, so it cannot follow a connection. For that you need hardware that hops with the connection, such as an nRF52840 with Nordic's nRF Sniffer. BLE 5 extended advertising is not captured: the firmware is built without extended scanning and drops any report with more than 31 bytes of advertising data. The test captures held none, though no device known to use it was nearby. Every packet is labelled channel 37, and in Kismet a device's packet count stops rising once its advertisements repeat unchanged; see [Bluetooth LE Capture](Bluetooth-LE-Capture).
 - **After 802.15.4, sometimes no Wi-Fi.** The firmware shuts each radio down cleanly before it reboots into another, because a board left with 802.15.4 powered can come back deaf to Wi-Fi. Flashing skips that shutdown: a test board flashed while it was on 802.15.4 came up deaf to Wi-Fi both times, and its Wi-Fi source said `capturing (wifi)` but got no packets, with no error. A reset did not cure it; switching the board to BLE and back did, for example by running a BLE source on it once and then the Wi-Fi source again. The firmware's notes say removing power also clears it (not tried in these tests). Before you flash a board, run a Wi-Fi source on it for a moment. See [Flashing the Firmware](Flashing-the-Firmware).
 
-The radio pages have the details: [Wi-Fi Capture](Wi-Fi-Capture), [Zigbee and Thread Capture](Zigbee-and-Thread-Capture) and [Bluetooth LE Capture](Bluetooth-LE-Capture).
+- **ITS-G5:** the Wi-Fi radio retuned to 802.11p through undocumented functions of Espressif's PHY library, receive only. No board has received an ITS-G5 frame with it yet: there is none near the test site. See [ITS-G5 Capture](ITS-G5-Capture).
+
+The radio pages have the details: [Wi-Fi Capture](Wi-Fi-Capture), [Zigbee and Thread Capture](Zigbee-and-Thread-Capture), [Bluetooth LE Capture](Bluetooth-LE-Capture) and [ITS-G5 Capture](ITS-G5-Capture).
 
 > **Note:** only capture on networks and devices you own or are authorised to test.

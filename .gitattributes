@@ -1,6 +1,9 @@
 # Everything here runs or is read on Linux (the firmware build, Kismet's build, the Docker image),
 # so line ends stay LF on every checkout, whatever core.autocrlf says
 * text=auto eol=lf
+# except Gradle's wrapper for Windows, which cmd.exe reads
+*.bat text eol=crlf
 *.bin binary
+*.jar binary
 *.png binary
 *.jpg binary

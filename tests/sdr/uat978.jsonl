@@ -1,0 +1,60 @@
+# uat978 records (UAT 978 MHz downlink) as the Android app's UAT decoder sends them, for
+# tools/sdr_replay.py --source rtladsb --channel 978MHz (tests/sdr_e2e.sh, cases U1-U9). ex1 and
+# ex2 are the two examples of the app's uat978 JSON contract (its UatAdapterTest's records); the
+# others are made from them. Pick them with --tag.
+
+# ex1: the contract's first example, an airborne target with an ICAO address (qualifier 0)
+{"type": "uat978", "tag": "ex1", "json": {"address":"a66ef1","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":37.453380,"lon":-122.096429,"nic":9,"alt_baro_ft":1000,"airground":"airborne_subsonic","ns_vel_kt":-99,"ew_vel_kt":65,"gs_kt":118,"track_deg":146,"vert_rate_fpm":-192,"vert_rate_src":"geo","utc_coupled":true}}
+
+# ex1b: the same at another ICAO address, a00002, and another position (40.0, -75.0)
+{"type": "uat978", "tag": "ex1b", "json": {"address":"a00002","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":40.0,"lon":-75.0,"nic":9,"alt_baro_ft":1000,"airground":"airborne_subsonic","ns_vel_kt":-99,"ew_vel_kt":65,"gs_kt":118,"track_deg":146,"vert_rate_fpm":-192,"vert_rate_src":"geo","utc_coupled":true}}
+
+# ex1c: the same at a0630e (in Kismet's ICAO database as 124FC, a Bell UH-1H: type 6, a
+# helicopter), another position (41.0, -74.0) and altitude (2000 ft)
+{"type": "uat978", "tag": "ex1c", "json": {"address":"a0630e","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":41.0,"lon":-74.0,"nic":9,"alt_baro_ft":2000,"airground":"airborne_subsonic","ns_vel_kt":-99,"ew_vel_kt":65,"gs_kt":118,"track_deg":146,"vert_rate_fpm":-192,"vert_rate_src":"geo","utc_coupled":true}}
+
+# nonicao: a self-assigned address (qualifier 1) that happens to be ex1's: a device of its own,
+# 02:11:A6:6E:F1:A0, never looked up in the ICAO database
+{"type": "uat978", "tag": "nonicao", "json": {"address":"a66ef1","address_qualifier":1,"address_type":"adsb_other","icao":false,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":37.46,"lon":-122.09,"nic":9,"alt_geo_ft":1200,"airground":"airborne_subsonic","utc_coupled":true}}
+
+# ex2: the contract's second example, TIS-B/ADS-R of an ICAO address (qualifier 2), with mode
+# status (MOPS version 2: uat_in and es_in, no cdti or ms_heading_ref; the contract's 2026-11-24
+# revision) and a secondary altitude (payload type 1)
+{"type": "uat978", "tag": "ex2", "json": {"address":"a8c2b1","address_qualifier":2,"address_type":"tisb_icao","icao":true,"relay":"tisb_or_adsr","payload_type":1,"freq_khz":978000,"rs_errors":1,"lat":37.5,"lon":-122.1,"nic":7,"alt_baro_ft":5000,"airground":"airborne_subsonic","tisb_site_id":3,"emitter_category":1,"emitter_category_code":"A1","callsign":"N123AB","emergency":0,"uat_version":2,"sil":3,"transmit_mso":12,"nac_p":9,"nac_v":1,"nic_baro":1,"uat_in":true,"es_in":false,"acas":true,"acas_ra_active":false,"ident":false,"atc_services":false,"alt_secondary_geo_ft":5100}}
+
+# ex3: the contract's third example (2026-11-24), a ground vehicle with a self-assigned address
+# (qualifier 1) and A/V size code 1, from the app's cabled test file's TEST04
+{"type": "uat978", "tag": "ex3", "json": {"address":"d7e574","address_qualifier":1,"address_type":"adsb_other","icao":false,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":0.001802,"lon":-0.004334,"nic":8,"alt_baro_ft":0,"airground":"ground","gs_kt":12,"heading_deg":50,"heading_ref":"true","length_m":15.0,"width_m":23.0,"utc_coupled":true}}
+
+# every: one record with every field of the contract (no frame has them all: both altitudes and
+# both secondaries, the call sign and the squawk, both versions' mode-status flags), at 0abcde, an
+# address with a leading 0
+{"type": "uat978", "tag": "every", "json": {"address":"0abcde","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":1,"freq_khz":978000,"rs_errors":2,"lat":36.5,"lon":-121.5,"nic":8,"alt_baro_ft":3500,"alt_geo_ft":3600,"airground":"airborne_subsonic","ns_vel_kt":100,"ew_vel_kt":-50,"gs_kt":112,"track_deg":333,"vert_rate_fpm":640,"vert_rate_src":"baro","tisb_site_id":5,"utc_coupled":true,"emitter_category":9,"emitter_category_code":"B1","callsign":"GLD42","squawk":"1200","emergency":1,"uat_version":2,"sil":3,"transmit_mso":44,"nac_p":10,"nac_v":2,"nic_baro":1,"cdti":true,"uat_in":true,"es_in":true,"acas":false,"acas_ra_active":false,"ident":true,"atc_services":true,"ms_heading_ref":"magnetic","alt_secondary_baro_ft":3510,"alt_secondary_geo_ft":3650}}
+{"sleep": 0.3}
+# ground: the same aircraft on the ground, with the fields only a surface frame has
+{"type": "uat978", "tag": "ground", "json": {"address":"0abcde","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":36.51,"lon":-121.51,"nic":10,"alt_baro_ft":25,"airground":"ground","gs_kt":12,"heading_deg":270,"heading_ref":"true","length_m":25.0,"width_m":34.0,"position_offset":true,"utc_coupled":true}}
+
+# relayed: TIS-B/ADS-R (qualifier 2) of 40621d, the aircraft of adsb_1090.jsonl's position pair,
+# placed far from it (10, 10): held while the aircraft is heard directly
+{"type": "uat978", "tag": "relayed", "json": {"address":"40621d","address_qualifier":2,"address_type":"tisb_icao","icao":true,"relay":"tisb_or_adsr","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":10.0,"lon":10.0,"nic":5,"alt_baro_ft":30000,"airground":"airborne_subsonic","tisb_site_id":1}}
+
+# c0ffee: ex1 at c0ffee, sent after the hostile records: the handler still takes records
+{"type": "uat978", "tag": "c0ffee", "json": {"address":"c0ffee","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":37.453380,"lon":-122.096429,"nic":9,"alt_baro_ft":1000,"airground":"airborne_subsonic","ns_vel_kt":-99,"ew_vel_kt":65,"gs_kt":118,"track_deg":146,"vert_rate_fpm":-192,"vert_rate_src":"geo","utc_coupled":true}}
+
+# unknown: ex1 under JSON types that are not "uat978" (the type is matched exactly): no phy takes them
+{"type": "uat979", "tag": "unknown", "json": {"address":"a66ef2","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":37.453380,"lon":-122.096429,"nic":9,"alt_baro_ft":1000}}
+{"type": "UAT978", "tag": "unknown", "json": {"address":"a66ef3","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":37.453380,"lon":-122.096429,"nic":9,"alt_baro_ft":1000}}
+
+# cap: 50 self-assigned (qualifier 1) addresses from 100000 up, for adsb_ext_max_devices
+{"flood": {"count": 50, "type": "uat978", "tag": "cap", "json": {"address_qualifier":1,"address_type":"adsb_other","icao":false,"relay":"none","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":37.0,"lon":-122.0,"alt_geo_ft":1500}, "set": {"address": {"format": "{:06x}", "start": 1048576}}}}
+
+# relayed2: TIS-B/ADS-R (qualifier 2) positions of adsb_1090.jsonl's heardonly aircraft, which
+# gave no position directly: taken (U4b)
+{"type": "uat978", "tag": "relayed2", "json": {"address":"a1b2c3","address_qualifier":2,"address_type":"tisb_icao","icao":true,"relay":"tisb_or_adsr","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":33.1,"lon":-97.2,"nic":6,"alt_baro_ft":3000,"airground":"airborne_subsonic","tisb_site_id":3}}
+{"type": "uat978", "tag": "relayed2", "json": {"address":"a12345","address_qualifier":2,"address_type":"tisb_icao","icao":true,"relay":"tisb_or_adsr","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":37.6,"lon":-122.2,"nic":7,"alt_baro_ft":6000,"airground":"airborne_subsonic","tisb_site_id":3}}
+{"type": "uat978", "tag": "relayed2", "json": {"address":"a54321","address_qualifier":2,"address_type":"tisb_icao","icao":true,"relay":"tisb_or_adsr","payload_type":0,"freq_khz":978000,"rs_errors":0,"lat":37.7,"lon":-122.3,"nic":7,"alt_baro_ft":7000,"airground":"airborne_subsonic","tisb_site_id":3}}
+
+# nopos: b0b0b0, an aircraft whose records have no position (mode status: a call sign), twice,
+# replayed with the receiver's GPS: the aircraft gets no position, the receiver's least of all (U1)
+{"type": "uat978", "tag": "nopos", "json": {"address":"b0b0b0","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":1,"freq_khz":978000,"rs_errors":0,"alt_baro_ft":4000,"airground":"airborne_subsonic","callsign":"NOPOS1","emitter_category":1,"uat_version":2}}
+{"type": "uat978", "tag": "nopos", "json": {"address":"b0b0b0","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":1,"freq_khz":978000,"rs_errors":0,"alt_baro_ft":4100,"airground":"airborne_subsonic","callsign":"NOPOS1","emitter_category":1,"uat_version":2}}

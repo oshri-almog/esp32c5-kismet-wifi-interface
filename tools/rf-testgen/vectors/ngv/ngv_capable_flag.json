@@ -1,0 +1,276 @@
+{
+ "description": "NGV-capable flag (IEEE 802.11-2024 31.2.1): group-addressed frames in non-NGV PPDUs from NGV STAs carry Duration/ID = 2, plain 802.11p stations 0.  All FCS good, LLC/SNAP + GeoNetworking.",
+ "stations": {
+  "02:bd:00:00:00:0a": "NGV-capable (CAM)",
+  "02:bd:00:00:00:0d": "NGV-capable (DENM)",
+  "fe:38:4c:e0:b8:90": "NGV-capable (signed CAM: the address of the captured vector, which is also the GN source address inside its signature)",
+  "02:11:00:00:00:0c": "plain 802.11p"
+ },
+ "gn_source_equals_ta": "in every record the GeoNetworking source position vector's MID equals the 802.11 TA",
+ "records": [
+  {
+   "record": 0,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 1,
+   "station": "02:11:00:00:00:0c",
+   "station_id": "0x1100000C",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 0,
+   "ngv_capable_expected": false,
+   "format": "802.11p (clause 17)",
+   "etsi_profile2": false
+  },
+  {
+   "record": 2,
+   "station": "02:bd:00:00:00:0d",
+   "station_id": null,
+   "kind": "denm",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 3,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 4,
+   "station": "02:11:00:00:00:0c",
+   "station_id": "0x1100000C",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 0,
+   "ngv_capable_expected": false,
+   "format": "802.11p (clause 17)",
+   "etsi_profile2": false
+  },
+  {
+   "record": 5,
+   "station": "fe:38:4c:e0:b8:90",
+   "station_id": null,
+   "kind": "cam_signed",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 6,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 7,
+   "station": "02:11:00:00:00:0c",
+   "station_id": "0x1100000C",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 0,
+   "ngv_capable_expected": false,
+   "format": "802.11p (clause 17)",
+   "etsi_profile2": false
+  },
+  {
+   "record": 8,
+   "station": "02:bd:00:00:00:0d",
+   "station_id": null,
+   "kind": "denm",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 9,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 10,
+   "station": "02:11:00:00:00:0c",
+   "station_id": "0x1100000C",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 0,
+   "ngv_capable_expected": false,
+   "format": "802.11p (clause 17)",
+   "etsi_profile2": false
+  },
+  {
+   "record": 11,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 3.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 12,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 13,
+   "station": "02:11:00:00:00:0c",
+   "station_id": "0x1100000C",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 0,
+   "ngv_capable_expected": false,
+   "format": "802.11p (clause 17)",
+   "etsi_profile2": false
+  },
+  {
+   "record": 14,
+   "station": "02:bd:00:00:00:0d",
+   "station_id": null,
+   "kind": "denm",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 15,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 16,
+   "station": "02:11:00:00:00:0c",
+   "station_id": "0x1100000C",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 0,
+   "ngv_capable_expected": false,
+   "format": "802.11p (clause 17)",
+   "etsi_profile2": false
+  },
+  {
+   "record": 17,
+   "station": "fe:38:4c:e0:b8:90",
+   "station_id": null,
+   "kind": "cam_signed",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 18,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 19,
+   "station": "02:11:00:00:00:0c",
+   "station_id": "0x1100000C",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 0,
+   "ngv_capable_expected": false,
+   "format": "802.11p (clause 17)",
+   "etsi_profile2": false
+  },
+  {
+   "record": 20,
+   "station": "02:bd:00:00:00:0d",
+   "station_id": null,
+   "kind": "denm",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 21,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  },
+  {
+   "record": 22,
+   "station": "02:11:00:00:00:0c",
+   "station_id": "0x1100000C",
+   "kind": "cam",
+   "rate_mbps": 6.0,
+   "duration_id": 0,
+   "ngv_capable_expected": false,
+   "format": "802.11p (clause 17)",
+   "etsi_profile2": false
+  },
+  {
+   "record": 23,
+   "station": "02:bd:00:00:00:0a",
+   "station_id": "0xBD00000A",
+   "kind": "cam",
+   "rate_mbps": 3.0,
+   "duration_id": 2,
+   "ngv_capable_expected": true,
+   "format": "NON_NGV_10",
+   "etsi_profile2": true
+  }
+ ]
+}

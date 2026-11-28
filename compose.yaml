@@ -13,14 +13,24 @@
 # Settings come from the environment or from a .env file next to this one; the environment wins.
 # .env holds the login or an API key: .gitignore keeps it out of git, and chmod 600 keeps it yours.
 #   KISMET_SOURCES    source definitions separated by spaces, e.g.
-#                     "esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee esp32c5-ttyACM2:mode=btle"
+#                     "esp32c5-ttyACM0:mode=wifi,type=esp32c5 esp32c5-ttyACM1:mode=zigbee,type=esp32c5"
 #                     or with a board's /dev/serial/by-id link, the same as on the host, which
 #                     stays with the board whatever ttyACM number it gets (the serial is its MAC):
-#                     "esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee"
+#                     "esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee,type=esp32c5"
+#                     type=esp32c5 has Kismet open a source by its type: without it Kismet
+#                     probes for the type, which now and then crashes this Kismet version as it
+#                     starts.
 #                     Empty: every board found, each in ESP32C5_MODE. Boards are found by
 #                     Espressif's USB ID, which other Espressif chips (C3, C6, S3...) share: with
 #                     those plugged in too, list the sources, best by their by-id links.
-#   ESP32C5_MODE      wifi (default), zigbee or btle, for the boards found by themselves
+#   ESP32C5_MODE      wifi (default), zigbee, btle or its (ITS-G5, which the v0.1.0 images lack),
+#                     for the boards found by themselves
+#   ESP32C5_NGV       off (default), on or all: the 802.11bd (NGV) detector of the ITS-G5 boards
+#                     found by themselves (ESP32C5_MODE=its) and of the ITS-G5 demo, given to their
+#                     definitions as ngv=; KISMET_SOURCES' definitions take ngv= themselves, e.g.
+#                     "esp32c5its-ttyACM0:ngv=on,type=esp32c5". Another value: the container exits
+#                     with status 2, saying why (with restart: unless-stopped, Docker then starts
+#                     it again and again, logging the message each time)
 #   ESP32C5_WAIT      for the boards found by themselves (KISMET_SOURCES empty): seconds the
 #                     kismet service waits at start for a board to be plugged in (default 30;
 #                     the helper service does not wait for one); 0 does not wait, nor check
@@ -29,7 +39,8 @@
 #                     service, the remote capture login when KISMET_APIKEY is not set
 #   KISMET_SERVER     helper: HOST:PORT of the Kismet to feed (its web port, 2501)
 #   KISMET_APIKEY     helper: an API key with the datasource role, instead of the login
-#   ESP32C5_DEMO      demo: the fake board's radio, wifi (default), zigbee or btle
+#   ESP32C5_DEMO      demo: the fake board's radio, wifi (default), zigbee, btle or its (ITS-G5,
+#                     which the v0.1.0 images lack)
 #   KISMET_PORT       the host port for the web UI (default 2501). A port number only: the demo
 #                     puts 127.0.0.1: in front of it, and with an address in it, Compose refuses
 #                     the whole file. To keep the kismet service on this host's loopback, replace
@@ -82,6 +93,7 @@ services:
     environment:
       KISMET_SOURCES: ${KISMET_SOURCES:-}
       ESP32C5_MODE: ${ESP32C5_MODE:-wifi}
+      ESP32C5_NGV: ${ESP32C5_NGV:-off}
       ESP32C5_WAIT: ${ESP32C5_WAIT:-30}
       KISMET_USER: ${KISMET_USER:-}
       KISMET_PASSWORD: ${KISMET_PASSWORD:-}
@@ -99,6 +111,7 @@ services:
     command: ["kismet", "--no-logging"]
     environment:
       ESP32C5_DEMO: ${ESP32C5_DEMO:-wifi}
+      ESP32C5_NGV: ${ESP32C5_NGV:-off}
       KISMET_USER: ${KISMET_USER:-demo}
       KISMET_PASSWORD: ${KISMET_PASSWORD:-demo}
 
@@ -120,6 +133,7 @@ services:
       KISMET_PASSWORD: ${KISMET_PASSWORD:-}
       KISMET_SOURCES: ${KISMET_SOURCES:-}
       ESP32C5_MODE: ${ESP32C5_MODE:-wifi}
+      ESP32C5_NGV: ${ESP32C5_NGV:-off}
       ESP32C5_WAIT: ${ESP32C5_WAIT:-30}
 
 volumes:

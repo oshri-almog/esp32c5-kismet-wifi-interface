@@ -58,17 +58,41 @@ WORKDIR /src
 RUN git clone --filter=blob:none "$KISMET_REPO" kismet \
     && git -C kismet checkout --quiet "$KISMET_REF"
 
-# Kismet takes an hour and more to build on a Raspberry Pi, the capture helper seconds. So Kismet
-# is built first with a stand-in for the helper's source, and that layer stays cached while only
-# capture_esp32c5.c changes; the real helper is built on top of it below. A change to any of the
-# three files copied here, a comment included, builds Kismet again.
+# Kismet takes an hour and more to build on a Raspberry Pi, the capture helper seconds and the
+# ITS-G5 phy minutes. So Kismet is built first with stand-ins for the helper's source and for the
+# phy's, and that layer stays cached while only those change; the real ones are built on top of it
+# below. A change to any of the three files copied here, a comment included, builds Kismet again.
 COPY kismet/add-to-kismet.sh kismet/datasource_esp32c5.h /src/esp32c5/kismet/
 COPY kismet/capture_esp32c5/Makefile.in /src/esp32c5/kismet/capture_esp32c5/
+# The ADS-B phy's extension (phy_adsb_ext.*, aircraft heard other ways than 1090 MHz) and the
+# RADIOSONDE phy get stand-ins too, for the reason the ITS-G5 phy's below does: an extension that
+# takes no packets, a phy that handles none, and empty record parsers and web UI modules.
+RUN cd /src/esp32c5/kismet && mkdir -p http_data/js \
+    && printf '%s\n' '#include <memory>' 'class kis_adsb_phy;' 'class kis_adsb_ext {' 'public:' \
+        '    kis_adsb_ext(kis_adsb_phy *) { }' '};' > phy_adsb_ext.h \
+    && : > adsb_ext_records.h && : > phy_adsb_ext.cc && : > http_data/js/kismet.ui.adsb_ext.js \
+    && printf '%s\n' '#include "phyhandler.h"' \
+        'class kis_radiosonde_phy : public kis_phy_handler {' \
+        'public:' \
+        '    kis_radiosonde_phy(int in_phyid = -1) : kis_phy_handler(in_phyid) { }' \
+        '    kis_phy_handler *create_phy_handler(int in_phyid) override { return new kis_radiosonde_phy(in_phyid); }' \
+        '};' > phy_radiosonde.h \
+    && : > radiosonde_records.h && : > phy_radiosonde.cc && : > http_data/js/kismet.ui.radiosonde.js
 # A Windows checkout with core.autocrlf can hand these over with CRLF line ends (.gitattributes
-# asks git not to), and sh and make both choke on the CR
+# asks git not to), and sh and make both choke on the CR. The phy's stand-in is a phy that handles
+# no packets, which is all kismet_server.cc needs of it, with an empty decoder and web UI module.
 RUN sed -i 's/\r$//' /src/esp32c5/kismet/add-to-kismet.sh /src/esp32c5/kismet/capture_esp32c5/Makefile.in \
-    && echo 'int main(void) { return 0; }' > /src/esp32c5/kismet/capture_esp32c5/capture_esp32c5.c \
-    && sh /src/esp32c5/kismet/add-to-kismet.sh /src/kismet
+    && cd /src/esp32c5/kismet \
+    && echo 'int main(void) { return 0; }' > capture_esp32c5/capture_esp32c5.c \
+    && printf '%s\n' '#include "phyhandler.h"' \
+        'class kis_itsg5_phy : public kis_phy_handler {' \
+        'public:' \
+        '    kis_itsg5_phy(int in_phyid = -1) : kis_phy_handler(in_phyid) { }' \
+        '    kis_phy_handler *create_phy_handler(int in_phyid) override { return new kis_itsg5_phy(in_phyid); }' \
+        '};' > phy_itsg5.h \
+    && mkdir -p http_data/js \
+    && : > phy_itsg5.cc && : > its_decode.h && : > its_decode.c && : > http_data/js/kismet.ui.itsg5.js \
+    && sh add-to-kismet.sh /src/kismet
 
 # The optional pieces left out are hardware this image is not for (SDRs, Ubertooth, bladeRF)
 # or host services a container does not have (NetworkManager, lm-sensors, MQTT).
@@ -79,8 +103,21 @@ RUN ./configure --prefix=/usr --sysconfdir=/etc/kismet --localstatedir=/var \
     && jobs=${JOBS:-$(awk -v cores="$(nproc)" '/^MemAvailable:/ { \
             j = int($2 / 1500000); if (j > cores) j = cores; if (j > 4) j = 4; if (j < 1) j = 1; \
             print j }' /proc/meminfo)} \
-    && echo "building with -j$jobs" \
+    && echo "building with -j$jobs" && echo "$jobs" > /src/jobs \
     && make -j"$jobs"
+
+# The ITS-G5 phy itself, and the ADS-B phy's extension and the RADIOSONDE phy, the same way.
+# add-to-kismet.sh, run again, copies the files that differ from the stand-ins into the tree, with
+# a new time, which is what make goes by: it compiles them and what includes their headers
+# (kismet_server.cc; phy_adsb.cc and datasource_rtladsb.cc, by phy_adsb.h), and links kismet
+# again, with as many compilers as above (/src/jobs), and leaves the rest of Kismet as it is.
+COPY kismet/its_decode.h kismet/its_decode.c kismet/phy_itsg5.h kismet/phy_itsg5.cc /src/esp32c5/kismet/
+COPY kismet/adsb_ext_records.h kismet/phy_adsb_ext.h kismet/phy_adsb_ext.cc /src/esp32c5/kismet/
+COPY kismet/radiosonde_records.h kismet/phy_radiosonde.h kismet/phy_radiosonde.cc /src/esp32c5/kismet/
+COPY kismet/http_data/js/kismet.ui.itsg5.js /src/esp32c5/kismet/http_data/js/
+COPY kismet/http_data/js/kismet.ui.adsb_ext.js kismet/http_data/js/kismet.ui.radiosonde.js /src/esp32c5/kismet/http_data/js/
+RUN sh /src/esp32c5/kismet/add-to-kismet.sh /src/kismet \
+    && make -j"$(cat /src/jobs)"
 
 # The helper itself. "clean" first: the copied source can carry an older time than the stand-in's
 # object file, and make would then keep the stand-in.
@@ -136,7 +173,7 @@ ENTRYPOINT ["/usr/local/bin/esp32c5-kismet"]
 CMD ["kismet"]
 
 LABEL org.opencontainers.image.title="esp32c5-kismet" \
-      org.opencontainers.image.description="Kismet with the ESP32-C5 capture source: Wi-Fi 2.4/5 GHz, Zigbee/Thread and BLE advertising from ESP32-C5 boards" \
+      org.opencontainers.image.description="Kismet with the ESP32-C5 capture source: Wi-Fi 2.4/5 GHz, Zigbee/Thread, BLE advertising and ITS-G5 (V2X, 802.11p) from ESP32-C5 boards" \
       org.opencontainers.image.licenses="GPL-2.0-or-later"
 
 # ------------------------------------------------------------------------------------------------
@@ -147,7 +184,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY tools/fake_board.py /opt/esp32c5/fake_board.py
 # The radio of the fake board the entrypoint starts on /tmp/esp32c5-demo, as a source named demo
-# (wifi, zigbee or btle). With it, no boards are looked for; -e ESP32C5_DEMO= turns it off.
+# (wifi, zigbee, btle or its). With it, no boards are looked for; -e ESP32C5_DEMO= turns it off.
 ENV ESP32C5_DEMO=wifi
 
 # ------------------------------------------------------------------------------------------------

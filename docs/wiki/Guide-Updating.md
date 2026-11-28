@@ -123,9 +123,11 @@ The C helper is built as part of Kismet's source tree. An update of this project
    make
    ```
 
-   `make` rebuilds only what the update changed. A new helper alone takes seconds. A new server-side header, `datasource_esp32c5.h`, also recompiles `kismet_server.cc`, which includes it, and relinks the `kismet` program: minutes, not a full rebuild of Kismet (about 3 on a Pi 4, in a test rebuild that also relinked every capture helper). If the update brings a fix for Kismet's capture framework that this tree does not have yet, every capture helper is rebuilt once as well. That alone does not touch `kismet`, and took 8.5 s on the test Pi 4 with `make -j4`.
+   `make` rebuilds only what the update changed. A new helper alone takes seconds. A new server-side header, `datasource_esp32c5.h`, or a new ITSG5 phy (`phy_itsg5.cc`, `phy_itsg5.h`, `its_decode.c`, `its_decode.h`), also recompiles `kismet_server.cc`, which includes them, and relinks the `kismet` program: minutes, not a full rebuild of Kismet (about 3 on a Pi 4, in a test rebuild that also relinked every capture helper). If the update brings a fix for Kismet's capture framework that this tree does not have yet, every capture helper is rebuilt once as well. That alone does not touch `kismet`, and took 8.5 s on the test Pi 4 with `make -j4`.
 
    If the script changed Kismet's `Makefile.in` or regenerated `configure`, which a helper update rarely does, `make` prints `'Makefile.in' or 'configure' are more current than this Makefile.  You should re-run 'configure'.` It is only a notice: `make` carries on and builds. When you see it, or when the update changed `kismet/capture_esp32c5/Makefile.in`, from which `configure` writes the helper's Makefile, re-run `./configure` with the options you used the first time. Running `configure` again with the same options does not make Kismet compile again.
+
+   **The update that brings UAT aircraft and radiosondes** ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)) is such an update: its script adds the ADSB phy's extension and the RADIOSONDE phy to Kismet's `Makefile.in`. Here `make` does not get as far: it compiles with the Makefile `configure` wrote before, which lacks the two new objects, and the link of `kismet` fails, with `kis_adsb_ext` and `kis_radiosonde_phy` undefined. Re-run `./configure` with your options, or `./config.status Makefile`, which only writes the Makefile again, then `make`. The update also recompiles `phy_adsb.cc` and `datasource_rtladsb.cc`.
 
 4. Install, with the same variables as the first time. For the home-directory install:
 
@@ -228,6 +230,7 @@ The image compiles Kismet in one layer and the helper in a later one, so what a 
 | What changed | What is rebuilt | On a Raspberry Pi 4 (8 GB) |
 |---|---|---|
 | Only `kismet/capture_esp32c5/capture_esp32c5.c`, the C helper | The helper and the layers after it; Kismet stays cached | About a minute |
+| Only the ITSG5 phy: `kismet/phy_itsg5.*`, `kismet/its_decode.*` or `kismet/http_data/js/kismet.ui.itsg5.js` | Those files, `kismet_server.cc` and the link, and the layers after them; the rest of Kismet stays cached | Not timed on a Pi; about 1 to 1.5 minutes on a Windows PC |
 | `docker/entrypoint.sh` or `docker/kismet_site.conf` | Only the last layers | Seconds to a minute (not timed) |
 | `kismet/datasource_esp32c5.h`, `kismet/add-to-kismet.sh` or `kismet/capture_esp32c5/Makefile.in` | Kismet, from the start | About 80 minutes |
 | A build argument (`JOBS`, `KISMET_REF`, `KISMET_REPO`, `DEBIAN`) | Everything | About 80 minutes |

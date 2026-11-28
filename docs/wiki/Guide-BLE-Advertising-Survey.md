@@ -133,18 +133,18 @@ A BTLE board and Wi-Fi boards can feed the same Kismet, each board on its own ra
     -c 'esp32c5btle-ttyACM2:name=c5-btle'
 ```
 
-Or, to keep them, in `~/kismet-install/etc/kismet_site.conf`, by the boards' stable names (`ls -l /dev/serial/by-id/`; change the MACs to yours):
+Or, to keep them, in `~/kismet-install/etc/kismet_site.conf`, by the boards' stable names (`ls -l /dev/serial/by-id/`; change the MACs to yours), each with `type=esp32c5`, which has Kismet open it without probing for its type ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)):
 
 ```ini
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=wifi,name=wifi-b
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:05-if00,mode=btle,name=c5-btle
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=wifi,name=wifi-b,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:05-if00,mode=btle,name=c5-btle,type=esp32c5
 ```
 
 - Kismet splits channels only between sources with the same channel list. The two Wi-Fi boards share the Wi-Fi channels; the BTLE board keeps its single channel and is left alone.
 - A board listens with one radio at a time, so each radio needs its own board. A second source on a board already in use fails with `... is already in use by another capture ...`.
 - Use a powered USB hub for three or more boards ([Hardware](Hardware)).
-- Tested on the Pi: two Wi-Fi boards, a Zigbee board and a BTLE board at once. On 2026-10-02 (firmware image 01a50bd6) this ran for 60 s as local sources and through one Python remote helper process: the BTLE board delivered about 1000 packets, and Kismet listed 13 to 14 BTLE devices. Later that day the current helpers ran it the same two ways again, with about 1900 to 2200 BTLE packets and 22 to 27 BTLE devices. Earlier builds of the helpers also ran it through four C remote helpers, and for 10 minutes through the Python helper. No source had an error, apart from some runs through the C helper, as local sources and as remote helpers, in which the BTLE board stalled on its switch from Wi-Fi, as described in step 1; on 2026-10-02 the repeat of each such run was clean.
+- Tested on the Pi: two Wi-Fi boards, a Zigbee board and a BTLE board at once. On 2026-10-02 (firmware image 01a50bd6) this ran for 60 s as local sources and through one Python remote helper process: the BTLE board delivered about 1000 packets, and Kismet listed 13 to 14 BTLE devices. Later that day the helpers as of `v0.1.0` ran it the same two ways again, with about 1900 to 2200 BTLE packets and 22 to 27 BTLE devices. Earlier builds of the helpers also ran it through four C remote helpers, and for 10 minutes through the Python helper. No source had an error, apart from some runs through the C helper, as local sources and as remote helpers, in which the BTLE board stalled on its switch from Wi-Fi, as described in step 1; on 2026-10-02 the repeat of each such run was clean.
 
 With boards on a Windows PC, the same mix goes through the Python remote helper with one `--source` per board, for example `--source esp32c5-COM14 --source esp32c5btle-COM15`. See [Guide: Windows Boards to a Pi](Guide-Windows-Boards-to-a-Pi).
 

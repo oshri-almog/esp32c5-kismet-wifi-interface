@@ -9,7 +9,7 @@ Kismet decides which channel a source is on, and the helper carries it out. Each
 - **A local source** (the board and Kismet on the same machine) runs the C helper, `kismet_cap_esp32c5`. Kismet hands it the hop list and the rate, and Kismet's capture framework inside the helper walks the list on its own timer.
 - **A remote source** ([Remote Capture](Remote-Capture)) works the same way over the network. Kismet sends the list and the rate, and the helper hops the board itself. The Python remote helper copies the capture framework's walk: the same order, the same starting points, and the same minimum of 50 ms per channel.
 
-The firmware also has a built-in channel list and a dwell time of its own (Wi-Fi: locked on 6; 802.15.4: 11-26 at `DWELL 250`, 250 ms per channel; BLE: 37). They matter only when you talk to the board directly, as in [Firmware Protocol](Firmware-Protocol#channels). Under Kismet the board is always given a single channel.
+The firmware also has a built-in channel list and a dwell time of its own (Wi-Fi: locked on 6; 802.15.4: 11-26 at `DWELL 250`, 250 ms per channel; BLE: 37; ITS-G5: locked on 180). They matter only when you talk to the board directly, as in [Firmware Protocol](Firmware-Protocol#channels). Under Kismet the board is always given a single channel.
 
 ## Channels per radio
 
@@ -18,6 +18,7 @@ The firmware also has a built-in channel list and a dwell time of its own (Wi-Fi
 | Wi-Fi | 1–14 (2.4 GHz); 36–64, 100–144 and 149–177 in steps of 4 (5 GHz) | 42 | 6 |
 | Zigbee/Thread (802.15.4) | 11–26 | 16 | 15 |
 | Bluetooth LE | 37, standing for advertising channels 37, 38 and 39, which are scanned together | 1 | 37 |
+| ITS-G5 (V2X) | 172–184 in steps of 2 (5860–5920 MHz); the source offers Kismet only 180, or its `channel=` | 7 | 180 |
 
 - **Channels are plain numbers.** When Kismet sets or hops to a Wi-Fi channel name such as `6HT40` or `36HT80`, both helpers take the number it starts with, 6 or 36, and ignore the rest; Kismet then shows the name as the source's channel. A channel that does not start with a number, such as `abc`, tunes nothing, and the helper says `unable to parse channel 'abc'; esp32c5 channels are plain numbers`. Only `channel=` in a source definition has to be digits alone.
 - **A single channel the radio does not have** is refused the same way by both helpers: the board stays where it was, the change is answered as a success (`set_channel.cmd` returns HTTP 200), and Kismet's messages show the error `<name> cannot tune to channel <n> in <mode> mode`. Setting a single channel stops hopping first, so a hopping source that is refused stays on the channel it had reached. This was checked on the test Pi with a BTLE board and channel 40, with the C helper, local and remote, and with the Python remote helper: each answered HTTP 200, and the source kept capturing on 37.
@@ -39,7 +40,9 @@ At the default rate the board spends 200 ms on each channel. A full pass takes a
 
 In the test runs, Kismet reported a Wi-Fi source as `hopping=1`, `hop_rate=5`, `hop_shuffle=1` and `hop_shuffle_skip=4` over 42 channels, and the helper sent the board a new channel every 200 ms. A Zigbee source started on 15 and hopped 11–26 at 5 channels a second.
 
-While a source hops, Kismet keeps showing its start channel (6, 15 or 37) as the source's channel; the test runs saw this with both helpers. Each packet and device still records the channel the board was really on.
+An ITS-G5 source is the exception: it offers Kismet one channel, so Kismet's hopping keeps it there ([below](#its-g5-one-channel-by-default)).
+
+While a source hops, Kismet keeps showing its start channel (6, 15 or 37) as the source's channel; the test runs saw this with both helpers. Each packet still records the channel the board was really on, and so does each device Kismet gives a channel.
 
 ### Changing the rate
 
@@ -74,10 +77,10 @@ Kismet's own source options pick the channels a source hops over. They go in the
   kismet -c 'esp32c5-ttyACM0:channels="1,6,11",name=wifi-1-6-11'
   ```
 
-  In `kismet_site.conf` no outer quotes are needed:
+  In `kismet_site.conf` no outer quotes are needed. The `source=` lines on this page carry `type=esp32c5`, which has Kismet open the source without probing for its type ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)):
 
   ```ini
-  source=esp32c5-ttyACM0:name=wifi-1-6-11,channels="1,6,11"
+  source=esp32c5-ttyACM0:name=wifi-1-6-11,channels="1,6,11",type=esp32c5
   ```
 
   With the Python remote helper on Windows, each shell needs the inner quotes typed differently. [Install on Windows](Install-on-Windows) has a tested table for PowerShell, cmd and Git Bash.
@@ -86,12 +89,12 @@ Kismet's own source options pick the channels a source hops over. They go in the
 **Staying within your country's rules.** The helpers offer every channel the radio can tune to, including 2.4 GHz channels 12–14 and 5 GHz channels 169–177, which are not allowed everywhere. The board only receives. If you want Kismet to keep to a channel plan anyway, block the channels you may not use, for example:
 
 ```ini
-source=esp32c5-ttyACM0:name=wifi,block_channels="12,13,14,169,173,177"
+source=esp32c5-ttyACM0:name=wifi,block_channels="12,13,14,169,173,177",type=esp32c5
 ```
 
 ## Several boards on one radio: splitting
 
-When two or more sources of the same type hop, Kismet spreads them out (`split_source_hopping=true`). All three radios have the source type `esp32c5`, but Kismet only splits sources that offer the same channels. So Wi-Fi boards split among themselves, Zigbee boards among themselves and BTLE boards among themselves.
+When two or more sources of the same type hop, Kismet spreads them out (`split_source_hopping=true`). All four radios have the source type `esp32c5`, but Kismet only splits sources that offer the same channels. So Wi-Fi boards split among themselves, Zigbee boards among themselves and BTLE boards among themselves. An ITS-G5 source offers one channel, so there is nothing to split: two ITS-G5 boards both stay on 180, unless each has its own `channel=`.
 
 Splitting does **not** give each board a share of the channels. Every board still hops over its whole list, but each starts at a different point: the list length divided by the number of boards, times the board's place in line. Two Wi-Fi boards over 42 channels start 21 apart. Kismet logs:
 
@@ -104,8 +107,8 @@ In the test run two Wi-Fi boards got offsets 0 and 21. After the first pass they
 To give each board its own channels, use `channels=` on each. Kismet compares the channels each source offers, not the `channels=` lists, so the boards are still split, but each one hops only over its own list. For example, 2.4 GHz on one board and 5 GHz on the other:
 
 ```ini
-source=esp32c5-ttyACM0:name=wifi-24,channels="1,2,3,4,5,6,7,8,9,10,11,12,13,14"
-source=esp32c5-ttyACM1:name=wifi-5,channels="36,40,44,48,52,56,60,64,100,104,108,112,116,120,124,128,132,136,140,144,149,153,157,161,165,169,173,177"
+source=esp32c5-ttyACM0:name=wifi-24,channels="1,2,3,4,5,6,7,8,9,10,11,12,13,14",type=esp32c5
+source=esp32c5-ttyACM1:name=wifi-5,channels="36,40,44,48,52,56,60,64,100,104,108,112,116,120,124,128,132,136,140,144,149,153,157,161,165,169,173,177",type=esp32c5
 ```
 
 In a test with two fake boards, one on `channels="1,6,11",channel_hoprate=2/sec` and one on `channels="36,40,44"`, Kismet still logged the split, and each board hopped only over its own list, the first at its own rate.
@@ -119,7 +122,7 @@ Give the source both options:
 - `channel=<n>` is the channel to start on;
 - `channel_hop=false` stops Kismet from ever sending this source a hop list, so it stays there.
 
-`channel=` on its own does **not** lock a source. Kismet adds the channel to the hop list and keeps hopping. Kismet never tunes to `channel=` itself, which is why the helper does. And without `channel_hop=false`, Kismet's hop list reaches the helper during the 0.8 s it waits after `MODE`, before `START`, so the first channel the board gets is already one from the hop list, not `channel=`.
+On Wi-Fi and 802.15.4, `channel=` on its own does **not** lock a source (on ITS-G5 it does, see [below](#its-g5-one-channel-by-default)). Kismet adds the channel to the hop list and keeps hopping. Kismet never tunes to `channel=` itself, which is why the helper does. And without `channel_hop=false`, Kismet's hop list reaches the helper during the 0.8 s it waits after `MODE`, before `START`, so the first channel the board gets is already one from the hop list, not `channel=`.
 
 To start Kismet with a Wi-Fi board locked on channel 36 and a Zigbee board locked on channel 20, run this and change the ports to yours:
 
@@ -130,8 +133,8 @@ kismet -c 'esp32c5-ttyACM0:channel=36,channel_hop=false' -c 'esp32c5zigbee-ttyAC
 To keep it, put it in `kismet_site.conf`:
 
 ```ini
-source=esp32c5-ttyACM0:name=wifi-ch36,channel=36,channel_hop=false
-source=esp32c5zigbee-ttyACM1:name=zigbee-ch20,channel=20,channel_hop=false
+source=esp32c5-ttyACM0:name=wifi-ch36,channel=36,channel_hop=false,type=esp32c5
+source=esp32c5zigbee-ttyACM1:name=zigbee-ch20,channel=20,channel_hop=false,type=esp32c5
 ```
 
 With the Python remote helper, the options go in `--source`. Here the API key comes from `KISMET_CAP_APIKEY` ([Remote Capture](Remote-Capture)):
@@ -141,8 +144,9 @@ python -m esp32c5_kismet.remote --connect 192.168.1.50:2501 --source esp32c5zigb
 ```
 
 - Kismet then shows the source as not hopping, on that channel.
-- Both helpers check `channel=` before they touch the port: digits only, at most 177, and a channel the radio has. Otherwise they refuse the definition, for example `esp32c5-ttyACM0: channel=15 is not a channel the board can tune to in wifi mode`. The Python remote helper stops at start-up with that message and exit status 2. For a local source, Kismet shows only `Unable to find driver for '...'` unless the definition also has `type=esp32c5`. Add it to see the reason.
+- Both helpers check `channel=` before they touch the port: digits only, at most 184, and a channel the radio has. Otherwise they refuse the definition, for example `esp32c5-ttyACM0: channel=15 is not a channel the board can tune to in wifi mode`. The Python remote helper stops at start-up with that message and exit status 2. For a local source, Kismet shows only `Unable to find driver for '...'` unless the definition also has `type=esp32c5`. Add it to see the reason.
 - On a BTLE source, `channel=` accepts 37, 38 or 39, and the source stays on 37.
+- On an ITS-G5 source, `channel=` alone is a lock: the source offers Kismet that one channel and nothing else ([below](#its-g5-one-channel-by-default)).
 
 On the test Pi, `channel=20,channel_hop=false` kept a Zigbee board on channel 20 (200 of 200 test frames) and `channel=36,channel_hop=false` kept a Wi-Fi board on 36 (every frame at 5180 MHz), with the C helper started by Kismet, the C helper over `--connect` and the Python remote helper.
 
@@ -170,13 +174,13 @@ To hop over some of the channels:
 
 <!-- VERIFY: these UI steps and labels, read from Kismet's web UI code at cfe427074 (kismet.ui.datasources.js), not tried in a browser -->
 
-A lock or hop list set this way lasts while the source is open, unless another hopping source of the same radio opens or a remote one reconnects (see the warning above). Kismet's split then sets this source hopping again over its current hop list, at `channel_hop_speed` (or its own `channel_hoprate=`) and with the global shuffle, so a rate or shuffle set live is lost too. When Kismet re-opens a local source after an error, the lock is lost: the source comes back on its start channel (6, 15 or 37) and does not hop, so set the channel again. A remote source that reconnects is hopped again as its definition says. Nothing is saved: after Kismet restarts, every source starts as its definition says. For a lock that lasts, put `channel=` and `channel_hop=false` in the definition.
+A lock or hop list set this way lasts while the source is open, unless another hopping source of the same radio opens or a remote one reconnects (see the warning above). Kismet's split then sets this source hopping again over its current hop list, at `channel_hop_speed` (or its own `channel_hoprate=`) and with the global shuffle, so a rate or shuffle set live is lost too. When Kismet re-opens a local source after an error, the lock is lost: the source comes back on its start channel (6, 15, 37, or for ITS-G5 180 or its `channel=`) and does not hop, so set the channel again. A remote source that reconnects is hopped again as its definition says. Nothing is saved: after Kismet restarts, every source starts as its definition says. For a lock that lasts, put `channel=` and `channel_hop=false` in the definition.
 
 ## Changing channels while Kismet runs: the REST API
 
 The same controls over HTTP. These calls need the admin login, or an API key with the admin role. A `datasource` or `readonly` key is refused with HTTP 401.
 
-Each source is addressed by its UUID. The Data Sources panel shows it in the source's **UUID** row, and `GET /datasource/all_sources.json` lists every source with its `kismet.datasource.uuid`. For a board with a MAC it can also be worked out: `E5C5000`, then `1` for Wi-Fi, `2` for Zigbee or `3` for BTLE, then `-0000-0000-0000-` and the MAC without colons. See [Multiple Boards](Multiple-Boards).
+Each source is addressed by its UUID. The Data Sources panel shows it in the source's **UUID** row, and `GET /datasource/all_sources.json` lists every source with its `kismet.datasource.uuid`. For a board with a MAC it can also be worked out: `E5C5000`, then `1` for Wi-Fi, `2` for Zigbee, `3` for BTLE or `4` for ITS-G5, then `-0000-0000-0000-` and the MAC without colons. See [Multiple Boards](Multiple-Boards).
 
 The examples use a Kismet server at 192.168.1.50 and a Wi-Fi source on a board with the example MAC F0:F5:BD:01:02:03. Change the address and the UUID, and change `admin` and `PASSWORD` to your Kismet login's user name and password (on a native Kismet the user name is whatever was chosen at the first login; only the Docker image's made-up login uses `admin`). Run them in Git Bash, WSL or a Linux shell:
 
@@ -223,9 +227,21 @@ The board's Bluetooth controller scans advertising channels 37, 38 and 39 togeth
 - **Lock**, **Hop** and `set_channel.cmd` are accepted and change nothing. Both helpers answer a request for 38 or 39 with 37, so Kismet goes on showing 37. Any other channel is refused as on the other radios, with `<name> cannot tune to channel 40 in btle mode`, say.
 - Every BTLE packet is labelled channel 37. [Bluetooth LE Capture](Bluetooth-LE-Capture) explains why.
 
+## ITS-G5: one channel by default
+
+ITS-G5 (V2X) has seven 10 MHz channels, the even ones from 172 to 184, but nearly all its traffic is on one of them, the control channel 180 (5900 MHz). A source that hopped all seven would spend six turns in seven away from it. So an ITS-G5 source offers Kismet a channel list of one: 180, or the channel its `channel=` names.
+
+- **No hopping by default.** Kismet still reports the source as hopping, over its list of one, and the board stays on the channel. In the tests the board was told `CHANNELS 180` once, with `START`, and never again.
+- **`channel=` alone is a lock**, with no `channel_hop=false`: `esp32c5its-ttyACM0:channel=176` stays on 176: Kismet is offered 176 alone, and every `START` tells the board 176. A board boots on 180, though, and retunes in a task of lower priority than the one that answers `START`, so in the first moments after each start it may still hear 180, and a few frames labelled 180 can come in. The test with the fake board, which retunes before it answers, saw nothing from 180 on such a source; on a board this has not been tried.
+- **To hop, name the channels in `channels=`**, which Kismet hops instead of the list the source offers: `esp32c5its-ttyACM0:channels="176,180"` hops 176 and 180 at Kismet's rate. Hopping between ITS-G5 channels has not been tried on a board, and how long a retune takes is not known.
+- **Lock** and `set_channel.cmd` take any of the seven channels: a set to 184 moves the source there and it stays. Any other channel is refused, as on the other radios: `<name> cannot tune to channel 36 in its mode`.
+- **The board is told a channel only when it changes.** Kismet hops a one-channel list five times a second, and each `CHANNELS` may make the firmware retune and recalibrate its radio, time in which it may hear nothing. So in ITS-G5 mode both helpers, and the Android app, do not send the board the channel it was last told. Told means by a write that went through: after a write that failed, a lost sync or a reconnect, the next hop is sent again, and every `START` carries the channel. On the other radios every hop is sent, as before.
+
+The firmware, for its part, passes over a `CHANNELS` that names the one channel it is already locked on, without a log line. See [ITS-G5 Capture](ITS-G5-Capture#channels) for the channels and their frequencies.
+
 ## See also
 
-- [Wi-Fi Capture](Wi-Fi-Capture), [Zigbee and Thread Capture](Zigbee-and-Thread-Capture), [Bluetooth LE Capture](Bluetooth-LE-Capture): what each radio captures
+- [Wi-Fi Capture](Wi-Fi-Capture), [Zigbee and Thread Capture](Zigbee-and-Thread-Capture), [Bluetooth LE Capture](Bluetooth-LE-Capture), [ITS-G5 Capture](ITS-G5-Capture): what each radio captures
 - [Multiple Boards](Multiple-Boards): naming boards and sharing out channels
 - [Source Definitions](Source-Definitions): every option in a definition
 - [Kismet Configuration](Kismet-Configuration): `kismet_site.conf`

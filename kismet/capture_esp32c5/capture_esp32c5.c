@@ -26,41 +26,48 @@
  * Source-Definitions, Command-Line-Reference, How-It-Works, Firmware-Protocol and
  * Troubleshooting.
  *
- * The board runs the esp32c5 sniffer firmware and listens with one of its three
- * radios: Wi-Fi (2.4 and 5 GHz), IEEE 802.15.4 (Zigbee, Thread) or Bluetooth LE
- * advertising.  It speaks plain text lines over USB-Serial-JTAG (all of them on the
- * wiki's Firmware-Protocol page):
+ * The board runs the esp32c5 sniffer firmware and listens with one of its four
+ * radios: Wi-Fi (2.4 and 5 GHz), IEEE 802.15.4 (Zigbee, Thread), Bluetooth LE
+ * advertising or ITS-G5 / V2X (IEEE 802.11p at 5.9 GHz: CAM, DENM and the other
+ * messages vehicles and roadside units broadcast; receive only, as the board never
+ * transmits there).  It speaks plain text lines over USB-Serial-JTAG (all of them on
+ * the wiki's Firmware-Protocol page):
  *
- *   MODE WIFI|802154|BLE       which radio; another one than now reboots the board
+ *   MODE WIFI|802154|BLE|ITS   which radio; another one than now reboots the board
  *   CHANNELS <n>               tune to channel n
  *   START <unix us> <nonce>    answer "\n<<START>> <nonce>\n", a PCAP global
  *                              header, then one PCAP record per frame
+ *   START ... NGV=CAND|ALL     the same, with the NGV detector on (ITS-G5 only);
+ *                              the answer is "\n<<START>> <nonce> NGV=<...>\n"
  *
  * Source definitions:
  *
  *   esp32c5-ttyACM0                            the board on /dev/ttyACM0, Wi-Fi
  *   esp32c5zigbee-ttyACM0                      the same board, 802.15.4
  *   esp32c5btle-ttyACM0                        the same board, BTLE
+ *   esp32c5its-ttyACM0                         the same board, ITS-G5
  *   esp32c5-ttyACM0:mode=zigbee                802.15.4 too: mode= wins over the name
  *   esp32c5:device=/dev/ttyACM1,mode=btle      any name, explicit device
  *   esp32c5                                    the only board plugged in
  *
  * The name starts with "esp32c5", in lower case.  The options this helper reads are
  * device= (the port, as given, which wins over the name; a /dev/serial/by-id link
- * works), mode=, channel=, name= (the source's name, in these messages as in Kismet)
- * and uuid= (instead of the one made from the board's MAC, see make_uuid).  Kismet
- * reads its own, such as type=, channels= and channel_hop=.
+ * works), mode=, channel=, name= (the source's name, in these messages as in Kismet),
+ * uuid= (instead of the one made from the board's MAC, see make_uuid) and ngv= (the
+ * 802.11bd detector, ITS-G5 only: see "The NGV detector").  Kismet reads its own,
+ * such as type=, channels= and channel_hop=.
  *
- * mode is wifi, zigbee (or 802154, 802.15.4, thread) or btle (or ble, bluetooth), in
- * any case.  Without mode= the name says it: what comes between "esp32c5" and the
- * first '-' is read the same way, and anything else (nothing, as in esp32c5-ttyACM0)
- * is Wi-Fi.  After the '-' comes the port, as its name under /dev, when it is a name
- * serial ports have: tty* (ttyACM0), cu.* (cu.usbmodem1101 on macOS), cua* (cuaU0 on
- * FreeBSD and OpenBSD), dty* (dtyU0 on NetBSD) or pts/N, and has no "..".  Any other
- * name, such as esp32c5-kitchen, is only a name: it finds its board by itself or
- * takes device=, and whatever /dev holds by that name is left alone.
+ * mode is wifi, zigbee (or 802154, 802.15.4, thread), btle (or ble, bluetooth) or its
+ * (or v2x, itsg5, 80211p), in any case.  Without mode= the name says it: what comes
+ * between "esp32c5" and the first '-' is read the same way, and anything else
+ * (nothing, as in esp32c5-ttyACM0) is Wi-Fi.  After the '-' comes the port, as its
+ * name under /dev, when it is a name serial ports have: tty* (ttyACM0), cu.*
+ * (cu.usbmodem1101 on macOS), cua* (cuaU0 on FreeBSD and OpenBSD), dty* (dtyU0 on
+ * NetBSD) or pts/N, and has no "..".  Any other name, such as esp32c5-kitchen, is
+ * only a name: it finds its board by itself or takes device=, and whatever /dev
+ * holds by that name is left alone.
  *
- * --list offers every board once per radio under the three names above: Kismet
+ * --list offers every board once per radio under the four names above: Kismet
  * keeps only the name of a listed interface, so the radio has to be part of it.
  * (The capture framework prints the list on stderr and exits with 2.)  They are
  * alternatives, not sources to run together -- a board captures with one radio at
@@ -71,7 +78,7 @@
  * or in another container.  The Python remote helper takes the same two, so the
  * two helpers keep out of each other's way.  A second source on a board in use
  * therefore fails with "already in use" instead of the two fighting over it, and
- * --list leaves a board whose port is locked out altogether, all three names,
+ * --list leaves a board whose port is locked out altogether, all four names,
  * rather than offer sources that can only fail.  A program with CAP_SYS_ADMIN, such
  * as esptool run with sudo, is not kept out by the exclusive mode (see serial_open).
  *
@@ -95,18 +102,25 @@
  * chantranslate_callback).  BTLE scans the three advertising channels together:
  * any of 37, 38 and 39 is taken, in channel= and when Kismet sets a channel, and
  * reported back to Kismet as 37, the channel the board labels every packet with;
- * any other channel is refused.  A channel set to one the radio does not have is
- * refused the way Kismet's own helpers refuse one: the capture goes on where it
- * was, and Kismet logs why (refuse_channel).
+ * any other channel is refused.  ITS-G5 has the 10 MHz channels 172 to 184, the
+ * even ones (5860 to 5920 MHz), and starts on 180, the control channel (5900 MHz),
+ * where nearly everything is sent, or on channel=; Kismet is offered that one
+ * alone, so it does not hop, and Kismet's own channels= in the definition names
+ * channels to hop (see fill_channels).  A channel set to one the radio does not
+ * have is refused the way Kismet's own helpers refuse one: the capture goes on
+ * where it was, and Kismet logs why (refuse_channel).
  *
  * Kismet hops; the board is told one channel at a time.  Frames go to Kismet in
- * link types it decodes: Wi-Fi as radiotap, unchanged.  802.15.4 arrives in a TAP
- * header whose TLVs Kismet does not walk (it assumes a fixed 28 byte header), so
- * the helper takes the channel and signal out of it and sends the bare MAC frame
- * as 802.15.4 without FCS.  BTLE goes as it arrives, with the radio pseudo-header,
- * except from boards on older firmware, whose CRC the helper fills in (see
- * send_btle).  Every packet has a signal block with its frequency in kHz: Wi-Fi's
- * from the radiotap header's Channel field (none without one), 802.15.4's from the
+ * link types it decodes: Wi-Fi as radiotap, unchanged.  ITS-G5 is radiotap and
+ * 802.11 as well, which the board sends in a link type of its own so that it cannot
+ * be taken for Wi-Fi (mode_board_linktype), and which goes to Kismet as radiotap,
+ * unchanged.  802.15.4 arrives in a TAP header whose TLVs Kismet does not walk (it
+ * assumes a fixed 28 byte header), so the helper takes the channel and signal out
+ * of it and sends the bare MAC frame as 802.15.4 without FCS.  BTLE goes as it
+ * arrives, with the radio pseudo-header, except from boards on older firmware,
+ * whose CRC the helper fills in (see send_btle).  Every packet has a signal block
+ * with its frequency in kHz: Wi-Fi's from the radiotap header's Channel field (none
+ * without one), ITS-G5's from there too, with the channel it is, 802.15.4's from the
  * TAP header's channel (which also gives the block the channel and the signal),
  * BTLE's 2402 MHz, channel 37 (see emit_record).
  *
@@ -119,11 +133,11 @@
  * moved to another name is found again by its MAC.  The helper says "<name>
  * capturing (<radio>)" once the board answers with the PCAP header of the radio
  * asked for; firmware without that radio answers in another link type, which is
- * lost sync, said once.  Only a board that has not been capturing for
- * RECOVER_TIMEOUT_S -- away, silent, or on the wrong radio -- is reported, as a
- * message Kismet logs, and the helper ends: Kismet opens a local source again 5
- * seconds later, and the capture framework connects a remote helper again 5 seconds
- * later (unless --disable-retry).
+ * lost sync, said once (for ITS-G5 with what the board lacks, NO_ITS_MODE).  Only
+ * a board that has not been capturing for RECOVER_TIMEOUT_S -- away, silent, or on
+ * the wrong radio -- is reported, as a message Kismet logs, and the helper ends:
+ * Kismet opens a local source again 5 seconds later, and the capture framework
+ * connects a remote helper again 5 seconds later (unless --disable-retry).
  *
  * Boards are recognised by the USB ID 303a:1001, which every Espressif chip with a
  * native USB-Serial-JTAG port shares (ESP32-C3, C5, C6, H2, S3, P4 ...).  So an
@@ -239,11 +253,20 @@
 #define MODE_WIFI 1
 #define MODE_154 2
 #define MODE_BLE 3
+#define MODE_ITS 4
 
 #define LINKTYPE_IEEE802_11_RADIOTAP 127
+#define LINKTYPE_USER0 147
 #define LINKTYPE_IEEE802_15_4_NOFCS 230
 #define LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR 256
 #define LINKTYPE_IEEE802_15_4_TAP 283
+
+/* The highest channel number of any radio: ITS-G5's 184 (5920 MHz); Wi-Fi's is 177 */
+#define MAX_CHANNEL 184
+
+/* The ITS-G5 control channel, 5900 MHz, where an ITS source starts, and the one
+ * channel it offers Kismet unless channel= names another (see fill_channels) */
+#define ITS_CHANNEL 180
 
 #define PCAP_MAGIC 0xA1B2C3D4u
 #define PCAP_GLOBAL_HDR_LEN 24
@@ -287,6 +310,44 @@
 
 #define RX_BUF_SIZE (4 * MAX_RECORD_LEN)
 
+/* ------------------------------------------------------------------------------
+ * The NGV detector
+ *
+ * An 802.11bd (NGV, "ITS-G5 Release 2") PPDU begins with the legacy preamble an
+ * 802.11p receiver locks on to, and the board's radio, which cannot decode the
+ * rest, makes an FCS-failed frame of it whose first octets are the NGV signal
+ * fields.  Kismet's ITSG5 phy recognises an NGV PPDU by those octets.  The board
+ * passes such frames on only when the stream asks for it: ngv=on adds NGV=CAND to
+ * START (errored frames reported at 3 Mb/s with at least 7 octets), ngv=all adds
+ * NGV=ALL (every errored frame, and metadata-only ones).  ITS-G5 only; ngv=off, the
+ * default, leaves START as it always was.  The board answers with the mode it took,
+ * " NGV=CAND|ALL|OFF|NO" after the nonce (NO: refused), which is judged once the
+ * stream has the ITS-G5 link type: firmware without the detector answers a plain
+ * marker, which is said once, and the capture goes on.
+ *
+ * In detector mode the board sends three kinds of records, each with a radiotap
+ * header that ends in a vendor-namespace TLV (OUI 02:E5:C5): an errored frame
+ * (Flags 0x50, FCS included, or 0x40), metadata only, both passed to Kismet as they
+ * are; and every 5 seconds the detector's counters, which are never a packet: they
+ * become a message (ngv_stats_record).
+ * ---------------------------------------------------------------------------- */
+
+#define NGV_OFF 0
+#define NGV_ON 1
+#define NGV_ALL 2
+
+/* The board's answer to START: no NGV= word at all, or the word */
+#define NGV_ANSWER_NONE 0
+#define NGV_ANSWER_OFF 1
+#define NGV_ANSWER_CAND 2
+#define NGV_ANSWER_ALL 3
+#define NGV_ANSWER_NO 4
+
+/* A stats record: radiotap header of 80 bytes, its first bytes fixed */
+#define NGV_STATS_LEN 80
+/* The stats message after the first of a stream: when it changed, at most this often */
+#define NGV_STATS_EVERY_S 60.0
+
 /* serial_open: another process holds the port (its flock, or the tty in exclusive
  * mode) */
 #define PORT_BUSY -2
@@ -316,6 +377,12 @@ typedef struct {
     pthread_mutex_t lock;
     int fd;
     unsigned int channel;
+    /* The channel the board was last told by a write that went through, 0 when
+     * that is not known (see chancontrol_callback); and whether a write failed,
+     * maybe half way through a line, so that the next one starts on a line of its
+     * own (write_lines).  Both under the lock. */
+    unsigned int board_channel;
+    bool line_cut;
 
     /* stream state, capture thread only */
     char nonce[NONCE_LEN + 1];
@@ -333,17 +400,37 @@ typedef struct {
     double last_start, last_byte, unsynced_since;
     /* when MODE went out, while START is still to follow; 0 otherwise */
     double mode_sent;
+    /* the link type of the last PCAP global header that was not this radio's, 0
+     * when the last one was or none came since the port was opened (see
+     * capture_thread) */
+    uint32_t answered_in;
     /* the framework's time of the last PING from Kismet, and when this thread saw it
      * change (see ws_ping_lost) */
     time_t ping_seen;
     double ping_seen_at;
     /* a packet could not be sent to Kismet: the capture thread ends (see send_packet) */
     bool send_failed;
+    /* The wall clock less the boot clock when the last START went out, whether that
+     * could be read, and how far packet times are moved since (see follow_clock);
+     * capture thread only */
+    bool clock_known;
+    int64_t start_wall_less_boot, shift_us;
 
     unsigned long sync_losses;
     unsigned long dropped_154;
     unsigned long dropped_btle;
     bool btle_fixup_said;
+
+    /* The NGV detector (see "The NGV detector"): what ngv= asks for; the board's
+     * answer in the marker of this stream; whether the first stats record of the
+     * stream has been said, the last stats message and when it went; and the two
+     * warnings, said once per process.  Capture thread only, but ngv. */
+    int ngv;
+    int ngv_answer;
+    bool ngv_stats_said;
+    char ngv_stats_last[STATUS_MAX];
+    double ngv_stats_at;
+    bool ngv_oldfw_said, ngv_refused_said;
 } local_esp32c5_t;
 
 typedef struct {
@@ -357,14 +444,82 @@ static double now_s(void) {
 }
 
 /* ------------------------------------------------------------------------------
+ * The board's clock
+ *
+ * START gives the board this machine's wall-clock time, and the board runs on from
+ * it by its own crystal; nothing tells it the time again while it captures.  A wall
+ * clock set after that -- a Raspberry Pi without a real-time clock, set by NTP or
+ * GPS once Kismet runs -- would leave every packet off by the step for as long as
+ * the source stays open, and Kismet keeps a local source's times as they are given.
+ * So the packets follow the step instead (follow_clock).  A step moves
+ * CLOCK_REALTIME and not CLOCK_BOOTTIME, while slewing moves the two alike (on
+ * Linux), so their difference is taken with every START, and each packet is moved
+ * by how far it has changed since, once that is more than CLOCK_STEP_MIN_US.
+ * BOOTTIME, not MONOTONIC: it runs on through a suspend, as the board's clock does,
+ * where MONOTONIC stops and the suspend would pass for a step.  A START sent again
+ * instead would restart the board's stream, which drops the frames it holds and
+ * reads as lost sync, and the packets captured before the board took the new time
+ * would still be off.  Not followed: the board's crystal running a few parts per
+ * million off this machine's clock, about a second a day.  The board takes START's
+ * time as of when it read the line (the firmware's command_task), so the USB
+ * transfer is all that is lost, about a millisecond; firmware from before the NGV
+ * detector took it when its writer task picked the request up, up to a tenth of a
+ * second late on a quiet channel.
+ * ---------------------------------------------------------------------------- */
+
+#ifndef CLOCK_BOOTTIME
+#define CLOCK_BOOTTIME CLOCK_MONOTONIC
+#endif
+
+/* A smaller change is not followed: NTP clients slew rather than step a difference
+ * that small (ntpd anything under 128 ms), and below it the packets keep the board's
+ * own spacing to the microsecond */
+#define CLOCK_STEP_MIN_US 10000
+/* A reading whose two boot clock reads are further apart is not used: the thread was
+ * held up between them */
+#define CLOCK_READ_MAX_US 1000
+
+/* clock_gettime; the tests replace it */
+static int (*clock_read)(clockid_t, struct timespec *) = clock_gettime;
+
+static int64_t timespec_us(const struct timespec *t) {
+    return (int64_t) t->tv_sec * 1000000 + t->tv_nsec / 1000;
+}
+
+/* The wall clock and the wall clock less the boot clock, in microseconds, from one
+ * reading: the wall clock between two reads of the boot clock, taken against their
+ * middle.  False, with neither set, when it cannot be read close enough together. */
+static bool read_clocks(int64_t *wall, int64_t *wall_less_boot) {
+    struct timespec b1, w, b2;
+
+    for (int tries = 0; tries < 3; tries++) {
+        if (clock_read(CLOCK_BOOTTIME, &b1) != 0 || clock_read(CLOCK_REALTIME, &w) != 0 ||
+                clock_read(CLOCK_BOOTTIME, &b2) != 0)
+            return false;
+        int64_t boot1 = timespec_us(&b1), boot2 = timespec_us(&b2);
+        if (boot2 >= boot1 && boot2 - boot1 <= CLOCK_READ_MAX_US) {
+            *wall = timespec_us(&w);
+            *wall_less_boot = *wall - (boot1 + (boot2 - boot1) / 2);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ------------------------------------------------------------------------------
  * Channels
  * ---------------------------------------------------------------------------- */
 
+/* The channels each radio can tune to.  ITS-G5's are the 10 MHz channels at 5.9 GHz,
+ * the even numbers 172 to 184 (5860 to 5920 MHz, 5000 + 5 * channel), which Wi-Fi's
+ * 173 and 177 sit between: the numbers mean nothing without the radio. */
 static bool channel_ok(int mode, unsigned int ch) {
     if (mode == MODE_BLE)
         return ch == 37;
     if (mode == MODE_154)
         return ch >= 11 && ch <= 26;
+    if (mode == MODE_ITS)
+        return ch >= 172 && ch <= 184 && ch % 2 == 0;
     return (ch >= 1 && ch <= 14) ||
         (ch >= 36 && ch <= 64 && (ch - 36) % 4 == 0) ||
         (ch >= 100 && ch <= 144 && (ch - 100) % 4 == 0) ||
@@ -372,16 +527,24 @@ static bool channel_ok(int mode, unsigned int ch) {
 }
 
 static unsigned int initial_channel(int mode) {
-    return mode == MODE_BLE ? 37 : mode == MODE_154 ? 15 : 6;
+    return mode == MODE_ITS ? ITS_CHANNEL : mode == MODE_BLE ? 37 : mode == MODE_154 ? 15 : 6;
 }
 
-/* Every channel the radio can tune to, as the strings Kismet hops through */
-static void fill_channels(cf_params_interface_t *iface, int mode) {
+/* The channels Kismet hops through, as strings: every channel the radio can tune
+ * to, except in ITS-G5 mode, which offers the channel it starts on alone -- the
+ * control channel, or channel= (see parse_channel).  Kismet hops a source through
+ * all the channels it offers, and the control channel, which carries nearly all the
+ * traffic, would get a seventh of the time.  Nor is the control channel offered
+ * beside a channel= that names another: Kismet adds channel= to the list, and would
+ * hop the two.  The other ITS channels are there for the asking: Kismet hops the
+ * channels= of the definition instead, and a channel set to any of them is taken
+ * (chancontrol_callback). */
+static void fill_channels(cf_params_interface_t *iface, int mode, unsigned int start) {
     size_t n = 0;
 
     iface->channels = (char **) malloc(sizeof(char *) * 64);
-    for (unsigned int ch = 1; ch <= 177; ch++) {
-        if (channel_ok(mode, ch)) {
+    for (unsigned int ch = 1; ch <= MAX_CHANNEL; ch++) {
+        if (mode == MODE_ITS ? ch == start : channel_ok(mode, ch)) {
             char chstr[8];
             snprintf(chstr, sizeof(chstr), "%u", ch);
             iface->channels[n++] = strdup(chstr);
@@ -404,6 +567,7 @@ static int mode_from_word(const char *word, int len) {
         { "zigbee", MODE_154 }, { "802154", MODE_154 }, { "802.15.4", MODE_154 },
         { "thread", MODE_154 },
         { "btle", MODE_BLE }, { "ble", MODE_BLE }, { "bluetooth", MODE_BLE },
+        { "its", MODE_ITS }, { "v2x", MODE_ITS }, { "itsg5", MODE_ITS }, { "80211p", MODE_ITS },
     };
 
     for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
@@ -413,7 +577,7 @@ static int mode_from_word(const char *word, int len) {
     return -1;
 }
 
-/* esp32c5, esp32c5-kitchen, esp32c5zigbee, esp32c5btle-ttyACM0: the names this
+/* esp32c5, esp32c5-kitchen, esp32c5zigbee, esp32c5its-ttyACM0: the names this
  * helper gives and documents, where what comes between "esp32c5" and the first '-'
  * is nothing or a radio -- as opposed to anything else that starts with esp32c5 */
 static bool our_name(const char *interface) {
@@ -439,28 +603,48 @@ static int parse_mode(char *definition, const char *interface) {
 }
 
 static const char *mode_name(int mode) {
-    return mode == MODE_BLE ? "btle" : mode == MODE_154 ? "zigbee" : "wifi";
+    return mode == MODE_ITS ? "its" : mode == MODE_BLE ? "btle" : mode == MODE_154 ? "zigbee" : "wifi";
 }
 
 static const char *mode_command(int mode) {
-    return mode == MODE_BLE ? "BLE" : mode == MODE_154 ? "802154" : "WIFI";
+    return mode == MODE_ITS ? "ITS" : mode == MODE_BLE ? "BLE" : mode == MODE_154 ? "802154" : "WIFI";
 }
 
+/* The link type Kismet is told, and gets every packet in */
 static uint32_t mode_dlt(int mode) {
-    return mode == MODE_BLE ? LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR :
+    return mode == MODE_ITS ? LINKTYPE_IEEE802_11_RADIOTAP :
+        mode == MODE_BLE ? LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR :
         mode == MODE_154 ? LINKTYPE_IEEE802_15_4_NOFCS : LINKTYPE_IEEE802_11_RADIOTAP;
 }
 
-/* The link type the board itself sends in each mode */
+/* The link type the board itself sends in each mode.  ITS-G5 is the same radiotap
+ * header and 802.11 frame as Wi-Fi, but under LINKTYPE_USER0: firmware without the
+ * mode -- older firmware, or a chip without the 5 GHz radio such as the ESP32-S3 --
+ * ignores MODE ITS and goes on with the radio it is on, Wi-Fi as a rule, and under
+ * one link type for both its Wi-Fi frames would pass for ITS-G5.  As it is,
+ * frame_records refuses its stream, as it refuses a board without BTLE.  Kismet gets
+ * the frames as radiotap (mode_dlt), as it gets 802.15.4 without the board's TAP
+ * header. */
 static uint32_t mode_board_linktype(int mode) {
-    return mode == MODE_BLE ? LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR :
+    return mode == MODE_ITS ? LINKTYPE_USER0 :
+        mode == MODE_BLE ? LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR :
         mode == MODE_154 ? LINKTYPE_IEEE802_15_4_TAP : LINKTYPE_IEEE802_11_RADIOTAP;
 }
 
+/* What a board that answers MODE ITS in another link type lacks, in the lost sync
+ * and in the reason the helper ends with: firmware from before the mode ignores
+ * the word, and an ESP32-S3, which has no 5 GHz radio, refuses it, and both go on
+ * with the radio they are on.  The Android app says it in the same words.  (On the
+ * other radios another link type is a board still on another radio as often as one
+ * whose firmware lacks this one, so nothing is added there.) */
+#define NO_ITS_MODE "its firmware has no V2X (ITS-G5) mode: flash the current sniffer " \
+    "firmware, on an ESP32-C5 (an ESP32-S3 has no 5 GHz radio)"
+
 /* channel= is where to start, and with channel_hop=false where to stay: Kismet only
- * adds it to the channel list and never tunes to it itself.  BTLE scans the three
- * advertising channels together, so any of them is 37.  False, with the reason in
- * msg, for a channel the radio does not have. */
+ * adds it to the channel list and never tunes to it itself.  In ITS-G5 mode it is
+ * where to stay either way, the one channel offered (fill_channels).  BTLE scans the
+ * three advertising channels together, so any of them is 37.  False, with the reason
+ * in msg, for a channel the radio does not have. */
 static bool parse_channel(char *definition, const char *interface, int mode,
         unsigned int *channel, char *msg) {
     char *placeholder, *s, *end;
@@ -474,7 +658,7 @@ static bool parse_channel(char *definition, const char *interface, int mode,
 
     s = strndup(placeholder, len);
     ch = strtoul(s, &end, 10);
-    bad = !isdigit((unsigned char) s[0]) || *end != '\0' || ch > 177;
+    bad = !isdigit((unsigned char) s[0]) || *end != '\0' || ch > MAX_CHANNEL;
     free(s);
     if (!bad)
         bad = mode == MODE_BLE ? ch < 37 || ch > 39 : !channel_ok(mode, ch);
@@ -486,6 +670,40 @@ static bool parse_channel(char *definition, const char *interface, int mode,
     if (mode != MODE_BLE)
         *channel = ch;
     return true;
+}
+
+/* ngv=off|on|all, in any case; off without it.  False, with the reason in msg, for
+ * another value, and for on or all on a radio other than ITS-G5: both are wrong in
+ * themselves, as a mode= or channel= the radio does not have. */
+static bool parse_ngv(char *definition, const char *interface, int mode, int *ngv, char *msg) {
+    char *placeholder;
+    int len;
+
+    *ngv = NGV_OFF;
+    if ((len = cf_find_flag(&placeholder, "ngv", definition)) <= 0)
+        return true;
+    if (len == 3 && strncasecmp(placeholder, "off", 3) == 0) {
+        *ngv = NGV_OFF;
+    } else if (len == 2 && strncasecmp(placeholder, "on", 2) == 0) {
+        *ngv = NGV_ON;
+    } else if (len == 3 && strncasecmp(placeholder, "all", 3) == 0) {
+        *ngv = NGV_ALL;
+    } else {
+        snprintf(msg, STATUS_MAX, "%s: ngv must be off, on or all", interface);
+        return false;
+    }
+    if (*ngv != NGV_OFF && mode != MODE_ITS) {
+        snprintf(msg, STATUS_MAX, "%s: ngv=%.*s needs mode its (the NGV detector is ITS-G5 only)",
+                interface, len, placeholder);
+        *ngv = NGV_OFF;
+        return false;
+    }
+    return true;
+}
+
+/* What the detector is called in the messages: "on" or "all" */
+static const char *ngv_name(int ngv) {
+    return ngv == NGV_ALL ? "all" : "on";
 }
 
 /* Reads a short sysfs attribute into out, without the trailing newline */
@@ -965,6 +1183,22 @@ static int write_all(int fd, const char *data, size_t len) {
     return 0;
 }
 
+/* Whole command lines to the board; the caller holds the lock and has the port
+ * open.  A write that failed may have left the start of a line behind, which the
+ * board would read as the start of the next one and refuse that with it, so the
+ * next write begins with a line end of its own: the firmware takes an empty line
+ * for nothing. */
+static int write_lines(local_esp32c5_t *local, const char *lines) {
+    int r = 0;
+
+    if (local->line_cut)
+        r = write_all(local->fd, "\n", 1);
+    if (r == 0)
+        r = write_all(local->fd, lines, strlen(lines));
+    local->line_cut = r < 0;
+    return r;
+}
+
 /* The handshake is MODE, then after MODE_SETTLE_S the channel and START with a
  * fresh nonce.  MODE goes on its own: a board on another radio reboots when it
  * reads it, and whatever follows too soon is lost.  If the port goes away in the
@@ -976,29 +1210,45 @@ static int send_mode(local_esp32c5_t *local) {
     snprintf(line, sizeof(line), "MODE %s\n", mode_command(local->mode));
     pthread_mutex_lock(&local->lock);
     if (local->fd >= 0)
-        r = write_all(local->fd, line, strlen(line));
+        r = write_lines(local, line);
     pthread_mutex_unlock(&local->lock);
     return r;
 }
 
+/* The word START ends with: " NGV=CAND" or " NGV=ALL" for an ITS-G5 source with
+ * ngv=on or ngv=all, and nothing otherwise, so that START is what it always was */
+static const char *ngv_start_word(const local_esp32c5_t *local) {
+    if (local->mode != MODE_ITS || local->ngv == NGV_OFF)
+        return "";
+    return local->ngv == NGV_ALL ? " NGV=ALL" : " NGV=CAND";
+}
+
 /* Channel and START are written under one lock, so a hop that lands in between
- * cannot be overtaken by a stale channel. */
+ * cannot be overtaken by a stale channel.  START's time and the clocks' difference
+ * that follow_clock goes by come from one reading: a step between two would pass for
+ * one after START. */
 static int send_start(local_esp32c5_t *local) {
     static const char hex[] = "0123456789abcdef";
     char line[128];
     struct timeval tv;
+    int64_t wall, wall_less_boot = 0;
     int r = -1;
 
     for (int i = 0; i < NONCE_LEN; i++)
         local->nonce[i] = hex[random() & 15];
     local->nonce[NONCE_LEN] = '\0';
 
-    gettimeofday(&tv, NULL);
     pthread_mutex_lock(&local->lock);
     if (local->fd >= 0) {
-        snprintf(line, sizeof(line), "CHANNELS %u\nSTART %llu %s\n", local->channel,
-                (unsigned long long) tv.tv_sec * 1000000ULL + tv.tv_usec, local->nonce);
-        r = write_all(local->fd, line, strlen(line));
+        gettimeofday(&tv, NULL);
+        wall = (int64_t) tv.tv_sec * 1000000 + tv.tv_usec;
+        local->clock_known = read_clocks(&wall, &wall_less_boot);
+        local->start_wall_less_boot = wall_less_boot;
+        local->shift_us = 0;
+        snprintf(line, sizeof(line), "CHANNELS %u\nSTART %lld %s%s\n", local->channel,
+                (long long) wall, local->nonce, ngv_start_word(local));
+        r = write_lines(local, line);
+        local->board_channel = r == 0 ? local->channel : 0;
     }
     pthread_mutex_unlock(&local->lock);
     return r;
@@ -1022,6 +1272,23 @@ static void status(local_esp32c5_t *local, const char *fmt, ...) {
         return;
     snprintf(last, sizeof(last), "%s", text);
     cf_send_message(local->caph, text, MSGFLAG_INFO);
+}
+
+/* Before the records of each read go on (see "The board's clock"): a step of this
+ * machine's clock since START, either way, moves them by as much from now on, and
+ * Kismet is told once */
+static void follow_clock(local_esp32c5_t *local) {
+    int64_t wall, wall_less_boot;
+
+    if (!local->clock_known || !read_clocks(&wall, &wall_less_boot))
+        return;
+    int64_t moved = wall_less_boot - local->start_wall_less_boot;
+    int64_t change = moved - local->shift_us;
+    if (change > CLOCK_STEP_MIN_US || change < -CLOCK_STEP_MIN_US) {
+        local->shift_us = moved;
+        status(local, "%s: this machine's clock was set %+.3f s; the board's packet times follow it",
+                local->name, change / 1e6);
+    }
 }
 
 /* ------------------------------------------------------------------------------
@@ -1049,9 +1316,9 @@ static void say_why(kis_capture_handler_t *caph, const char *why) {
 }
 
 /* Every packet goes with a signal block that has at least its frequency in kHz (see
- * emit_record).  The one exception is a Wi-Fi frame whose radiotap header has no
- * Channel field, which then goes without a block; the firmware always writes that
- * field.  A packet that cannot be sent ends the capture thread, and with it the
+ * emit_record).  The one exception is a Wi-Fi or ITS-G5 frame whose radiotap header
+ * has no Channel field, which then goes without a block; the firmware always writes
+ * that field.  A packet that cannot be sent ends the capture thread, and with it the
  * connection, but the thread does not spin down itself: the framework does once it
  * returns (see the end of capture_thread). */
 static bool send_packet(local_esp32c5_t *local, struct cf_params_signal *signal,
@@ -1242,21 +1509,92 @@ bad:
     return true;
 }
 
+/* Is this ITS-G5 record the NGV detector's stats (vendor type 3)?  Then it is no
+ * packet: Kismet hears what it says, on the first stats record of each stream and
+ * then when it changed, at most every NGV_STATS_EVERY_S.  Matched on all its fixed
+ * bytes but the frequency (10-11), which no 802.11 record from the board has: its
+ * radiotap headers are 16 bytes long. */
+static bool ngv_stats_record(local_esp32c5_t *local, const uint8_t *data, uint32_t len) {
+    static const uint8_t head[10] = { 0x00, 0x00, 0x50, 0x00, 0x6E, 0x00, 0x00, 0x10, 0x40, 0x00 };
+    static const uint8_t mid[4] = { 0x40, 0x41, 0x80, 0x80 };
+    static const uint8_t tlv[12] = { 0x1E, 0x00, 0x3C, 0x00, 0x02, 0xE5, 0xC5, 0x00, 0x03, 0x00,
+        0x00, 0x00 };
+    char text[STATUS_MAX];
+
+    if (len != NGV_STATS_LEN || memcmp(data, head, sizeof(head)) != 0 ||
+            memcmp(data + 12, mid, sizeof(mid)) != 0 || memcmp(data + 16, tlv, sizeof(tlv)) != 0 ||
+            data[28] != 1)
+        return false;
+
+    const uint8_t *d = data + 28;
+    snprintf(text, sizeof(text), "%s: NGV detector %s: the board heard %u frames with errors (%u "
+            "metadata only, %u at 3 Mb/s), passed on %u, dropped %u over the rate limit and %u for a "
+            "full buffer", local->name, d[1] == 2 ? "all" : "on", le32(d + 8), le32(d + 16),
+            le32(d + 20), le32(d + 24), le32(d + 28), le32(d + 32));
+    double now = now_s();
+    if (!local->ngv_stats_said ||
+            (strcmp(text, local->ngv_stats_last) != 0 && now - local->ngv_stats_at >= NGV_STATS_EVERY_S)) {
+        local->ngv_stats_said = true;
+        local->ngv_stats_at = now;
+        snprintf(local->ngv_stats_last, sizeof(local->ngv_stats_last), "%s", text);
+        cf_send_message(local->caph, text, MSGFLAG_INFO);
+    }
+    return true;
+}
+
+/* ITS-G5 goes as the board sends it, radiotap and the 802.11 frame without FCS, the
+ * same as Wi-Fi: only the link type it arrives in is the board's own
+ * (mode_board_linktype), and the packet goes to Kismet as radiotap (local->dlt).  The
+ * signal block has the frequency of the radiotap header's Channel field, as Wi-Fi's
+ * has, and the ITS channel that frequency is, 5000 + 5 * channel MHz -- "180" for
+ * 5900 MHz, as the firmware numbers its channels.  Kismet's radiotap decoder takes
+ * the frequency from the header and leaves the block's channel as it is.  A
+ * frequency that is no ITS channel gets no channel; a header without a Channel
+ * field, no block.  The NGV detector's records go the same way, an errored frame with
+ * its FCS and a record cut short (incl_len below orig_len) included: their radiotap
+ * Flags say so, and Kismet's ITSG5 phy reads them.  Only its stats are no packet
+ * (ngv_stats_record). */
+static bool send_its(local_esp32c5_t *local, struct timeval tv, uint32_t orig_len,
+        const uint8_t *data, uint32_t len) {
+    struct cf_params_signal signal;
+    char chstr[16];
+    uint64_t khz = radiotap_freq_khz(data, len);
+    unsigned int mhz = khz / 1000;
+
+    if (ngv_stats_record(local, data, len))
+        return true;
+    if (khz == 0)
+        return send_packet(local, NULL, tv, local->dlt, orig_len, data, len);
+    memset(&signal, 0, sizeof(signal));
+    signal.freq_khz = khz;
+    if (mhz >= 5000 && (mhz - 5000) % 5 == 0 && channel_ok(MODE_ITS, (mhz - 5000) / 5)) {
+        snprintf(chstr, sizeof(chstr), "%u", (mhz - 5000) / 5);
+        signal.channel = chstr;
+    }
+    return send_packet(local, &signal, tv, local->dlt, orig_len, data, len);
+}
+
 /* The signal block: 802.15.4's has the channel, the signal and the frequency from the
  * TAP header; BTLE's the frequency of channel 37; Wi-Fi's the frequency of the
- * radiotap header, and none at all for a header without one.  Kismet takes a
- * packet's frequency from the radiotap header and the BTLE pseudo-header itself, so
- * for those two the block only says the same; the Python remote helper sends the
- * same blocks. */
+ * radiotap header, and none at all for a header without one; ITS-G5's that frequency
+ * and its channel (send_its).  Kismet takes a packet's frequency from the radiotap
+ * header and the BTLE pseudo-header itself, so for those the block's frequency only
+ * says the same; the Python remote helper sends the same blocks.  The time is the
+ * board's, moved by any step of this machine's clock since START (follow_clock). */
 static bool emit_record(local_esp32c5_t *local, uint32_t ts_sec, uint32_t ts_usec,
         uint32_t orig_len, const uint8_t *data, uint32_t len) {
-    struct timeval tv = { .tv_sec = ts_sec, .tv_usec = ts_usec };
+    int64_t t = (int64_t) ts_sec * 1000000 + ts_usec + local->shift_us;
+    if (t < 0)
+        t = 0;
+    struct timeval tv = { .tv_sec = (time_t) (t / 1000000), .tv_usec = (suseconds_t) (t % 1000000) };
     struct cf_params_signal signal;
 
     if (local->mode == MODE_154)
         return send_154(local, tv, orig_len, data, len);
     if (local->mode == MODE_BLE)
         return send_btle(local, tv, orig_len, data, len);
+    if (local->mode == MODE_ITS)
+        return send_its(local, tv, orig_len, data, len);
     /* Wi-Fi is radiotap, which Kismet decodes as it is */
     memset(&signal, 0, sizeof(signal));
     signal.freq_khz = radiotap_freq_khz(data, len);
@@ -1274,7 +1612,8 @@ static bool emit_record(local_esp32c5_t *local, uint32_t ts_sec, uint32_t ts_use
  * record whole, from one task, and restarts the stream only between records (or
  * reboots), which gives this rule.  esp32c5_kismet/board.py follows the same one.
  *
- *  1. Before sync, only "<<START>> <our nonce>", then "\r\n" or "\n", counts; the
+ *  1. Before sync, only "<<START>> <our nonce>", optionally " NGV=" and OFF, CAND,
+ *     ALL or NO (the NGV detector's answer), then "\r\n" or "\n", counts; the
  *     nonce is fresh with every START, so no older stream and no frame can carry
  *     it.  The 24 bytes after that line must be a PCAP global header: d4 c3 b2 a1
  *     02 00 04 00, and the link type of the mode at offset 20.
@@ -1297,7 +1636,8 @@ static bool emit_record(local_esp32c5_t *local, uint32_t ts_sec, uint32_t ts_use
  *        record passed on (kept in the buffer until the next one is; the boundary
  *        itself when none was since sync) up to 16 bytes past the boundary.  The
  *        first "<<START>>" there that is followed by an optional " " and 1 to 16
- *        letters or digits, an optional "\r", then "\n" and d4 c3 b2 a1 02 00 04
+ *        letters or digits (and then an optional " NGV=" and OFF, CAND, ALL or
+ *        NO), an optional "\r", then "\n" and d4 c3 b2 a1 02 00 04
  *        00 -- or by the start of that, up to the end of what has arrived -- is
  *        where the marker scan goes on; without one it goes on from the boundary.
  *
@@ -1318,6 +1658,44 @@ static bool capturing(const local_esp32c5_t *local) {
     return local->synced && !local->need_global_hdr;
 }
 
+/* "<name> capturing (<radio>)", once the stream has the radio's link type, and then
+ * the NGV detector's answer is judged, the one a START with ngv=on or all was given:
+ * the mode asked for (or the other of the two) says so in the status; no answer is
+ * firmware without the detector, and NO (or OFF) a board that refused it, each said
+ * once per process as an error.  Either way the capture goes on. */
+static void capturing_status(local_esp32c5_t *local) {
+    char why[STATUS_MAX];
+    int asked = local->mode == MODE_ITS ? local->ngv : NGV_OFF;
+
+    if (asked == NGV_OFF) {
+        status(local, "%s capturing (%s)", local->name, mode_name(local->mode));
+        return;
+    }
+    if (local->ngv_answer == NGV_ANSWER_CAND || local->ngv_answer == NGV_ANSWER_ALL) {
+        status(local, "%s capturing (%s, NGV detector %s)", local->name, mode_name(local->mode),
+                local->ngv_answer == NGV_ANSWER_ALL ? "all" : "on");
+        return;
+    }
+    status(local, "%s capturing (%s)", local->name, mode_name(local->mode));
+    if (local->ngv_answer == NGV_ANSWER_NONE) {
+        if (!local->ngv_oldfw_said) {
+            local->ngv_oldfw_said = true;
+            snprintf(why, sizeof(why), "%s: the board's firmware has no NGV (802.11bd) detector, "
+                    "so ngv=%s does nothing: flash the current sniffer firmware", local->name,
+                    ngv_name(asked));
+            cf_send_message(local->caph, why, MSGFLAG_ERROR);
+        }
+    } else if (!local->ngv_refused_said) {
+        /* On its ITS-G5 radio, since this runs only once the stream has that link
+         * type, where the current firmware takes CAND and ALL as they are */
+        local->ngv_refused_said = true;
+        snprintf(why, sizeof(why), "%s: the board refused the NGV detector (NGV=%s) although it "
+                "is on its ITS-G5 radio: see its UART0 log, or flash the current sniffer firmware",
+                local->name, local->ngv_answer == NGV_ANSWER_OFF ? "OFF" : "NO");
+        cf_send_message(local->caph, why, MSGFLAG_ERROR);
+    }
+}
+
 static void buf_drop(local_esp32c5_t *local, size_t n) {
     memmove(local->buf, local->buf + n, local->buf_len - n);
     local->buf_len -= n;
@@ -1333,8 +1711,49 @@ static size_t rx_room(local_esp32c5_t *local) {
     return RX_BUF_SIZE - local->buf_len;
 }
 
-/* Looks for the answer to our START: "<<START>> <nonce>" and a line end.  Anything
- * before it is boot text or an older stream.  Returns true once synced. */
+/* The NGV detector's answer at buf[at], where the marker's nonce ends: " NGV=" and
+ * OFF, CAND, ALL or NO, or nothing.  Returns the offset after it, *answer set; 0 when
+ * what is there is another word, so no marker of ours; -1 when what has arrived ends
+ * while it still could be one. */
+static long ngv_answer_at(const uint8_t *buf, size_t len, size_t at, int *answer) {
+    static const struct {
+        const char *word;
+        int answer;
+    } words[] = {
+        { "OFF", NGV_ANSWER_OFF }, { "CAND", NGV_ANSWER_CAND }, { "ALL", NGV_ANSWER_ALL },
+        { "NO", NGV_ANSWER_NO },
+    };
+    static const char prefix[] = " NGV=";
+    size_t q = at, n;
+
+    *answer = NGV_ANSWER_NONE;
+    if (q >= len)
+        return -1;
+    if (buf[q] != ' ')
+        return (long) at;
+    for (n = 0; n < sizeof(prefix) - 1; n++, q++) {
+        if (q >= len)
+            return -1;
+        if (buf[q] != (uint8_t) prefix[n])
+            return 0;
+    }
+    /* the word runs to the line end: one of the four, whole */
+    for (n = 0; q + n < len && buf[q + n] >= 'A' && buf[q + n] <= 'Z'; n++)
+        ;
+    if (q + n >= len)
+        return n <= 4 ? -1 : 0;
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        if (n == strlen(words[i].word) && memcmp(buf + q, words[i].word, n) == 0) {
+            *answer = words[i].answer;
+            return (long) (q + n);
+        }
+    }
+    return 0;
+}
+
+/* Looks for the answer to our START: "<<START>> <nonce>", the NGV detector's answer
+ * when there is one (ngv_answer_at), and a line end.  Anything before it is boot text
+ * or an older stream.  Returns true once synced. */
 static bool scan_for_marker(local_esp32c5_t *local) {
     char want[32];
     size_t want_len = snprintf(want, sizeof(want), START_MARKER " %s", local->nonce);
@@ -1348,18 +1767,22 @@ static bool scan_for_marker(local_esp32c5_t *local) {
                 buf_drop(local, local->buf_len - (want_len + 1));
             return false;
         }
-        size_t at = m - local->buf, after = at + want_len;
-        if (after < local->buf_len && local->buf[after] == '\r')
+        size_t at = m - local->buf;
+        int answer;
+        long after = ngv_answer_at(local->buf, local->buf_len, at + want_len, &answer);
+        if (after > 0 && (size_t) after < local->buf_len && local->buf[after] == '\r')
             after++;
-        if (after >= local->buf_len) {
+        if (after < 0 || (after > 0 && (size_t) after >= local->buf_len)) {
             buf_drop(local, at); /* the line end has not arrived yet */
             return false;
         }
-        if (local->buf[after] == '\n') {
+        if (after > 0 && local->buf[after] == '\n') {
             buf_drop(local, after + 1);
             local->synced = true;
             local->need_global_hdr = true;
             local->kept = 0;
+            local->ngv_answer = answer;
+            local->ngv_stats_said = false;
             return true;
         }
         pos = at + 1; /* our nonce was only the start of a longer one */
@@ -1392,6 +1815,14 @@ static int restart_signature_at(const uint8_t *buf, size_t len, size_t at) {
             return -1;
         if (n == 0)
             return 0;
+        /* and the NGV detector's answer, when there is one */
+        int answer;
+        long after = ngv_answer_at(buf, len, q, &answer);
+        if (after <= 0)
+            return after < 0 ? -1 : 0;
+        q = after;
+        if (q >= len)
+            return -1;
     }
     if (buf[q] == '\r' && ++q >= len)
         return -1;
@@ -1420,6 +1851,8 @@ static long find_stream_restart(const uint8_t *buf, size_t len, size_t from, siz
 static bool frame_records(local_esp32c5_t *local) {
     size_t pos = local->kept, prev = local->kept > 0 ? 0 : NO_RECORD;
     char lost[128] = "";
+    /* said after the reason: in ITS-G5 mode a board without the mode */
+    const char *lacks = "";
 
     if (local->need_global_hdr) {
         if (local->buf_len < PCAP_GLOBAL_HDR_LEN)
@@ -1430,15 +1863,19 @@ static bool frame_records(local_esp32c5_t *local) {
         } else if (network != mode_board_linktype(local->mode)) {
             /* still on another radio: ask again rather than mislabel its frames */
             local->on_radio = false;
+            local->answered_in = network;
             snprintf(lost, sizeof(lost), "the board sends link type %u, not %u",
                     network, mode_board_linktype(local->mode));
+            if (local->mode == MODE_ITS)
+                lacks = "; " NO_ITS_MODE;
         } else {
             pos = PCAP_GLOBAL_HDR_LEN;
             local->need_global_hdr = false;
             local->on_radio = true;
+            local->answered_in = 0;
             /* Not before: firmware without the radio answers every START, in the link
              * type of another one, which would make this alternate with "lost sync" */
-            status(local, "%s capturing (%s)", local->name, mode_name(local->mode));
+            capturing_status(local);
         }
     }
 
@@ -1473,7 +1910,7 @@ static bool frame_records(local_esp32c5_t *local) {
         local->synced = false;
         local->need_global_hdr = true;
         local->sync_losses++;
-        status(local, "%s: lost sync (%s)", local->name, lost);
+        status(local, "%s: lost sync (%s)%s", local->name, lost, lacks);
         return false;
     }
 
@@ -1505,10 +1942,14 @@ static bool consume(local_esp32c5_t *local) {
  * ---------------------------------------------------------------------------- */
 
 /* Asks for a new stream at once: the next pass of the capture thread starts the
- * handshake */
+ * handshake.  What the board was told is not known any more: one that restarted
+ * its stream may have rebooted, and gone back to its own channels. */
 static void handshake_now(local_esp32c5_t *local) {
     local->last_start = 0;
     local->mode_sent = 0;
+    pthread_mutex_lock(&local->lock);
+    local->board_channel = 0;
+    pthread_mutex_unlock(&local->lock);
 }
 
 static void drop_port(local_esp32c5_t *local, const char *why) {
@@ -1516,12 +1957,14 @@ static void drop_port(local_esp32c5_t *local, const char *why) {
     if (local->fd >= 0)
         serial_close(local->fd);
     local->fd = -1;
+    local->board_channel = 0;
     pthread_mutex_unlock(&local->lock);
 
     if (capturing(local))
         local->unsynced_since = now_s();
     local->synced = false;
     local->on_radio = false;
+    local->answered_in = 0;
     local->buf_len = 0;
     local->kept = 0;
     status(local, "%s: %s, reconnecting", local->name, why);
@@ -1606,11 +2049,20 @@ static void capture_thread(kis_capture_handler_t *caph) {
     while (!caph->spindown && !local->send_failed) {
         double now = now_s();
 
-        /* Away, silent or on another radio: the board has not been capturing */
+        /* Away, silent or on another radio: the board has not been capturing.  Not a
+         * question for a board that answers ITS-G5 in another link type: it lacks the
+         * mode. */
         if (!capturing(local) && now - local->unsynced_since > RECOVER_TIMEOUT_S) {
-            snprintf(errstr, sizeof(errstr), "%s: no capture from the board on %s for %.0f "
-                    "seconds; is it flashed with the esp32c5 sniffer firmware, and is nothing "
-                    "else holding the port?", local->name, local->device, RECOVER_TIMEOUT_S);
+            if (local->mode == MODE_ITS && local->answered_in != 0)
+                snprintf(errstr, sizeof(errstr), "%s: no capture from the board on %s for "
+                        "%.0f seconds: it answers in link type %u, not %u; " NO_ITS_MODE,
+                        local->name, local->device, RECOVER_TIMEOUT_S, local->answered_in,
+                        mode_board_linktype(local->mode));
+            else
+                snprintf(errstr, sizeof(errstr), "%s: no capture from the board on %s for "
+                        "%.0f seconds; is it flashed with the esp32c5 sniffer firmware, and "
+                        "is nothing else holding the port?", local->name, local->device,
+                        RECOVER_TIMEOUT_S);
             say_why(caph, errstr);
             break;
         }
@@ -1656,6 +2108,7 @@ static void capture_thread(kis_capture_handler_t *caph) {
                 bool was_capturing = capturing(local);
                 local->buf_len += n;
                 local->last_byte = now_s();
+                follow_clock(local);
                 if (consume(local)) {
                     /* only a fresh START brings a marker with our nonce: ask now */
                     handshake_now(local);
@@ -1720,12 +2173,14 @@ static void capture_thread(kis_capture_handler_t *caph) {
  * ---------------------------------------------------------------------------- */
 
 /* Everything open and probe share: the interface must be ours, then mode, channel=,
- * device, identity and channels.  Returns 1; 0 when it is not ours; -1 when it is
- * wrong in itself (a mode= or channel= the radio does not have); NO_BOARD_NOW when
+ * ngv=, device, identity and channels.  Returns 1; 0 when it is not ours; -1 when it
+ * is wrong in itself (a mode= or channel= the radio does not have, an ngv= that is
+ * not off, on or all, or not off on a radio other than ITS-G5); NO_BOARD_NOW when
  * which port it means cannot be told now -- no board plugged in, or several, or no
  * sysfs to look in.  For all but 1, msg says why. */
 static int parse_definition(char *definition, char *msg, int *mode, unsigned int *channel,
-        char **interface, char **device, char *mac, char **uuid, cf_params_interface_t *iface) {
+        int *ngv, char **interface, char **device, char *mac, char **uuid,
+        cf_params_interface_t *iface) {
     char *placeholder;
     int len;
 
@@ -1740,12 +2195,14 @@ static int parse_definition(char *definition, char *msg, int *mode, unsigned int
     *interface = strndup(placeholder, len);
 
     if ((*mode = parse_mode(definition, *interface)) < 0) {
-        snprintf(msg, STATUS_MAX, "%s: mode must be wifi, zigbee or btle", *interface);
+        snprintf(msg, STATUS_MAX, "%s: mode must be wifi, zigbee, btle or its", *interface);
         return -1;
     }
     if (!parse_channel(definition, *interface, *mode, channel, msg))
         return -1;
-    fill_channels(iface, *mode);
+    if (!parse_ngv(definition, *interface, *mode, ngv, msg))
+        return -1;
+    fill_channels(iface, *mode, *channel);
 
     if ((*device = resolve_device(definition, *interface, msg)) == NULL)
         return NO_BOARD_NOW;
@@ -1777,12 +2234,12 @@ static int probe_callback(kis_capture_handler_t *caph, uint32_t seqno, char *def
     char *interface = NULL, *device = NULL;
     char mac[13] = "";
     unsigned int channel;
-    int mode, r;
+    int mode, ngv, r;
 
     *ret_spectrum = NULL;
     *ret_interface = cf_params_interface_new();
 
-    r = parse_definition(definition, msg, &mode, &channel, &interface, &device, mac, uuid,
+    r = parse_definition(definition, msg, &mode, &channel, &ngv, &interface, &device, mac, uuid,
             *ret_interface);
 
     /* Kismet keeps a probe's reasons to itself and never probes a definition again
@@ -1819,8 +2276,9 @@ static int list_callback(kis_capture_handler_t *caph, uint32_t seqno, char *msg,
         cf_params_list_interface_t ***interfaces) {
     /* The name carries the radio, since Kismet keeps nothing else of a listed
      * interface.  Letters, digits and '-' only: the web UI uses it as an element id */
-    static const char *names[] = { "", "zigbee", "btle" };
-    static const char *modes[] = { "wifi", "zigbee", "btle" };
+    static const char *names[] = { "", "zigbee", "btle", "its" };
+    static const char *modes[] = { "wifi", "zigbee", "btle", "its" };
+    const int radios = sizeof(names) / sizeof(names[0]);
     char **ttys;
     int n = find_boards(&ttys), k = 0;
 
@@ -1831,20 +2289,20 @@ static int list_callback(kis_capture_handler_t *caph, uint32_t seqno, char *msg,
     }
 
     /* Each board once per radio, like the esp32c5-wireshark-sniffer project's extcap
-     * plugin for Wireshark: only one of the three can capture at a time, since
+     * plugin for Wireshark: only one of the four can capture at a time, since
      * picking another reboots the board */
-    *interfaces = (cf_params_list_interface_t **) malloc(sizeof(cf_params_list_interface_t *) * n * 3);
+    *interfaces = (cf_params_list_interface_t **) malloc(sizeof(cf_params_list_interface_t *) * n * radios);
     for (int i = 0; i < n; i++) {
         char name[64], mac[13] = "";
         /* Gone since find_boards looked, rebooting maybe; or in use, and then none of
-         * its three names can be opened.  Kismet can only mark a listed name in use
-         * when it is a running source's name or capif, which covers one of the three
+         * its four names can be opened.  Kismet can only mark a listed name in use
+         * when it is a running source's name or capif, which covers one of the four
          * at most. */
         if (!tty_is_board(ttys[i], mac) || port_locked(ttys[i])) {
             free(ttys[i]);
             continue;
         }
-        for (int m = 0; m < 3; m++) {
+        for (int m = 0; m < radios; m++) {
             char flags[32];
             cf_params_list_interface_t *li =
                 (cf_params_list_interface_t *) calloc(1, sizeof(cf_params_list_interface_t));
@@ -1878,8 +2336,8 @@ static int open_callback(kis_capture_handler_t *caph, uint32_t seqno, char *defi
     *ret_interface = cf_params_interface_new();
 
     /* channel= included, all checked before the port is touched */
-    r = parse_definition(definition, msg, &local->mode, &local->channel, &local->interface,
-            &local->device, local->mac, uuid, *ret_interface);
+    r = parse_definition(definition, msg, &local->mode, &local->channel, &local->ngv,
+            &local->interface, &local->device, local->mac, uuid, *ret_interface);
     if (r <= 0) {
         if (r == 0)
             snprintf(msg, STATUS_MAX, "not an esp32c5 source definition");
@@ -1894,6 +2352,7 @@ static int open_callback(kis_capture_handler_t *caph, uint32_t seqno, char *defi
     if ((fd = serial_open(local->device, msg, STATUS_MAX)) < 0)
         return -1;
     local->fd = fd;
+    local->board_channel = 0;
 
     snprintf(chstr, sizeof(chstr), "%u", local->channel);
     (*ret_interface)->chanset = strdup(chstr);
@@ -1905,7 +2364,7 @@ static int open_callback(kis_capture_handler_t *caph, uint32_t seqno, char *defi
     /* The port as --list names it for Wi-Fi, however this source was defined
      * (device=, a by-id link, a bare esp32c5), so that Kismet can match that listed
      * row with this source.  It matches that one row only; --list covers the other
-     * two by leaving out a board whose port is locked. */
+     * three by leaving out a board whose port is locked. */
     if (realpath(local->device, real) != NULL) {
         const char *tty = strncmp(real, "/dev/", 5) == 0 ? real + 5 : strrchr(real, '/') + 1;
         snprintf(capif, sizeof(capif), "esp32c5-%s", tty);
@@ -1987,12 +2446,24 @@ static int chancontrol_callback(kis_capture_handler_t *caph, uint32_t seqno, voi
         return refuse_channel(local, seqno, channel->channel, msg);
 
     /* A failed write is not an error here: the capture thread notices the port is
-     * gone, reopens it, and sends this channel again with its START */
+     * gone, reopens it, and sends this channel again with its START.  A port that
+     * stays open, but whose board has read nothing for a second, gets the channel
+     * again with the next hop or set.
+     *
+     * In ITS-G5 mode the channel the board was last told is not sent again.  Kismet
+     * hops a source through the one channel it offers (see fill_channels) as through
+     * many, five times a second by default, and the firmware can retune its radio
+     * for every CHANNELS, which reloads the radio's gain tables and calibrates it,
+     * time in which it may hear nothing.  Told means a write that went through
+     * (board_channel): one that failed, a lost sync or a reopened port leaves the
+     * board's channel unknown, and the next hop is sent.  The board is told its
+     * channel with every START all the same. */
     pthread_mutex_lock(&local->lock);
+    bool same = local->mode == MODE_ITS && local->board_channel == channel->channel;
     local->channel = channel->channel;
-    if (local->fd >= 0) {
+    if (local->fd >= 0 && !same) {
         snprintf(line, sizeof(line), "CHANNELS %u\n", channel->channel);
-        write_all(local->fd, line, strlen(line));
+        local->board_channel = write_lines(local, line) == 0 ? channel->channel : 0;
     }
     pthread_mutex_unlock(&local->lock);
 

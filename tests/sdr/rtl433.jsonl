@@ -1,0 +1,5 @@
+# rtl_433 sensor records (type RTL433, phy_sensor's) over an rtl433 source, for tests/sdr_e2e.sh:
+# the app's interim RFSENSOR form of a radiosonde frame (radiosonde.md, "The interim RFSENSOR
+# form"), and an ordinary rtl_433 sensor. The RADIOSONDE phy must leave both to phy_sensor.
+{"type":"RTL433","tag":"s5","json":{"model":"RS41","id":"S1234567","freq":405.300054,"temperature_C":-54.3,"humidity":12}}
+{"type":"RTL433","tag":"s5","json":{"time":"2026-11-23 11:32:18","model":"Acurite-Tower","id":1234,"channel":"A","battery_ok":1,"temperature_C":21.5,"humidity":45}}

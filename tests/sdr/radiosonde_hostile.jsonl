@@ -1,0 +1,211 @@
+# Hostile and malformed RADIOSONDE records, for tests/sdr_e2e.sh (S7) and tests/c/test_radiosonde.cc.
+# Before each record a line says what the RADIOSONDE phy must make of it:
+#     # expect STATUS [dropped=N] [missing=FIELD,...] -- why
+# STATUS is ok (taken: a device, keyed by its serial, BAD001 and on), rejected_json, rejected_serial
+# or rejected_type (no device); dropped the fields it drops (radiosonde.status.fields_dropped); missing
+# the contract fields whose have bit the device must not get from it. A "json" that is a string is
+# sent as it is: that is how what is not JSON, NaN, 1e999 and duplicate keys get through.
+
+# Not a JSON object, or not JSON
+# expect rejected_json -- a top-level array
+{"type":"RADIOSONDE","json":[1,2,3]}
+# expect rejected_json -- a top-level number
+{"type":"RADIOSONDE","json":5}
+# expect rejected_json -- a top-level string
+{"type":"RADIOSONDE","json":"\"S1234567\""}
+# expect rejected_json -- a top-level null
+{"type":"RADIOSONDE","json":null}
+# expect rejected_json -- true
+{"type":"RADIOSONDE","json":true}
+# expect rejected_json -- not JSON
+{"type":"RADIOSONDE","json":"{not json"}
+# expect rejected_json -- empty
+{"type":"RADIOSONDE","json":""}
+# expect rejected_json -- cut short
+{"type":"RADIOSONDE","json":"{\"serial\":\"BADCUT\",\"type\":\"RS41\""}
+# expect rejected_json -- a NaN token, which JSON does not have
+{"type":"RADIOSONDE","json":"{\"serial\":\"BADNAN\",\"type\":\"RS41\",\"lat\":NaN,\"lon\":35.0}"}
+# expect rejected_json -- Infinity, which JSON does not have
+{"type":"RADIOSONDE","json":"{\"serial\":\"BADINF\",\"type\":\"RS41\",\"temp_c\":-Infinity}"}
+# expect rejected_json -- 1e999, too large for a double: nlohmann's parser refuses it (number overflow)
+{"type":"RADIOSONDE","json":"{\"serial\":\"BADBIG\",\"type\":\"RS41\",\"lat\":1e999,\"lon\":35.0}"}
+# expect rejected_json -- a record of 5000 bytes, over 4096
+{"type":"RADIOSONDE","json":{"serial":"BAD001","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"pad":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
+# expect rejected_json -- arrays 2000 deep, within 4096 bytes
+{"type":"RADIOSONDE","json":"[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"}
+# expect rejected_json -- a trailing comma
+{"type":"RADIOSONDE","json":"{\"serial\":\"BADCOMMA\",\"type\":\"RS41\",}"}
+# expect rejected_json -- two objects
+{"type":"RADIOSONDE","json":"{\"serial\":\"BADTWO\",\"type\":\"RS41\"}{\"serial\":\"BADTWO2\",\"type\":\"RS41\"}"}
+
+# The identity: serial, then type
+# expect rejected_serial -- no serial
+{"type":"RADIOSONDE","json":{"type":"RS41","decoder":"rs41mod","freq_hz":405300000}}
+# expect rejected_serial -- an empty serial
+{"type":"RADIOSONDE","json":{"serial":"","type":"RS41"}}
+# expect rejected_serial -- a serial of 49 characters
+{"type":"RADIOSONDE","json":{"serial":"SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS","type":"RS41"}}
+# expect rejected_serial -- a serial with a space
+{"type":"RADIOSONDE","json":{"serial":"S 1234567","type":"RS41"}}
+# expect rejected_serial -- a serial with a control character
+{"type":"RADIOSONDE","json":{"serial":"S12345\u0007","type":"RS41"}}
+# expect rejected_serial -- a serial with a DEL
+{"type":"RADIOSONDE","json":{"serial":"S12345\u007f","type":"RS41"}}
+# expect rejected_serial -- a serial that is not ASCII
+{"type":"RADIOSONDE","json":{"serial":"S12345\u00e9","type":"RS41"}}
+# expect rejected_serial -- a serial that is a number
+{"type":"RADIOSONDE","json":{"serial":1234567,"type":"RS41"}}
+# expect rejected_serial -- a serial that is null
+{"type":"RADIOSONDE","json":{"serial":null,"type":"RS41"}}
+# expect rejected_serial -- a bad serial and a bad type: the serial is looked at first
+{"type":"RADIOSONDE","json":{"serial":"","type":"RS 41"}}
+# expect rejected_type -- no type
+{"type":"RADIOSONDE","json":{"serial":"BADTYPE1","decoder":"rs41mod"}}
+# expect rejected_type -- a type of 17 characters
+{"type":"RADIOSONDE","json":{"serial":"BADTYPE2","type":"RRRRRRRRRRRRRRRRR"}}
+# expect rejected_type -- a type with a space
+{"type":"RADIOSONDE","json":{"serial":"BADTYPE3","type":"RS 41"}}
+# expect rejected_type -- an empty type
+{"type":"RADIOSONDE","json":{"serial":"BADTYPE4","type":""}}
+# expect rejected_type -- a type that is a number
+{"type":"RADIOSONDE","json":{"serial":"BADTYPE5","type":41}}
+# expect rejected_type -- a type with a dot
+{"type":"RADIOSONDE","json":{"serial":"BADTYPE6","type":"RS41.1"}}
+# expect ok -- a serial of 48 printable characters and a type of 16, the most
+{"type":"RADIOSONDE","json":{"serial":"BAD-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~","type":"Type_With-16Chrs"}}
+
+# Fields just outside their ranges, or of another type: dropped, the record taken
+# expect ok dropped=1 missing=serial_derived -- serial_derived a string
+{"type":"RADIOSONDE","json":{"serial":"BAD002","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"serial_derived":"true"}}
+# expect ok dropped=1 missing=subtype -- subtype of 33 characters
+{"type":"RADIOSONDE","json":{"serial":"BAD003","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"subtype":"SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"}}
+# expect ok dropped=1 missing=subtype -- subtype empty
+{"type":"RADIOSONDE","json":{"serial":"BAD004","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"subtype":""}}
+# expect ok dropped=1 missing=subtype -- subtype with a line feed
+{"type":"RADIOSONDE","json":{"serial":"BAD005","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"subtype":"RS41\nSGP"}}
+# expect ok dropped=1 missing=subtype -- subtype a number
+{"type":"RADIOSONDE","json":{"serial":"BAD006","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"subtype":41}}
+# expect ok -- subtype that is HTML: taken (it is printable ASCII); the web UI must show it as text
+{"type":"RADIOSONDE","json":{"serial":"BAD007","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"subtype":"<img src=x onerror=alert(1)>"}}
+# expect ok dropped=1 missing=decoder -- decoder in capitals
+{"type":"RADIOSONDE","json":{"serial":"BAD008","type":"RS41","decoder":"RS41MOD","freq_hz":405300000,"snr_db":20.0}}
+# expect ok dropped=1 missing=decoder -- decoder of 17 characters
+{"type":"RADIOSONDE","json":{"serial":"BAD009","type":"RS41","decoder":"ddddddddddddddddd","freq_hz":405300000,"snr_db":20.0}}
+# expect ok dropped=1 missing=freq_hz -- freq_hz just below 393 MHz
+{"type":"RADIOSONDE","json":{"serial":"BAD010","type":"RS41","decoder":"rs41mod","freq_hz":392999999,"snr_db":20.0}}
+# expect ok dropped=1 missing=freq_hz -- freq_hz just above 413 MHz
+{"type":"RADIOSONDE","json":{"serial":"BAD011","type":"RS41","decoder":"rs41mod","freq_hz":413000001,"snr_db":20.0}}
+# expect ok dropped=1 missing=freq_hz -- freq_hz of 1090 MHz
+{"type":"RADIOSONDE","json":{"serial":"BAD012","type":"RS41","decoder":"rs41mod","freq_hz":1090000000,"snr_db":20.0}}
+# expect ok dropped=1 missing=freq_hz -- freq_hz a string
+{"type":"RADIOSONDE","json":{"serial":"BAD013","type":"RS41","decoder":"rs41mod","freq_hz":"405300000","snr_db":20.0}}
+# expect ok dropped=1 missing=freq_hz -- freq_hz a float (8.0 is no integer)
+{"type":"RADIOSONDE","json":{"serial":"BAD014","type":"RS41","decoder":"rs41mod","freq_hz":405300000.0,"snr_db":20.0}}
+# expect ok dropped=1 missing=snr_db -- snr_db below -50
+{"type":"RADIOSONDE","json":{"serial":"BAD015","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":-50.1}}
+# expect ok -- snr_db 120: taken, no upper bound (radiosonde.md, 2026-11-24: finite, 0 or more)
+{"type":"RADIOSONDE","json":{"serial":"BAD016","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":120.0}}
+# expect ok dropped=1 missing=snr_db -- snr_db a string
+{"type":"RADIOSONDE","json":{"serial":"BAD017","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":"20"}}
+# expect ok dropped=1 missing=frame -- frame -1
+{"type":"RADIOSONDE","json":{"serial":"BAD018","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"frame":-1}}
+# expect ok dropped=1 missing=frame -- frame 2^53 + 1
+{"type":"RADIOSONDE","json":{"serial":"BAD019","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"frame":9007199254740993}}
+# expect ok dropped=1 missing=frame -- frame a float
+{"type":"RADIOSONDE","json":{"serial":"BAD020","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"frame":1.5}}
+# expect ok dropped=1 missing=frame -- frame larger than an int64
+{"type":"RADIOSONDE","json":{"serial":"BAD021","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"frame":18446744073709551615}}
+# expect ok dropped=1 missing=datetime -- datetime with a space
+{"type":"RADIOSONDE","json":{"serial":"BAD022","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"datetime":"2026-11-23 11:32:18Z"}}
+# expect ok dropped=1 missing=datetime -- datetime of 33 characters
+{"type":"RADIOSONDE","json":{"serial":"BAD023","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"datetime":"222222222222222222222222222222222"}}
+# expect ok dropped=1 missing=datetime -- datetime a number
+{"type":"RADIOSONDE","json":{"serial":"BAD024","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"datetime":20261123}}
+# expect ok dropped=1 missing=datetime_ref -- datetime_ref in lower case
+{"type":"RADIOSONDE","json":{"serial":"BAD025","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"datetime_ref":"gps"}}
+# expect ok dropped=1 missing=lat -- lat just above 90
+{"type":"RADIOSONDE","json":{"serial":"BAD026","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":90.0001,"lon":-122.0}}
+# expect ok dropped=1 missing=lat -- lon just below -180
+{"type":"RADIOSONDE","json":{"serial":"BAD027","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":37.0,"lon":-180.0001}}
+# expect ok dropped=1 missing=lat -- lat alone
+{"type":"RADIOSONDE","json":{"serial":"BAD028","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":37.0}}
+# expect ok dropped=1 missing=lat -- lon alone
+{"type":"RADIOSONDE","json":{"serial":"BAD029","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lon":-122.0}}
+# expect ok dropped=1 missing=lat -- lat a string
+{"type":"RADIOSONDE","json":{"serial":"BAD030","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":"32.0","lon":-122.0}}
+# expect ok dropped=1 missing=lat -- a position of 0, 0: no fix
+{"type":"RADIOSONDE","json":{"serial":"BAD031","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":0,"lon":0.0}}
+# expect ok -- alt_m below -1000: taken, any finite altitude is (radiosonde.md, 2026-11-24)
+{"type":"RADIOSONDE","json":{"serial":"BAD032","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":37.0,"lon":-122.0,"alt_m":-1000.1}}
+# expect ok -- alt_m above 60000: taken, any finite altitude is (radiosonde.md, 2026-11-24)
+{"type":"RADIOSONDE","json":{"serial":"BAD033","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":37.0,"lon":-122.0,"alt_m":60000.1}}
+# expect ok dropped=1 missing=alt_m -- alt_m a string
+{"type":"RADIOSONDE","json":{"serial":"BAD034","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"alt_m":"100"}}
+# expect ok dropped=1 missing=position_ref -- position_ref AGL
+{"type":"RADIOSONDE","json":{"serial":"BAD035","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"position_ref":"AGL"}}
+# expect ok dropped=1 missing=vel_h_ms -- vel_h_ms below 0
+{"type":"RADIOSONDE","json":{"serial":"BAD036","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"vel_h_ms":-0.1}}
+# expect ok dropped=1 missing=vel_h_ms -- vel_h_ms above 200
+{"type":"RADIOSONDE","json":{"serial":"BAD037","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"vel_h_ms":200.1}}
+# expect ok dropped=1 missing=vel_v_ms -- vel_v_ms below -200
+{"type":"RADIOSONDE","json":{"serial":"BAD038","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"vel_v_ms":-200.1}}
+# expect ok dropped=1 missing=vel_v_ms -- vel_v_ms above 200
+{"type":"RADIOSONDE","json":{"serial":"BAD039","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"vel_v_ms":200.1}}
+# expect ok dropped=1 missing=heading_deg -- heading_deg below 0
+{"type":"RADIOSONDE","json":{"serial":"BAD040","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"heading_deg":-0.1}}
+# expect ok dropped=1 missing=heading_deg -- heading_deg above 360
+{"type":"RADIOSONDE","json":{"serial":"BAD041","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"heading_deg":360.1}}
+# expect ok dropped=1 missing=temp_c -- temp_c of -273 (at absolute zero, or below, is no reading)
+{"type":"RADIOSONDE","json":{"serial":"BAD042","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"temp_c":-273}}
+# expect ok dropped=1 missing=temp_c -- temp_c of 100
+{"type":"RADIOSONDE","json":{"serial":"BAD043","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"temp_c":100}}
+# expect ok dropped=1 missing=temp_c -- temp_c a string
+{"type":"RADIOSONDE","json":{"serial":"BAD044","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"temp_c":"-54.3"}}
+# expect ok dropped=1 missing=humidity_pct -- humidity_pct below 0
+{"type":"RADIOSONDE","json":{"serial":"BAD045","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"humidity_pct":-0.1}}
+# expect ok dropped=1 missing=humidity_pct -- humidity_pct above 110
+{"type":"RADIOSONDE","json":{"serial":"BAD046","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"humidity_pct":110.1}}
+# expect ok dropped=1 missing=pressure_hpa -- pressure_hpa of 0
+{"type":"RADIOSONDE","json":{"serial":"BAD047","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"pressure_hpa":0}}
+# expect ok dropped=1 missing=pressure_hpa -- pressure_hpa of 1200
+{"type":"RADIOSONDE","json":{"serial":"BAD048","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"pressure_hpa":1200}}
+# expect ok dropped=1 missing=sats -- sats -1
+{"type":"RADIOSONDE","json":{"serial":"BAD049","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"sats":-1}}
+# expect ok -- sats 70: taken, no upper bound in the contract (radiosonde.md, 2026-11-24)
+{"type":"RADIOSONDE","json":{"serial":"BAD050","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"sats":70}}
+# expect ok dropped=1 missing=sats -- sats 256: more than radiosonde.device.sats (uint8) holds
+{"type":"RADIOSONDE","json":{"serial":"BAD050B","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"sats":256}}
+# expect ok dropped=1 missing=sats -- sats a float
+{"type":"RADIOSONDE","json":{"serial":"BAD051","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"sats":8.0}}
+# expect ok dropped=1 missing=batt_v -- batt_v of 0
+{"type":"RADIOSONDE","json":{"serial":"BAD052","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"batt_v":0}}
+# expect ok dropped=1 missing=batt_v -- batt_v above 50
+{"type":"RADIOSONDE","json":{"serial":"BAD053","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"batt_v":50.1}}
+# expect ok dropped=1 missing=burst_timer_s -- burst_timer_s -1
+{"type":"RADIOSONDE","json":{"serial":"BAD054","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"burst_timer_s":-1}}
+# expect ok dropped=1 missing=burst_timer_s -- burst_timer_s 65535 (rs41mod's none)
+{"type":"RADIOSONDE","json":{"serial":"BAD055","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"burst_timer_s":65535}}
+# expect ok dropped=1 missing=encrypted -- encrypted a string
+{"type":"RADIOSONDE","json":{"serial":"BAD056","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"encrypted":"true"}}
+# expect ok dropped=1 missing=encrypted -- encrypted a number
+{"type":"RADIOSONDE","json":{"serial":"BAD057","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"encrypted":1}}
+# expect ok dropped=1 missing=tx_freq_khz -- tx_freq_khz below 100000
+{"type":"RADIOSONDE","json":{"serial":"BAD058","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"tx_freq_khz":99999}}
+# expect ok dropped=1 missing=tx_freq_khz -- tx_freq_khz above 2000000
+{"type":"RADIOSONDE","json":{"serial":"BAD059","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"tx_freq_khz":2000001}}
+# expect ok dropped=22 missing=serial_derived,subtype,decoder,freq_hz,snr_db,frame,datetime,datetime_ref,lat,alt_m,position_ref,vel_h_ms,vel_v_ms,heading_deg,temp_c,humidity_pct,pressure_hpa,sats,batt_v,burst_timer_s,encrypted,tx_freq_khz -- every field wrong at once, null or out of range: 22 dropped (lat and lon count as one), the identity alone kept
+{"type":"RADIOSONDE","json":{"serial":"BAD060","type":"RS41","decoder":"","freq_hz":-1,"snr_db":null,"serial_derived":1,"subtype":null,"frame":"1","datetime":"","datetime_ref":null,"lat":null,"lon":null,"alt_m":null,"position_ref":null,"vel_h_ms":null,"vel_v_ms":null,"heading_deg":null,"temp_c":null,"humidity_pct":null,"pressure_hpa":null,"sats":null,"batt_v":null,"burst_timer_s":null,"encrypted":null,"tx_freq_khz":null}}
+
+# Derived names that do not parse are keyed by themselves; duplicate keys; unknown fields
+# expect ok -- serial_derived with a name of month 13: not an iMet-4 name, its own key
+{"type":"RADIOSONDE","json":{"serial":"IMET4-402.0-20261323T111820Z","serial_derived":true,"type":"IMET4","decoder":"imet4iq","freq_hz":402000000}}
+# expect ok -- serial_derived with a name of 29 February 2027: not a date
+{"type":"RADIOSONDE","json":{"serial":"IMET4-402.0-20270229T111820Z","serial_derived":true,"type":"IMET4","decoder":"imet4iq","freq_hz":402000000}}
+# expect ok -- serial_derived with a frequency name of 5 digits: its own key
+{"type":"RADIOSONDE","json":{"serial":"IMET4-40199","serial_derived":true,"type":"IMET4","decoder":"imet4iq","freq_hz":401990000}}
+# expect ok dropped=1 missing=temp_c -- duplicate keys: the last temp_c, a string, is the one read
+{"type":"RADIOSONDE","json":"{\"serial\":\"BAD061\",\"type\":\"RS41\",\"temp_c\":1.5,\"temp_c\":\"x\"}"}
+# expect ok -- duplicate serials: the last, a good one, is read
+{"type":"RADIOSONDE","json":"{\"serial\":\"S 1\",\"serial\":\"BAD062\",\"type\":\"RS41\"}"}
+# expect ok -- fields the contract does not have are ignored, not counted
+{"type":"RADIOSONDE","json":{"serial":"BAD063","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"aux":"0501A3FF","rs41_mainboard":"RSM414","nested":{"a":[1,2,{"b":null}]}}}

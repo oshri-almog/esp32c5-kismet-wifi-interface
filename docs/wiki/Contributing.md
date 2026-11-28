@@ -22,7 +22,7 @@ Say what you did, what you expected and what happened instead, and whether it ha
 | The Python remote helper's packages | `python --version` and `python -m pip show pyserial msgpack websocket-client` |
 | The board and firmware | The board model; how it is connected (a powered hub or not; how many boards). Which firmware it runs: installed from this project's web flasher (the version its page showed), a release's image (which release), built from this repository (which commit), or installed from the esp32c5-wireshark-sniffer browser flasher. |
 | The source definitions | Exactly as you gave them: `-c`, `source=`, `--source` or `KISMET_SOURCES` |
-| The boards the helpers see | `kismet_cap_esp32c5 --list 2>&1` (it exits with status 2; that is normal), or `python -m esp32c5_kismet.remote --list`. On Linux both leave out a board that another capture holds, with all three of its names (the Python remote helper says so in a `Left out, in use by another capture: ...` line): run them with Kismet and the helpers stopped, or say which boards were in use. |
+| The boards the helpers see | `kismet_cap_esp32c5 --list 2>&1` (it exits with status 2; that is normal), or `python -m esp32c5_kismet.remote --list`. On Linux both leave out a board that another capture holds, with all four of its names (the Python remote helper says so in a `Left out, in use by another capture: ...` line): run them with Kismet and the helpers stopped, or say which boards were in use. |
 | Messages | Kismet's output for the source: the lines with its name or `esp32c5`. For the Python remote helper, its output with `--debug` added. For Docker, `docker compose logs kismet \| grep -v "web login"` (which leaves out the line with a made-up web password) or `docker compose logs helper`. |
 | The source as Kismet sees it | The source's entry in `/datasource/all_sources.json`, in particular `kismet.datasource.error_reason` |
 
@@ -201,7 +201,7 @@ When you change the firmware:
 - A fix to how a radio is driven usually belongs in both projects. Say in the pull request whether it applies to the other one.
 - Keep the stored radio's values (`0` Wi-Fi, `1` 802.15.4, `2` BLE), so that a board moved from one firmware to the other keeps its radio.
 - `TXTEST` frames still carry the payload `esp32c5-wireshark-sniffer self test`, and it shows in captures. Changing it is cosmetic, but it changes what the other project's users see too.
-- Test on boards: CI only builds the firmware, and nothing automated runs it. Build it, flash it ([Flashing the Firmware](Flashing-the-Firmware)), and run the hardware checks on [Development and Testing](Development-and-Testing). A change merged into `main` reaches everyone who uses the web flasher, so test it before it goes in.
+- Test on boards: CI only builds the firmware, and runs it nowhere. `tests/c/run_fw.sh` runs its source on a PC against the fake board, with a model of the Wi-Fi driver; run it, then build the firmware, flash it ([Flashing the Firmware](Flashing-the-Firmware)), and run the hardware checks on [Development and Testing](Development-and-Testing). A change merged into `main` reaches everyone who uses the web flasher, so test it before it goes in.
 
 ## Credits
 

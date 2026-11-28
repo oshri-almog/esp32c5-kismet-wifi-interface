@@ -1,0 +1,19 @@
+# Parsed ADS-B records (JSON type "RTLadsb", with an "icao" field) as Kismet's own rtladsb helper
+# and other tools send them, for the ADS-B phy's parsed-JSON path (json_to_rtl in phy_adsb.cc),
+# which add-to-kismet.sh fixes (tests/sdr_e2e.sh U5). Pick them with --tag.
+
+# str: the ICAO address as a string of hex digits, as Kismet's rtladsb helper sends it
+# (msg.hex()): refused before the fix
+{"type": "RTLadsb", "tag": "str", "json": {"icao": "4b1814", "callsign": "SWR123_"}}
+
+# num: the same address as a number (0x4b1814): made a device, then threw type_error.302
+{"type": "RTLadsb", "tag": "num", "json": {"icao": 4921364}}
+
+# bad: addresses that are none: refused, no device
+{"type": "RTLadsb", "tag": "bad", "json": {"icao": "xyz"}}
+{"type": "RTLadsb", "tag": "bad", "json": {"icao": -5}}
+{"type": "RTLadsb", "tag": "bad", "json": {"icao": "1234567"}}
+{"type": "RTLadsb", "tag": "bad", "json": {"icao": 1.5}}
+{"type": "RTLadsb", "tag": "bad", "json": {"icao": null}}
+{"type": "RTLadsb", "tag": "bad", "json": {"icao": 16777216}}
+{"type": "RTLadsb", "tag": "bad", "json": {"icao": ""}}

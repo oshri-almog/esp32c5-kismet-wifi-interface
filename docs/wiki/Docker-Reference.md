@@ -6,7 +6,7 @@ The files described here are [`docker/Dockerfile`](https://github.com/oshri-almo
 
 | Image | Dockerfile target | Contents |
 |---|---|---|
-| `ghcr.io/oshri-almog/esp32c5-kismet:latest` | `kismet` | Kismet with the `esp32c5` source type, the C helper `kismet_cap_esp32c5`, Kismet's stock capture helpers and its log tools. |
+| `ghcr.io/oshri-almog/esp32c5-kismet:latest` | `kismet` | Kismet with the `esp32c5` source type, the C helper `kismet_cap_esp32c5`, Kismet's stock capture helpers and its log tools. Built from the current files, it also has the ITSG5 phy for ITS-G5 (V2X); the published `v0.1.0` images do not. |
 | `ghcr.io/oshri-almog/esp32c5-kismet:demo` | `demo` | The same, plus `python3` and the fake board, which starts by itself (`ESP32C5_DEMO=wifi`). |
 
 - **Architectures:** `linux/amd64` and `linux/arm64`, in one multi-arch tag, so a Raspberry Pi 4 or 5 with a 64-bit OS pulls the arm64 image. No 32-bit ARM image is built.
@@ -14,7 +14,7 @@ The files described here are [`docker/Dockerfile`](https://github.com/oshri-almo
   <!-- VERIFY: a docker pull of latest and demo on the Pi (arm64) -->
 - **Local names** when you build by hand, as in the Dockerfile's header: `esp32c5-kismet` (that is, `esp32c5-kismet:latest`) and `esp32c5-kismet:demo`. `docker compose build` tags its build with the `ghcr.io` names above instead. To run your own build, use the local names in place of the `ghcr.io` ones in the `docker run` commands on this page, or give your build both names (`-t esp32c5-kismet -t ghcr.io/oshri-almog/esp32c5-kismet:latest`) so that Compose uses it too. Compose uses an image of the `ghcr.io` name that is already on the machine without pulling, until `docker compose pull` replaces it with the published one.
 - **Licence:** the image is Kismet, so it is GPL-2.0-or-later (label `org.opencontainers.image.licenses=GPL-2.0-or-later`), although the rest of the repository is MIT. `kismet/` is GPL-2.0-or-later as well.
-- **Labels:** `org.opencontainers.image.title=esp32c5-kismet`, and the description "Kismet with the ESP32-C5 capture source: Wi-Fi 2.4/5 GHz, Zigbee/Thread and BLE advertising from ESP32-C5 boards".
+- **Labels:** `org.opencontainers.image.title=esp32c5-kismet`, and the description "Kismet with the ESP32-C5 capture source: Wi-Fi 2.4/5 GHz, Zigbee/Thread, BLE advertising and ITS-G5 (V2X, 802.11p) from ESP32-C5 boards" (the `v0.1.0` images say "Wi-Fi 2.4/5 GHz, Zigbee/Thread and BLE advertising").
 
 ### Tags
 
@@ -55,7 +55,7 @@ The tag `v0.1.0` made exactly the release-tag row: `0.1.0`, `0.1`, `latest` and 
 | `/usr/bin/kismetdb_to_pcap`, `kismetdb_to_wiglecsv`, `kismetdb_to_kml`, `kismetdb_to_gpx`, `kismetdb_statistics`, `kismetdb_dump_devices`, `kismetdb_clean`, `kismetdb_strip_packets`, `kismet_discovery` | Kismet's log and discovery tools. |
 | `/etc/kismet/` | Kismet's configuration files (`kismet.conf` and the files it includes). |
 | `/etc/kismet/kismet_site.conf` | This project's settings; see [Kismet configuration in the image](#kismet-configuration-in-the-image). |
-| `/usr/share/kismet/httpd/` | Kismet's web UI. |
+| `/usr/share/kismet/httpd/` | Kismet's web UI, with this project's modules for the ITSG5 phy, the ADSB phy's extension and the RADIOSONDE phy (`js/kismet.ui.itsg5.js`, `js/kismet.ui.adsb_ext.js`, `js/kismet.ui.radiosonde.js`). |
 | `/usr/local/bin/esp32c5-kismet` | The entrypoint ([`docker/entrypoint.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/docker/entrypoint.sh)). |
 | `/opt/esp32c5/fake_board.py` | Demo image only: the fake board ([`tools/fake_board.py`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tools/fake_board.py)). |
 
@@ -69,7 +69,7 @@ Everything runs as root: the image sets no `USER`. Kismet raises its `ROOTUSER` 
 
 | Stage | Built from | What it does |
 |---|---|---|
-| `build` | `DEBIAN` | Installs the build tools, clones Kismet at `KISMET_REF`, applies `kismet/add-to-kismet.sh` with a stand-in for the helper's source, configures and compiles Kismet, builds the real helper, installs everything into `/out`, strips debug information, and works out which Debian packages the programs need at run time. |
+| `build` | `DEBIAN` | Installs the build tools, clones Kismet at `KISMET_REF`, applies `kismet/add-to-kismet.sh` with stand-ins for the helper's source and for the files of the ITSG5 phy, the ADSB phy's extension and the RADIOSONDE phy, configures and compiles Kismet, applies the script again with their real files and compiles what they change, builds the real helper, installs everything into `/out`, strips debug information, and works out which Debian packages the programs need at run time. |
 | `kismet` | `DEBIAN` | Installs only those run-time packages, copies `/out`, the site configuration and the entrypoint, and checks that `kismet` and `kismet_cap_esp32c5` both start. Declares the volumes, the port and the entrypoint. |
 | `demo` | `kismet` | Adds `python3` and the fake board, and sets `ESP32C5_DEMO=wifi`. |
 | last, unnamed | `kismet` | Makes a plain `docker build` produce the Kismet image, not the demo. |
@@ -98,7 +98,7 @@ Some files need more than 1.5 GB. On the 8 GB Pi, one Kismet file (`phy_80211.cc
 
 <!-- VERIFY: a Docker build on a 2 GB Pi, with and without swap -->
 
-**Build arguments and the cache.** Changing `JOBS`, `KISMET_REF`, `KISMET_REPO` or `DEBIAN` from one build to the next misses Docker's cache from that point, so Kismet compiles again (Docker's build cache works this way; not tried with this Dockerfile). Keep `JOBS` at one value, or unset.
+**Build arguments and the cache.** Changing `JOBS`, `KISMET_REF`, `KISMET_REPO` or `DEBIAN` from one build to the next misses Docker's cache from that point, so Kismet compiles again. A test showed it for `JOBS`: after a build without it, a build with `--build-arg JOBS=2` started over at the build stage's package install. Keep `JOBS` at one value, or unset.
 
 ### Build and run-time packages
 
@@ -109,11 +109,13 @@ Some files need more than 1.5 GB. On the 8 GB Pi, one Kismet file (`phy_80211.cc
 
 ### What a change rebuilds
 
-Kismet is built first with a stand-in for the helper's source, so that the long Kismet layer stays cached while only the helper changes.
+Kismet is built first with stand-ins for the helper's source and for the ITSG5 phy, the ADSB phy's extension and the RADIOSONDE phy, so that the long Kismet layer stays cached while only the helper or one of those changes.
 
 | Changed | What rebuilds |
 |---|---|
 | `kismet/capture_esp32c5/capture_esp32c5.c` | The helper, its install, the strip and package steps, and the run-time stage; when you build the demo, the whole demo stage too. Kismet stays cached. |
+| `kismet/phy_itsg5.h`, `kismet/phy_itsg5.cc`, `kismet/its_decode.h`, `kismet/its_decode.c`, `kismet/http_data/js/kismet.ui.itsg5.js` | The phy layer: those files, `kismet_server.cc`, which includes the phy's header, and the link of `kismet`, with as many compilers as the Kismet build; then everything after it, as for the helper. The rest of Kismet stays cached. On the Windows PC the phy layer took about 1 to 1.5 minutes. |
+| `kismet/phy_adsb_ext.h`, `kismet/phy_adsb_ext.cc`, `kismet/adsb_ext_records.h`, `kismet/http_data/js/kismet.ui.adsb_ext.js`, `kismet/phy_radiosonde.h`, `kismet/phy_radiosonde.cc`, `kismet/radiosonde_records.h`, `kismet/http_data/js/kismet.ui.radiosonde.js` | The same phy layer: the files that changed, and what includes their headers (`kismet_server.cc`; `phy_adsb.cc` and `datasource_rtladsb.cc` for the extension, through `phy_adsb.h`), and the link of `kismet`; then everything after it. Not timed: `docker/Dockerfile` has not been built with these files yet ([Aircraft and Radiosondes](Aircraft-and-Radiosondes#what-has-been-checked-and-what-has-not)). |
 | `kismet/datasource_esp32c5.h`, `kismet/add-to-kismet.sh`, `kismet/capture_esp32c5/Makefile.in` | Everything from applying `add-to-kismet.sh` on: Kismet compiles again. |
 | `docker/entrypoint.sh`, `docker/kismet_site.conf` | The run-time stage's copy and check; when you build the demo, the whole demo stage too. |
 | `tools/fake_board.py` | Only the demo stage's copy of it. |
@@ -139,6 +141,8 @@ On the Raspberry Pi 4, a helper-only change rebuilt in about a minute, with Kism
 | Kismet image (`:latest`) | 177 MB | 895 MB | 140 MB |
 | Demo image (`:demo`) | 227 MB | 946 MB | 177 MB |
 
+These are the sizes before the ITSG5 phy. Built with it, on amd64 on 2026-11-22, the Kismet image was 210 MB and the demo 261 MB.
+
 The build needs internet access: Debian's package servers, GitHub for the Kismet clone, and Docker Hub for the base image and the `docker/dockerfile:1` syntax image.
 
 A Windows checkout is safe to build: [`.gitattributes`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/.gitattributes) (`* text=auto eol=lf`) keeps LF line ends even with `core.autocrlf=true`, and the Dockerfile strips carriage returns from the scripts it copies as well.
@@ -158,26 +162,28 @@ To pass options to Kismet, keep the word `kismet` first: `docker run ... IMAGE k
 ### Role `kismet`, step by step
 
 1. If any argument is `-v`, `--version`, `-h` or `--help`, run `kismet` with the arguments straight away: no login, boards or demo.
-2. Set the web login (see [Web login](#web-login)).
-3. Keep the device nodes in sync (see [Device access](#device-access)): once now, then every second in the background.
-4. **Demo image only**, when `ESP32C5_DEMO` is not empty: start the fake board on `/tmp/esp32c5-demo` in that radio, wait 1 s, log `demo: a fake board on /tmp/esp32c5-demo`, and add the source `esp32c5:device=/tmp/esp32c5-demo,mode=<ESP32C5_DEMO>,name=demo`. With the fake board running, the entrypoint does not look for boards; sources in `KISMET_SOURCES` are still added.
-5. Work out the sources: `KISMET_SOURCES` as given, or else one `esp32c5-<tty>:mode=<ESP32C5_MODE>` for each board found.
-6. If there is no demo board, no source and no Espressif board in sysfs at all (one the container may not use does not become usable by waiting), and `ESP32C5_WAIT` is above 0: log `waiting up to <n> s for an ESP32-C5 board`, and look again every 2 s for up to `ESP32C5_WAIT` seconds.
-7. If the boards were found by themselves (no `KISMET_SOURCES`) and `ESP32C5_WAIT` is above 0, whether they were there at start or turned up in step 6: keep looking every 2 s until two looks in a row agree, so that boards on a hub that come up one after another are all taken, for at most 10 s. After a wait, that ends by `ESP32C5_WAIT` + 10 s from its start (40 s with the default).
-8. Log `source: <definition>` for each source and add `-c <definition>` after your own arguments.
-9. With no source at all, log the no-board message and start Kismet anyway, so that remote helpers can still connect. Otherwise log `Kismet starts with <n> source(s)`.
-10. Run `kismet --no-ncurses <your arguments> -c <definition> ...`.
+2. Check `ESP32C5_NGV`: another value than `off`, `on` or `all` (in any case; empty is `off`) logs `ESP32C5_NGV must be off, on or all` and exits with status 2. With it on, log `ESP32C5_NGV is not added to KISMET_SOURCES: give ngv=<value> in the definitions there` when `KISMET_SOURCES` is set, and `ESP32C5_NGV is for ITS-G5 sources (ESP32C5_MODE or ESP32C5_DEMO its); no source here gets it` when there is no `KISMET_SOURCES` and neither the boards found nor the demo are ITS-G5.
+3. Set the web login (see [Web login](#web-login)).
+4. Keep the device nodes in sync (see [Device access](#device-access)): once now, then every second in the background.
+5. **Demo image only**, when `ESP32C5_DEMO` is not empty: start the fake board on `/tmp/esp32c5-demo` in that radio, wait 1 s, log `demo: a fake board on /tmp/esp32c5-demo`, and add the source `esp32c5:device=/tmp/esp32c5-demo,mode=<ESP32C5_DEMO>,name=demo,type=esp32c5`, with `,ngv=<ESP32C5_NGV>` after `name=demo` for an ITS-G5 demo when `ESP32C5_NGV` is on. With the fake board running, the entrypoint does not look for boards; sources in `KISMET_SOURCES` are still added.
+6. Work out the sources: `KISMET_SOURCES` as given, or else one `esp32c5-<tty>:mode=<ESP32C5_MODE>,type=esp32c5` for each board found, with `,ngv=<ESP32C5_NGV>` after the mode when that is ITS-G5 and `ESP32C5_NGV` is on. With `type=`, Kismet opens a source with this project's driver at once, without probing for its type.
+7. If there is no demo board, no source and no Espressif board in sysfs at all (one the container may not use does not become usable by waiting), and `ESP32C5_WAIT` is above 0: log `waiting up to <n> s for an ESP32-C5 board`, and look again every 2 s for up to `ESP32C5_WAIT` seconds.
+8. If the boards were found by themselves (no `KISMET_SOURCES`) and `ESP32C5_WAIT` is above 0, whether they were there at start or turned up in step 7: keep looking every 2 s until two looks in a row agree, so that boards on a hub that come up one after another are all taken, for at most 10 s. After a wait, that ends by `ESP32C5_WAIT` + 10 s from its start (40 s with the default).
+9. Log `source: <definition>` for each source and add `-c <definition>` after your own arguments.
+10. With no source at all, log the no-board message and start Kismet anyway, so that remote helpers can still connect. Otherwise log `Kismet starts with <n> source(s)`.
+11. Run `kismet --no-ncurses <your arguments> -c <definition> ...`.
 
 The sources are worked out once. A board plugged in later gets its device node but is not added as a source.
 
 ### Role `helper`, step by step
 
 1. Require `KISMET_SERVER`, the `HOST:PORT` of the Kismet to feed, on its web port.
-2. Hand the credentials to the helper through its environment, not its command line, where every account on the host could read them in the process list: `KISMET_APIKEY` becomes `KISMET_CAP_APIKEY`; otherwise `KISMET_USER` and `KISMET_PASSWORD` become `KISMET_CAP_USER` and `KISMET_CAP_PASSWORD`, unless the user name holds `:` and the user name or password holds `&`, a login the role refuses (see [Exit status of the `helper` role](#exit-status-of-the-helper-role)). Then unset `KISMET_APIKEY` and `KISMET_PASSWORD`.
-3. Keep the device nodes in sync, as in the `kismet` role.
-4. Work out the sources as in the `kismet` role. There is no wait for a first board, but when boards were found by themselves (no `KISMET_SOURCES`) and `ESP32C5_WAIT` is not `0`, the list is checked again every 2 s until two checks agree, at most 10 s.
-5. For each source, loop forever: log `helper: <definition> -> <KISMET_SERVER>`, run `kismet_cap_esp32c5 --connect "$KISMET_SERVER" --source "<definition>"`, and when it exits, wait 5 s and start it again. It seldom exits: it tries again by itself 5 s after a capture ends (`INFO: Sleeping 5 seconds before attempting to reconnect to remote server`), whether the board stayed away for 15 s, the server could not be reached, or a definition that names no port found no board, or more than one, before it connected (`Could not probe local source prior to connecting to the remote host: <reason>`). It exits after a command-line error (status 255, for example a `KISMET_SERVER` without `:PORT`) or when it is killed. A definition that names a port (`esp32c5-ttyACM0`, `device=`, a by-id link) connects even while that port is missing; the open fails, Kismet logs `Error connecting new remote source <name> (<uuid>) - cannot open /dev/ttyACM9: No such file or directory` and does not list the source, and the helper tries again every 5 s until the board is there.
-6. On SIGINT or SIGTERM (`docker stop`), stop every loop and helper and exit 0. In a test, `docker stop` took about 1 s.
+2. Check `ESP32C5_NGV` as the `kismet` role does: another value exits with status 2.
+3. Hand the credentials to the helper through its environment, not its command line, where every account on the host could read them in the process list: `KISMET_APIKEY` becomes `KISMET_CAP_APIKEY`; otherwise `KISMET_USER` and `KISMET_PASSWORD` become `KISMET_CAP_USER` and `KISMET_CAP_PASSWORD`, unless the user name holds `:` and the user name or password holds `&`, a login the role refuses (see [Exit status of the `helper` role](#exit-status-of-the-helper-role)). Then unset `KISMET_APIKEY` and `KISMET_PASSWORD`.
+4. Keep the device nodes in sync, as in the `kismet` role.
+5. Work out the sources as in the `kismet` role, `ngv=` included, but a board found is `esp32c5-<tty>:mode=<ESP32C5_MODE>`, without the `type=esp32c5` that role adds. There is no wait for a first board, but when boards were found by themselves (no `KISMET_SOURCES`) and `ESP32C5_WAIT` is not `0`, the list is checked again every 2 s until two checks agree, at most 10 s.
+6. For each source, loop forever: log `helper: <definition> -> <KISMET_SERVER>`, run `kismet_cap_esp32c5 --connect "$KISMET_SERVER" --source "<definition>"`, and when it exits, wait 5 s and start it again. It seldom exits: it tries again by itself 5 s after a capture ends (`INFO: Sleeping 5 seconds before attempting to reconnect to remote server`), whether the board stayed away for 15 s, the server could not be reached, or a definition that names no port found no board, or more than one, before it connected (`Could not probe local source prior to connecting to the remote host: <reason>`). It exits after a command-line error (status 255, for example a `KISMET_SERVER` without `:PORT`) or when it is killed. A definition that names a port (`esp32c5-ttyACM0`, `device=`, a by-id link) connects even while that port is missing; the open fails, Kismet logs `Error connecting new remote source <name> (<uuid>) - cannot open /dev/ttyACM9: No such file or directory` and does not list the source, and the helper tries again every 5 s until the board is there.
+7. On SIGINT or SIGTERM (`docker stop`), stop every loop and helper and exit 0. In a test, `docker stop` took about 1 s.
 
 ### Other commands
 
@@ -212,8 +218,11 @@ A capture started with a command of your own needs the device rules, as the serv
 | `no ESP32-C5 board found. Plug one in and restart the container, or add sources from` / `the web UI (Data Sources); boards plugged in now appear in the container on their own.` | Kismet starts without sources. |
 | `Kismet starts with no source: no board here that the container may use (see above)` | Kismet starts without sources, because the only boards found are in a class the device rules do not allow. |
 | `helper: <definition> -> <server>` | Helper role: a helper starts for this source. |
+| `ESP32C5_NGV must be off, on or all` | `ESP32C5_NGV` has another value; the `kismet` and `helper` roles exit with status 2. |
+| `ESP32C5_NGV is not added to KISMET_SOURCES: give ngv=<value> in the definitions there` | `ESP32C5_NGV` is on and `KISMET_SOURCES` is set. |
+| `ESP32C5_NGV is for ITS-G5 sources (ESP32C5_MODE or ESP32C5_DEMO its); no source here gets it` | `kismet` role: `ESP32C5_NGV` is on, `KISMET_SOURCES` is empty, and neither the boards found nor the demo are ITS-G5. |
 
-The texts are those of the current entrypoint. The `source:`, `Kismet starts with`, `demo:`, `found <tty> in sysfs ...`, `Kismet starts with no source` and `helper:` lines appeared as above with the current image on the Raspberry Pi with real boards.
+The texts are those of the current entrypoint. The `source:`, `Kismet starts with`, `demo:`, `found <tty> in sysfs ...`, `Kismet starts with no source` and `helper:` lines appeared as above with the image as of `v0.1.0` on the Raspberry Pi with real boards, its `source:` lines without `,type=esp32c5`.
 
 ### Exit status of the `helper` role
 
@@ -221,6 +230,7 @@ The texts are those of the current entrypoint. The `source:`, `Kismet starts wit
 |---|---|---|
 | 2 | `.../esp32c5-kismet: <line>: KISMET_SERVER: KISMET_SERVER must be HOST:PORT of the Kismet to feed` | `KISMET_SERVER` unset or empty. |
 | 2 | `helper: set KISMET_APIKEY, or KISMET_USER and KISMET_PASSWORD` | No credentials, or only one of user and password. |
+| 2 | `ESP32C5_NGV must be off, on or all` | `ESP32C5_NGV` is not `off`, `on`, `all` or empty. The `kismet` role exits the same way. |
 | 2 | `helper: a KISMET_USER with ':' in it cannot log in over remote capture when KISMET_USER or KISMET_PASSWORD holds '&'; use KISMET_APIKEY` | Without an API key, a user name with `:` together with an `&` in the user name or password. `kismet_cap_esp32c5` sends a login in an `Authorization` header, which ends the user name at its first `:`, so it puts such a login in the remote-capture URL instead, and Kismet decodes that URL's query before it splits it at `&`. Any other login gets through, `&`, spaces and `%XX` included. |
 | 1 | `helper: no ESP32-C5 board found and KISMET_SOURCES is empty` | Nothing to feed. Compose's `restart: unless-stopped` starts the container again. |
 | 0 | none | Stopped by `docker stop`. |
@@ -233,13 +243,14 @@ Compose takes each value from the shell's environment or from a `.env` file next
 
 | Variable | Used by | Default in the image | Compose default | Meaning |
 |---|---|---|---|---|
-| `KISMET_SOURCES` | `kismet`, `helper` roles | empty | empty (`kismet`, `helper`); not passed (`demo`) | Source definitions separated by spaces, such as `"esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee esp32c5-ttyACM2:mode=btle"`, or with a board's by-id link, `"esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee"`. A definition cannot contain a space. Empty: every board found, each in `ESP32C5_MODE`. See [Source Definitions](Source-Definitions). |
-| `ESP32C5_MODE` | `kismet`, `helper` roles | `wifi` | `wifi` (`kismet`, `helper`) | `wifi`, `zigbee` or `btle`: the radio for boards found by the container. Passed on as `mode=` without checking; the C helper also accepts its other radio words. |
+| `KISMET_SOURCES` | `kismet`, `helper` roles | empty | empty (`kismet`, `helper`); not passed (`demo`) | Source definitions separated by spaces, such as `"esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee esp32c5-ttyACM2:mode=btle"`, or with a board's by-id link, `"esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee"`. A definition cannot contain a space. In the `kismet` role, add `type=esp32c5` to each, as in `esp32c5-ttyACM0:mode=wifi,type=esp32c5`; the entrypoint does so for the boards it finds. Without it, Kismet first probes for the source's type, which now and then crashed this Kismet version at start in the project's tests ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). Empty: every board found, each in `ESP32C5_MODE`. See [Source Definitions](Source-Definitions). |
+| `ESP32C5_MODE` | `kismet`, `helper` roles | `wifi` | `wifi` (`kismet`, `helper`) | `wifi`, `zigbee`, `btle` or `its` (ITS-G5, V2X; ESP32-C5 boards only; not in the `v0.1.0` images): the radio for boards found by the container. Passed on as `mode=` without checking; the C helper also accepts its other radio words, in any case. The entrypoint takes ITS-G5's names (`its`, `v2x`, `itsg5`, `80211p`) in any case too, for `ESP32C5_NGV`. |
+| `ESP32C5_NGV` | `kismet`, `helper` roles | `off` | `off` (`kismet`, `demo`, `helper`) | `off`, `on` or `all`, in any case; empty is `off`: the 802.11bd (NGV) detector, experimental. Added as `ngv=` to the definition of each board found when `ESP32C5_MODE` is ITS-G5 (`its`, `v2x`, `itsg5` or `80211p`), and of an ITS-G5 demo; not to `KISMET_SOURCES`, whose definitions take `ngv=` themselves, such as `esp32c5its-ttyACM0:ngv=on,type=esp32c5`. Another value: the container exits with status 2, saying why; with compose's `restart: unless-stopped`, Docker starts it again and again, logging the message each time. See [ITS-G5 Capture](ITS-G5-Capture#the-ngv-detector-experimental). Not in the `v0.1.0` images. |
 | `ESP32C5_WAIT` | `kismet`, `helper` roles | `30` | `30` (`kismet`, `helper`); not passed (`demo`) | `kismet` role: seconds to wait at start for a first board when none is there. Boards found by themselves, at start or during the wait, are then looked at again every 2 s until the list stops changing, for at most 10 s (`ESP32C5_WAIT` + 10 s in all after a wait). `helper` role: no wait for a first board, only the look again every 2 s, at most 10 s. `0` turns off both. |
 | `KISMET_USER`, `KISMET_PASSWORD` | `kismet`, `helper` roles | empty | empty (`kismet`, `helper`); `demo` / `demo` (`demo`) | `kismet` role: the web login, written at every start when both are set. `helper` role: the remote-capture login when there is no API key; any character goes, except that a user name with `:` cannot be used when the user name or password holds `&` (see [Exit status of the `helper` role](#exit-status-of-the-helper-role)). They work only as a pair. |
 | `KISMET_SERVER` | `helper` role | none (required) | empty (`helper`) | `HOST:PORT` of the Kismet to feed, on its web port, usually 2501. |
 | `KISMET_APIKEY` | `helper` role | empty | empty (`helper`) | A Kismet API key with the `datasource` role. It wins over `KISMET_USER` and `KISMET_PASSWORD`. |
-| `ESP32C5_DEMO` | `kismet` role, demo image | `wifi` in the demo image; unset in the Kismet image | `wifi` (`demo`) | The fake board's radio: `wifi`, `zigbee` (or `802154`) or `btle` (or `ble`). Empty turns the fake board off, and the demo image then behaves like the Kismet image. No effect in the Kismet image. |
+| `ESP32C5_DEMO` | `kismet` role, demo image | `wifi` in the demo image; unset in the Kismet image | `wifi` (`demo`) | The fake board's radio: `wifi`, `zigbee` (or `802154`), `btle` (or `ble`) or `its` (or `v2x`, `itsg5`, `80211p`; not in the `v0.1.0` image), in any case. Empty turns the fake board off, and the demo image then behaves like the Kismet image. No effect in the Kismet image. |
 | `KISMET_PORT` | Compose only | not applicable | `2501` | The host port for Kismet's web port: all interfaces for `kismet` (`"${KISMET_PORT:-2501}:2501"`), loopback only for `demo` (`"127.0.0.1:${KISMET_PORT:-2501}:2501"`). A port number only: with an address in front, Compose refuses the whole file (see [Ports and network](#ports-and-network)). |
 | `KISMET_CAP_APIKEY`, `KISMET_CAP_USER`, `KISMET_CAP_PASSWORD` | `kismet_cap_esp32c5`, and the Python remote helper outside the image | set by the `helper` role | not passed | The remote-capture login. **Both helpers**, with `--connect` (never with `--tcp`): with none of `--user`, `--password` and `--apikey`, they take `KISMET_CAP_APIKEY`, or else `KISMET_CAP_USER` and `KISMET_CAP_PASSWORD` (the API key wins when both kinds are set); with half a login they fill in the other half: `--user` alone takes `KISMET_CAP_PASSWORD`, `--password` alone takes `KISMET_CAP_USER`. A value on the command line wins; empty counts as unset. The Python remote helper stops with `give both --user and --password (the one left out may also be in KISMET_CAP_USER or KISMET_CAP_PASSWORD)` when the missing half is not in the environment either. With `--apikey` on the command line it takes nothing from the environment, so half a login stops it with `give both --user and --password`. **Only the C helper** also reads them with `--autodetect` or `--host`. |
 
@@ -291,7 +302,7 @@ docker run --rm -p 127.0.0.1:2501:2501 \
 
 <!-- VERIFY: run the kismet and helper docker run commands as written -->
 
-For the demo in the other radios, add `-e ESP32C5_DEMO=zigbee` or `-e ESP32C5_DEMO=btle`.
+For the demo in the other radios, add `-e ESP32C5_DEMO=zigbee` or `-e ESP32C5_DEMO=btle`, or, with an image built from the current files, `-e ESP32C5_DEMO=its` for ITS-G5 ([ITS-G5 Capture](ITS-G5-Capture#the-demo-image)).
 
 To run your own build ([Dockerfile](#dockerfile)), write `esp32c5-kismet` and `esp32c5-kismet:demo` in place of `ghcr.io/oshri-almog/esp32c5-kismet:latest` and `ghcr.io/oshri-almog/esp32c5-kismet:demo`, here and in [Other commands](#other-commands).
 
@@ -337,7 +348,7 @@ No service adds a capability, and `docker run` needs no `--cap-add`: every conta
 
 - `kismet_cap_esp32c5` drops every capability it has, and sets no_new_privs, as soon as it starts. It needs none to read a serial port.
 - Kismet's other capture helpers, which the image also holds, keep NET_ADMIN and NET_RAW when they start as root. Docker's default set lacks NET_ADMIN, and without it they crash (signal 11) as soon as they start. The image's `kismet_site.conf` masks their source types, so Kismet does not start them (see [Kismet configuration in the image](#kismet-configuration-in-the-image)).
-- The smoke test runs every container with Docker's default capabilities, so CI checks both points on every build. On the Raspberry Pi, with the current image, the `kismet` service captured from four real boards with no capability added and without `--privileged`. There, every `kismet_cap_esp32c5` in the `kismet` and `helper` containers showed `CapEff` 0 and `NoNewPrivs` 1 in its `/proc/<pid>/status`.
+- The smoke test runs every container with Docker's default capabilities, so CI checks both points on every build. On the Raspberry Pi, with the image as of `v0.1.0`, the `kismet` service captured from four real boards with no capability added and without `--privileged`. There, every `kismet_cap_esp32c5` in the `kismet` and `helper` containers showed `CapEff` 0 and `NoNewPrivs` 1 in its `/proc/<pid>/status`.
 
 ## Device access
 
@@ -353,7 +364,7 @@ No service adds a capability, and `docker run` needs no `--cap-add`: every conta
 - **Discovery.** A tty is a board when its USB device has vendor `303a` and product `1001`. The port is not opened to check. The ESP32-C3, C6, H2, S3 and P4 share this ID; with any of them plugged in, list the sources in `KISMET_SOURCES`.
 - **Why not `/dev:/dev`.** It would hand the container every device node on the host: terminals, `/dev/shm`, disks.
 
-On the Raspberry Pi with four real boards and the current image, the container made the nodes and the by-id links, captured from the boards it found by itself and from boards named by those links, and, run without the device rules, left the boards out with the `found <tty> in sysfs ...` message.
+On the Raspberry Pi with four real boards and the image as of `v0.1.0`, the container made the nodes and the by-id links, captured from the boards it found by itself and from boards named by those links, and, run without the device rules, left the boards out with the `found <tty> in sysfs ...` message.
 
 <!-- VERIFY: nodes given with docker run --device (used as they are, and left alone) have not been tried; the device-class probe and the by-id links were checked on the Pi (results/pi-docker-test.log D1, D2, D6, and again with the current image on 2026-10-02) -->
 
@@ -382,7 +393,9 @@ The `kismet` role always sets a login before Kismet starts, because Kismet witho
 [`docker/kismet_site.conf`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/docker/kismet_site.conf) is installed as `/etc/kismet/kismet_site.conf`. Kismet loads it after every other configuration file, so its settings win. It sets two things:
 
 - `log_prefix=/data/`, so that the logs go to the `/data` volume.
-- 15 `mask_datasource_type=` lines, one per source type of Kismet's other capture helpers: `linuxwifi`, `linuxbluetooth`, `nrfmousejack`, `radiacode-usb`, `rzkillerbee`, `ticc2531`, `ticc2540`, `wch-ble-pro`, `antsdr-droneid`, `catsniffer_zigbee`, `freaklabszigbee`, `nrf51822`, `nrf52840`, `nxp_kw41z` and `radview`. These helpers crash without NET_ADMIN, which the container does not have (see [Capabilities](#capabilities)), so Kismet must not start them, whether to list interfaces or to probe a source given without `type=`, as the entrypoint's sources are. Kismet's list of interfaces (`/datasource/list_interfaces.json`, which the web UI's **Data Sources** window shows) waits for every helper's answer, so a single crashed helper keeps it from ever answering; the smoke test checks that it answers. Not masked: `pcapfile`, `kismetdb` and `sniffle_ble`, which start without NET_ADMIN, and the helpers the image does not build (SDRs, Ubertooth, bladeRF), which Kismet skips at once.
+- 15 `mask_datasource_type=` lines, one per source type of Kismet's other capture helpers: `linuxwifi`, `linuxbluetooth`, `nrfmousejack`, `radiacode-usb`, `rzkillerbee`, `ticc2531`, `ticc2540`, `wch-ble-pro`, `antsdr-droneid`, `catsniffer_zigbee`, `freaklabszigbee`, `nrf51822`, `nrf52840`, `nxp_kw41z` and `radview`. These helpers crash without NET_ADMIN, which the container does not have (see [Capabilities](#capabilities)), so Kismet must not start them, whether to list interfaces or to probe a source given without `type=`, as one in `KISMET_SOURCES` can be. Kismet's list of interfaces (`/datasource/list_interfaces.json`, which the web UI's **Data Sources** window shows) waits for every helper's answer, so a single crashed helper keeps it from ever answering; the smoke test checks that it answers. Not masked: `pcapfile`, `kismetdb` and `sniffle_ble`, which start without NET_ADMIN, and the helpers the image does not build (SDRs, Ubertooth, bladeRF), which Kismet skips at once.
+
+It also has, as comments, the ITSG5 phy's settings with their stock values, `#itsg5_hide_dot11=false`, `#itsg5_log_data=true`, `#itsg5_ngv_detect=true` and `#itsg5_ngv_alert=true`, what each does ([Kismet Configuration](Kismet-Configuration#its-g5-v2x)), and how to turn the NGV detector on.
 
 The file's comments also explain why port 3501 stays on loopback, and say that a masked type still works with `type=` in its source (for example `wlan0:type=linuxwifi`) in a container given NET_ADMIN (`cap_add: [NET_ADMIN]` on the service in a `compose.override.yaml`, or `docker run --cap-add NET_ADMIN`) and the hardware it is for. That has not been tried.
 
@@ -409,10 +422,12 @@ Kismet's defaults, as seen in a container's log: channel hopping at 5 channels p
 
 | Event | Runs | Publishes |
 |---|---|---|
-| Push to `main` | when `kismet/**`, `docker/**`, `.dockerignore`, `tools/fake_board.py`, `tests/docker_smoke.sh` or the workflow changed | no |
+| Push to `main` | when `kismet/**`, `docker/**`, `.dockerignore`, `tools/fake_board.py`, `tests/docker_smoke.sh`, `tests/c/run_its.sh`, `tests/c/test_its_decode.c` or the workflow changed | no |
 | Pull request | same paths | no |
 | Push of a version tag (`v1.2.3`, `v1.2.3-rc.1`) | always (GitHub does not apply path filters to tag pushes) | yes |
 | Manual run (`workflow_dispatch`) | always | yes |
+
+**Decoder job,** on `ubuntu-24.04` with a 10-minute limit: `sh tests/c/run_its.sh`, the tests of the ITSG5 phy's frame decoder, which need only the runner's C compiler ([Development and Testing](Development-and-Testing#the-its-g5-decoder-test)). It first sets `vm.mmap_rnd_bits=28`, in case the runner's kernel spreads memory addresses wider than the address sanitizer copes with. This job is new and has not run on GitHub yet.
 
 **Build job,** once per architecture, each on a native runner, since under QEMU emulation the Kismet build would take hours:
 
@@ -429,7 +444,7 @@ Steps: check out (without keeping credentials); lower-case the image name, as gh
 
 - Image name `ghcr.io/<repository owner>/esp32c5-kismet`, lower-cased: `ghcr.io/oshri-almog/esp32c5-kismet`.
 - Permissions: `contents: read` for the workflow, `packages: write` for the two jobs.
-- Actions are pinned to commit SHAs: `actions/checkout` v4.4.0, `docker/setup-buildx-action` v3.12.0, `docker/build-push-action` v6.19.2, `docker/login-action` v3.7.0, `docker/metadata-action` v5.10.0, `actions/upload-artifact` v4.6.2, `actions/download-artifact` v4.3.0. [`.github/dependabot.yml`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/.github/dependabot.yml) updates them monthly.
+- Actions are pinned to commit SHAs, each with its version in a comment beside it in the workflow: `actions/checkout`, `docker/setup-buildx-action`, `docker/build-push-action`, `docker/login-action`, `docker/metadata-action`, `actions/upload-artifact` and `actions/download-artifact`. [`.github/dependabot.yml`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/.github/dependabot.yml) updates them monthly, so the workflow, not this page, says which versions run.
 - The arm64 runner is free in public repositories and, since 29 January 2026, also runs in private ones on the plan's minutes.
 
 ## Smoke test
@@ -452,25 +467,28 @@ PYTHON=python sh tests/docker_smoke.sh esp32c5-kismet:demo
 | first argument | `esp32c5-kismet:demo` | The image to test. It must be a demo image. |
 | `PYTHON` | `python3` | Python on the host, used to read Kismet's JSON. `python` on Windows. |
 | `SMOKE_PORT` | `2599` | Host port for the Kismet under test (on loopback). |
-| `SMOKE_NAME` | `esp32c5-smoke` | Prefix of the containers (`<name>`, `<name>-version`, `<name>-server`, `<name>-helper`) and the network (`<name>-net`). Change it and `SMOKE_PORT` to run beside another copy. |
+| `SMOKE_NAME` | `esp32c5-smoke` | Prefix of the containers (`<name>`, `<name>-version`, `<name>-ngvbad`, `<name>-server`, `<name>-helper`) and the network (`<name>-net`). Change it and `SMOKE_PORT` to run beside another copy. |
 
 It needs `docker`, `curl` and Python on the host. It removes its containers, their volumes and its network when it ends, and switches off Git Bash's path rewriting for its own `docker` commands. It logs in to Kismet as `smoke` with the password `smoke &pass%41word`, which holds `&`, a space and `%41`: the `helper` role has to carry it to Kismet for remote capture. Every container runs with Docker's default capabilities.
 
-The 22 checks:
+The 45 checks:
 
 | Part | Checks |
 |---|---|
 | Image | `kismet_cap_esp32c5` is in the image (`--version`). |
-| Wi-Fi demo, 35 s | Kismet answers; the interface list answers; the esp32c5 source is running; packets received; decoded as 802.11; the 2.4 GHz access point `ESP32C5-FAKE-24`; the 5 GHz access points `ESP32C5-FAKE-5LOW` and `ESP32C5-FAKE-5HIGH`. |
-| 802.15.4 demo, 25 s | Kismet answers; the interface list answers; source running; packets received; decoded as 802.15.4. |
-| BTLE demo, 20 s | Kismet answers; the interface list answers; source running; packets received; decoded as BTLE; the advertiser name `ESP32C5-FAKE`. |
+| Wi-Fi demo, 35 s | Kismet answers; the interface list answers; the source was opened by its type, with no probe; the esp32c5 source is running; packets received; the source's definition, as Kismet reports it, has `type=esp32c5`; decoded as 802.11; the 2.4 GHz access point `ESP32C5-FAKE-24`; the 5 GHz access points `ESP32C5-FAKE-5LOW` and `ESP32C5-FAKE-5HIGH`. |
+| 802.15.4 demo, 25 s | Kismet answers; the interface list answers; opened by its type; source running; packets received; `type=esp32c5` in the definition; decoded as 802.15.4. |
+| BTLE demo, 20 s | Kismet answers; the interface list answers; opened by its type; source running; packets received; `type=esp32c5` in the definition; decoded as BTLE; the advertiser name `ESP32C5-FAKE`. |
+| ITS-G5 demo, 20 s | Kismet answers; the interface list answers; opened by its type; source running; packets received; `type=esp32c5` in the definition; decoded by the ITSG5 phy. |
+| ITS-G5 demo with `ESP32C5_NGV=on`, 10 s, then up to 60 s, given as `ESP32C5_DEMO=V2X` (another of its names, in capitals) | Kismet answers; the interface list answers; opened by its type; source running; packets received; `type=esp32c5` in the definition; `ngv=on` in the definition; the ITSG5 phy matches NGV PPDUs (`/phy/ITSG5/ngv_activity.json`) within a minute. |
+| `ESP32C5_NGV=bogus` | The container exits with status 2, saying `ESP32C5_NGV must be off, on or all`. |
 | Helper role | A server container (with `ESP32C5_WAIT=0`) answers; a helper container with a fake board makes the remote source run; the access point is seen through remote capture. |
 
 "The interface list answers" means `/datasource/list_interfaces.json` answers with a JSON list. It never answers when one of Kismet's own capture helpers crashes on start, so this check fails if a new Kismet commit (`KISMET_REF`) brings a helper that `kismet_site.conf` does not mask.
 
-It prints a `PASS` or `FAIL` line per check, the container logs when something failed, and `ALL OK` at the end. The exit status is 0 when every check passed, 1 otherwise.
+Each request to Kismet gets 30 s at most, and the wait for Kismet to answer a minute, so a Kismet that hangs fails the checks. It prints a `PASS` or `FAIL` line per check; when something failed, the container's log and how the container stands, running or exited with its exit code (139 is a crash); and `ALL OK` at the end. The exit status is 0 when every check passed, 1 otherwise.
 
-Result: 22 of 22 passed, `ALL OK`, in about 2 minutes on each of GitHub's amd64 and arm64 runners, on images built from the current files (CI's first push to `main`). It passed again in the run that published `v0.1.0`. It has not been run on the Raspberry Pi.
+Result: 22 of 22 passed, `ALL OK`, in about 2 minutes on each of GitHub's amd64 and arm64 runners (CI's first push to `main`), before the ITS-G5 part was added. It passed again in the run that published `v0.1.0`. With the ITS-G5 part and the type checks, 35 of 35 passed on an amd64 demo image built from the files of the time, from Git Bash on Windows with Docker Desktop. With the NGV part, 45 of 45 passed the same way on an amd64 demo image built from the current files, on 2026-11-24. Neither version has run in CI yet. It has not been run on the Raspberry Pi.
 
 ## Kismet messages you will see in container logs
 

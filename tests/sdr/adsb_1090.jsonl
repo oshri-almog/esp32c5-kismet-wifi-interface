@@ -1,0 +1,31 @@
+# 1090 MHz ADS-B (DF17 extended squitters, CRC-valid) as the Android app's ADS-B preset sends
+# them, {"adsb": "*<hex>;"} on an rtladsb source, for tools/sdr_replay.py --source rtladsb
+# (tests/sdr_e2e.sh). Pick them with --tag.
+
+# a66ef1: identification "N123AB" (the ICAO address of the uat978 contract's first example; in
+# Kismet's ICAO database as 5130E, a Cessna 172N)
+{"type": "adsb", "tag": "a66ef1", "json": {"adsb": "*8DA66EF1203B1CB30428207C3A8A;"}}
+
+# a00002: identification "GOODYR1" (in Kismet's database as 1A, aircraft type 3, a blimp; its first
+# entry, which Kismet cfe427074's lookup never finds, an upstream bug that R1 fixed)
+{"type": "adsb", "tag": "a00002", "json": {"adsb": "*8DA00002201CF3C4652C607AC837;"}}
+
+# a0630e: identification "N124FC", emitter category A7 (rotorcraft) (in Kismet's database as
+# 124FC, a Bell UH-1H, aircraft type 6, a helicopter)
+{"type": "adsb", "tag": "a0630e", "json": {"adsb": "*8DA0630E273B1CB4183820DFE551;"}}
+
+# 4840d6: identification "KLM1023"
+{"type": "adsb", "tag": "4840d6", "json": {"adsb": "*8D4840D6202CC371C32CE0576098;"}}
+
+# 40621d: an even and an odd airborne position (type code 11), which Kismet's CPR decodes to
+# about 52.26, 3.93
+{"type": "adsb", "tag": "40621d", "json": {"adsb": "*8D40621D58C382D690C8AC2863A7;"}}
+{"type": "adsb", "tag": "40621d", "json": {"adsb": "*8D40621D58C386435CC412692AD6;"}}
+
+# heardonly: aircraft heard directly on 1090 MHz without a position, and a ground station's
+# rebroadcast (for U4b, which then sends their TIS-B/ADS-R positions): a1b2c3's DF11 all-call
+# reply (a Mode S transponder without ADS-B Out), a12345's DF17 identification, and a54321's DF18
+# with control field 2 (TIS-B, fine format): a relay on 1090 MHz, not the aircraft
+{"type": "adsb", "tag": "heardonly", "json": {"adsb": "*5DA1B2C306B148;"}}
+{"type": "adsb", "tag": "heardonly", "json": {"adsb": "*8DA12345203B1CB30428205AD44F;"}}
+{"type": "adsb", "tag": "heardonly", "json": {"adsb": "*92A54321583B1CB3042820DA7E6E;"}}

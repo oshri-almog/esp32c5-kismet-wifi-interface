@@ -5,10 +5,12 @@ and hands every captured frame to a callback. The Python remote helper (remote.p
 
 The board speaks plain lines over its native USB port (USB-Serial-JTAG, USB ID 303a:1001):
 
-    MODE WIFI|802154|BLE        which radio to listen with; another one than now reboots the board
-    CHANNELS <spec>             "6", "1,6,11", "1-11", "1-13,36,149-165"
+    MODE WIFI|802154|BLE|ITS    which radio to listen with; another one than now reboots the board
+    CHANNELS <spec>             "6", "1,6,11", "1-11", "1-13,36,149-165"; "180" or "172-184" in ITS-G5
     DWELL <ms>                  time on each channel, 20-60000
     START <unix us> <nonce>     answer with "\\n<<START>> <nonce>\\n", a PCAP global header, then records
+    START ... NGV=CAND|ALL      the same with the NGV (802.11bd) detector on, ITS-G5 only; the answer is then
+                                "\\n<<START>> <nonce> NGV=<CAND|ALL|OFF|NO>\\n" (NO: refused)
 
 It answers nothing but START; the rest shows only in its UART0 log. The whole protocol, the stream's
 layout for each radio and the reset lines are on the wiki page Firmware-Protocol:
@@ -17,7 +19,8 @@ https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/wiki/Firmware-Proto
 The stream is read by the same rule as kismet/capture_esp32c5/capture_esp32c5.c reads it (the comment
 above pcap_magic_ver there), step for step, so that both helpers make the same of the same bytes. A board
 is reported capturing only once its PCAP header has the link type of the radio asked for, as there: a
-board whose firmware lacks that radio answers START all the same. The port is taken the same way as well
+board whose firmware lacks that radio answers START all the same. The NGV detector (ngv=) is the C helper's too,
+its START word, the answer in the marker and its messages ("The NGV detector" there). The port is taken the same way as well
 (open_serial), so the two helpers keep out of each other's way, and on Linux whether another process holds
 it can be told without opening it (port_locked), as the C helper's port_locked() tells it.
 """
@@ -44,8 +47,11 @@ except ImportError:  # Windows
 ESPRESSIF_USB_JTAG = (0x303A, 0x1001)
 
 START_MARKER = b"<<START>>"
-MARKER_RE = re.compile(rb"<<START>>(?: ([0-9A-Za-z]{1,16}))?\r?\n")
-MARKER_TAIL = len(b"<<START>> " + b"x" * 16 + b"\r\n") - 1  # kept between reads, a marker may be split
+# The marker, with the NGV detector's answer after the nonce when a START asked for it (group 2)
+MARKER_RE = re.compile(rb"<<START>>(?: ([0-9A-Za-z]{1,16})(?: NGV=(OFF|CAND|ALL|NO))?)?\r?\n")
+NGV_ANSWERS = (b"OFF", b"CAND", b"ALL", b"NO")
+# kept between reads, a marker may be split
+MARKER_TAIL = len(b"<<START>> " + b"x" * 16 + b" NGV=CAND" + b"\r\n") - 1
 NONCE_BYTES = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
 PCAP_MAGIC = 0xA1B2C3D4
@@ -55,18 +61,71 @@ PCAP_REC_HDR_LEN = 16
 MAX_RECORD_LEN = 16384  # sanity bound used to detect a damaged stream
 
 LINKTYPE_IEEE802_11_RADIOTAP = 127
+LINKTYPE_USER0 = 147
 LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR = 256
 LINKTYPE_IEEE802_15_4_TAP = 283
 
-MODE_WIFI, MODE_154, MODE_BLE = "wifi", "802154", "ble"
-MODE_COMMAND = {MODE_WIFI: b"WIFI", MODE_154: b"802154", MODE_BLE: b"BLE"}
+MODE_WIFI, MODE_154, MODE_BLE, MODE_ITS = "wifi", "802154", "ble", "its"
+MODE_COMMAND = {MODE_WIFI: b"WIFI", MODE_154: b"802154", MODE_BLE: b"BLE", MODE_ITS: b"ITS"}
 # The radios' names in the statuses, as the C helper's mode_name() gives them
-RADIO_NAME = {MODE_WIFI: "wifi", MODE_154: "zigbee", MODE_BLE: "btle"}
+RADIO_NAME = {MODE_WIFI: "wifi", MODE_154: "zigbee", MODE_BLE: "btle", MODE_ITS: "its"}
+# The link type the board sends in each mode. ITS-G5 is the same radiotap header and 802.11 frame as Wi-Fi, under
+# LINKTYPE_USER0: firmware without the mode (older firmware, or a chip without the 5 GHz radio such as the ESP32-S3)
+# ignores MODE ITS and goes on with the radio it is on, Wi-Fi as a rule, whose frames would otherwise pass for
+# ITS-G5. As it is, PcapFramer refuses that stream, as it refuses a board without BTLE. The remote helper gives
+# Kismet the frames as radiotap, as mode_board_linktype() and mode_dlt() in the C helper have it.
 MODE_LINKTYPE = {
     MODE_WIFI: LINKTYPE_IEEE802_11_RADIOTAP,
     MODE_154: LINKTYPE_IEEE802_15_4_TAP,
     MODE_BLE: LINKTYPE_BLUETOOTH_LE_LL_WITH_PHDR,
+    MODE_ITS: LINKTYPE_USER0,
 }
+# What a board that answers MODE ITS in another link type lacks: firmware from before the mode ignores the word, and
+# an ESP32-S3, which has no 5 GHz radio, refuses it, and both go on with the radio they are on. Said after the lost
+# sync and in the reason the remote helper gives the source up with, in the C helper's and the Android app's words.
+NO_ITS_MODE = ("its firmware has no V2X (ITS-G5) mode: flash the current sniffer firmware, on an ESP32-C5 (an "
+               "ESP32-S3 has no 5 GHz radio)")
+
+# The NGV (802.11bd) detector, ITS-G5 only ("The NGV detector" in the C helper). ngv="on" adds NGV=CAND to START,
+# "all" NGV=ALL; "off", the default, leaves START as it always was. The board answers with the mode it took after
+# the nonce, which is judged once the stream has the ITS-G5 link type. In detector mode it sends three kinds of record,
+# each a radiotap header ending in a vendor-namespace TLV (OUI 02:E5:C5): an errored frame and a metadata-only one,
+# passed on as they are, and every 5 s its counters, which are never a packet but a status ("ngv" kind).
+NGV_MODES = ("off", "on", "all")
+NGV_START_WORD = {"on": b" NGV=CAND", "all": b" NGV=ALL"}
+NGV_STATS_LEN = 80
+NGV_STATS_EVERY_S = 60.0  # after the first of a stream, a stats status goes when it changed, at most this often
+_NGV_STATS_HEAD = bytes.fromhex("00005000" "6e000010" "4000")
+_NGV_STATS_MID = bytes.fromhex("40418080")
+_NGV_STATS_TLV = bytes.fromhex("1e003c00" "02e5c500" "03000000")
+NGV_STATS_FIELDS = ("seen", "errored", "misc", "candidates", "forwarded", "rate_limited", "ring_full", "truncated")
+
+
+def ngv_stats(record):
+    """The NGV detector's counters in a stats record (radiotap vendor type 3, 80 bytes), as a dict with its mode
+    (1 CAND, 2 ALL), uptime_ms and NGV_STATS_FIELDS; None for any other record. Matched on all its fixed bytes but the
+    frequency (10-11): no 802.11 record from the board can be one, its radiotap headers are 16 bytes long."""
+    if (len(record) != NGV_STATS_LEN or record[:10] != _NGV_STATS_HEAD or record[12:16] != _NGV_STATS_MID
+            or record[16:28] != _NGV_STATS_TLV or record[28] != 1):
+        return None
+    d = record[28:]
+    out = {"mode": d[1], "uptime_ms": struct.unpack_from("<I", d, 4)[0]}
+    out.update(zip(NGV_STATS_FIELDS, struct.unpack_from("<8I", d, 8)))
+    out.update(zip(("last_rx_state", "last_rate", "last_bb_format", "last_pkt_type"), d[40:44]))
+    out["last_sig_len"], out["last_dump_len"], out["filter"] = struct.unpack_from("<HHI", d, 44)
+    return out
+
+
+def ngv_stats_text(name, stats):
+    """The stats status, in the C helper's words"""
+    return ("%s: NGV detector %s: the board heard %d frames with errors (%d metadata only, %d at 3 Mb/s), passed on "
+            "%d, dropped %d over the rate limit and %d for a full buffer"
+            % (name, "all" if stats["mode"] == 2 else "on", stats["seen"], stats["misc"], stats["candidates"],
+               stats["forwarded"], stats["rate_limited"], stats["ring_full"]))
+
+
+# The highest channel number of any radio: ITS-G5's 184 (5920 MHz); Wi-Fi's is 177
+MAX_CHANNEL = 184
 
 MIN_DWELL_MS, MAX_DWELL_MS = 20, 60000
 
@@ -98,11 +157,16 @@ def channel_is_valid(ch, mode=MODE_WIFI):
 
     Bluetooth LE accepts only 37. Its three advertising channels are 37, 38 and 39, but the
     controller scans all of them and will not be restricted to one, so 37 stands for the set.
+
+    ITS-G5 has the 10 MHz channels at 5.9 GHz, the even numbers 172 to 184 (5860 to 5920 MHz, 5000 + 5 *
+    channel), which Wi-Fi's 173 and 177 sit between.
     """
     if mode == MODE_BLE:
         return ch == 37
     if mode == MODE_154:
         return 11 <= ch <= 26
+    if mode == MODE_ITS:
+        return 172 <= ch <= 184 and ch % 2 == 0
     return (1 <= ch <= 14
             or (36 <= ch <= 64 and (ch - 36) % 4 == 0)
             or (100 <= ch <= 144 and (ch - 100) % 4 == 0)
@@ -110,7 +174,7 @@ def channel_is_valid(ch, mode=MODE_WIFI):
 
 
 def all_channels(mode):
-    return [c for c in range(1, 178) if channel_is_valid(c, mode)]
+    return [c for c in range(1, MAX_CHANNEL + 1) if channel_is_valid(c, mode)]
 
 
 def parse_channel_spec(spec, mode=MODE_WIFI):
@@ -119,10 +183,10 @@ def parse_channel_spec(spec, mode=MODE_WIFI):
     A single number has to be a real channel; a range keeps the real channels inside it, so "36-64"
     gives 36, 40 ... 64. Duplicates are dropped so no channel gets two turns in a lap.
     """
-    what = {MODE_154: "802.15.4", MODE_BLE: "Bluetooth LE"}.get(mode, "Wi-Fi")
+    what = {MODE_154: "802.15.4", MODE_BLE: "Bluetooth LE", MODE_ITS: "ITS-G5"}.get(mode, "Wi-Fi")
     allowed = {MODE_154: "11-26",
-               MODE_BLE: "37 only: the controller scans all three advertising channels"}.get(
-                   mode, "1-14, or 36-177 in steps of 4")
+               MODE_BLE: "37 only: the controller scans all three advertising channels",
+               MODE_ITS: "172-184 in steps of 2"}.get(mode, "1-14, or 36-177 in steps of 4")
     channels = []
     for part in str(spec).split(","):
         part = part.strip()
@@ -145,7 +209,8 @@ def parse_channel_spec(spec, mode=MODE_WIFI):
             except ValueError:
                 raise ValueError("%r is not a channel number" % part)
             if not channel_is_valid(channel, mode):
-                raise ValueError("%d is not a %s channel (%s)" % (channel, what, allowed))
+                raise ValueError("%d is not %s %s channel (%s)" % (channel, "an" if what[0] in "AEIOU" else "a",
+                                                                  what, allowed))
             picked = [channel]
         for c in picked:
             if c not in channels:
@@ -186,9 +251,11 @@ class MarkerScanner:
 
     def __init__(self):
         self.buf = bytearray()
+        self.ngv_answer = None  # the NGV detector's answer in the last marker found: b"CAND" ..., None for none
 
     def feed(self, data, nonce):
-        """Returns the bytes following the marker line, or None. With a nonce only that marker is accepted."""
+        """Returns the bytes following the marker line, or None. With a nonce only that marker is accepted. A marker
+        may end with the NGV detector's answer (ngv_answer); any other word after the nonce makes it no marker."""
         self.buf += data
         pos = 0
         while True:
@@ -197,6 +264,7 @@ class MarkerScanner:
                 break
             if nonce is None or m.group(1) == nonce:
                 rest = bytes(self.buf[m.end():])
+                self.ngv_answer = m.group(2)
                 self.buf.clear()
                 return rest
             pos = m.end()
@@ -204,9 +272,37 @@ class MarkerScanner:
         return None
 
 
+def ngv_answer_at(buf, at):
+    """The NGV detector's answer at buf[at], where a marker's nonce ends: (offset after it, answer) for " NGV=" and
+    OFF, CAND, ALL or NO, (at, None) for none; (0, None) when another word is there, so no marker; (-1, None) when the
+    buffer ends while it still could be one. ngv_answer_at() in the C helper."""
+    n = len(buf)
+    if at >= n:
+        return -1, None
+    if buf[at] != 0x20:
+        return at, None
+    q = at
+    for c in b" NGV=":
+        if q >= n:
+            return -1, None
+        if buf[q] != c:
+            return 0, None
+        q += 1
+    end = q
+    while end < n and 0x41 <= buf[end] <= 0x5A:  # A-Z: the word runs to the line end
+        end += 1
+    if end >= n:
+        return (-1 if end - q <= 4 else 0), None
+    word = bytes(buf[q:end])
+    if word in NGV_ANSWERS:
+        return end, word
+    return 0, None
+
+
 def signature_at(buf, at):
-    """Does a new stream start at buf[at]: "<<START>>", optionally " " and 1 to 16 letters or digits,
-    optionally "\\r", then "\\n" and the first 8 bytes of a PCAP global header?
+    """Does a new stream start at buf[at]: "<<START>>", optionally " " and 1 to 16 letters or digits (and then
+    optionally the NGV detector's answer, " NGV=" and OFF, CAND, ALL or NO), optionally "\\r", then "\\n" and the
+    first 8 bytes of a PCAP global header?
 
     Returns 1 if it does, 0 if not, and -1 when the buffer ends while it still could.
     """
@@ -229,6 +325,12 @@ def signature_at(buf, at):
             return -1
         if count == 0:
             return 0
+        after, _ = ngv_answer_at(buf, q)
+        if after <= 0:
+            return -1 if after < 0 else 0
+        q = after
+        if q >= n:
+            return -1
     if buf[q] == 0x0D:
         q += 1
         if q >= n:
@@ -295,6 +397,7 @@ class PcapFramer:
         self.kept = 0               # the last record passed on, at the start of buf, for rule 2c
         self.right_linktype = None  # whether the last global header had the expected link type
         self.sync_lost = None       # reason, set by feed()
+        self.lost_linktype = None   # with it, the link type of a header that was not the expected one
 
     def resync(self):
         """Sync was lost: the next marker is followed by a new global header. Returns the unparsed bytes."""
@@ -303,6 +406,7 @@ class PcapFramer:
         self.need_global_hdr = True
         self.kept = 0
         self.sync_lost = None
+        self.lost_linktype = None
         return rest
 
     def feed(self, data):
@@ -321,6 +425,7 @@ class PcapFramer:
                 lost = "bad PCAP global header"
             elif self.linktype is not None and network != self.linktype:
                 self.right_linktype = False
+                self.lost_linktype = network
                 lost = "the board sends link type %d, not %d" % (network, self.linktype)
             else:
                 if self.linktype is None:
@@ -706,6 +811,45 @@ def port_holds(ser, port, mac):
 
 
 # ----------------------------------------------------------------------------------------------
+# The board's clock
+# ----------------------------------------------------------------------------------------------
+
+# START gives the board this machine's wall-clock time, and the board runs on from it by its own crystal; nothing
+# tells it the time again while it captures. A wall clock set after that (a Raspberry Pi without a real-time clock,
+# set by NTP or GPS once the helper runs) would leave every packet off by the step for as long as the link lasts. So
+# the packets follow the step instead (BoardLink._follow_clock), as in the C helper ("The board's clock" there): a
+# step moves the wall clock and not the boot clock, while slewing moves the two alike (on Linux), so their difference
+# is taken with every START, and the packets are moved by how far it has changed since, once that is more than
+# CLOCK_STEP_MIN_US. The boot clock is CLOCK_BOOTTIME where there is one (Linux), which runs on through a suspend as
+# the board's clock does, then CLOCK_MONOTONIC as the C helper has it (on macOS it runs on through sleep too), and on
+# Windows the monotonic clock.
+CLOCK_STEP_MIN_US = 10000  # a smaller change is not followed: below it the packets keep the board's own spacing
+CLOCK_READ_MAX_NS = 1000000  # a reading whose two boot clock reads are further apart is not used: held up between them
+
+# The boot clock's name, None for the monotonic clock
+BOOT_CLOCK = next((name for name in ("CLOCK_BOOTTIME", "CLOCK_MONOTONIC")
+                   if hasattr(time, name) and hasattr(time, "clock_gettime_ns")), None)
+_BOOT_CLOCK_ID = getattr(time, BOOT_CLOCK) if BOOT_CLOCK else None
+
+
+def boot_clock_ns():
+    """The boot clock, in nanoseconds"""
+    if _BOOT_CLOCK_ID is None:
+        return time.monotonic_ns()
+    return time.clock_gettime_ns(_BOOT_CLOCK_ID)
+
+
+def read_clocks(wall_ns=time.time_ns, boot_ns=boot_clock_ns):
+    """(the wall clock, the wall clock less the boot clock) in microseconds, from one reading: the wall clock between
+    two reads of the boot clock, taken against their middle. None when it cannot be read close enough together."""
+    for _ in range(3):
+        b1, w, b2 = boot_ns(), wall_ns(), boot_ns()
+        if 0 <= b2 - b1 <= CLOCK_READ_MAX_NS:
+            return w // 1000, (w - (b1 + (b2 - b1) // 2)) // 1000
+    return None
+
+
+# ----------------------------------------------------------------------------------------------
 # The link
 # ----------------------------------------------------------------------------------------------
 
@@ -714,22 +858,45 @@ class BoardLink(threading.Thread):
 
     Survives the board rebooting (which it does whenever it is asked for another radio), being
     unplugged and plugged back in, and a damaged stream. on_status(text, kind) says what it is doing, for
-    logs and for Kismet's source status; kind is "opened", "capturing", "lost" (sync), "error" or "info".
+    logs and for Kismet's source status; kind is "opened", "capturing", "lost" (sync), "error", "info", or for the
+    NGV detector "ngv" (an error, said once) and "ngv-stats".
     Each text starts with name, the source's (the port when none is given), in the C helper's words where
     it has them: "<name> capturing (<radio>)", "<name>: lost sync (<why>)", "<name>: <why>, reconnecting".
     The "capturing" status, and the capturing attribute, wait for the PCAP header after the marker to have
     the radio's link type: a board whose firmware lacks the radio answers in another one, which is lost
-    sync, said once however often it is asked again. Channel and dwell changes take effect immediately while
-    capturing and are repeated to the board after every reconnect.
+    sync, said once however often it is asked again (for ITS-G5 followed by NO_ITS_MODE, what the board lacks).
+    Channel and dwell changes take effect immediately while capturing and are repeated to the board after every
+    reconnect. A frame's time is the board's, which START sets from this machine's clock; a step of that clock while
+    the board captures moves the times from then on by as much, and is said once ("The board's clock" above).
 
     A board is known by its MAC, which it reports as its USB serial number: mac, or what the first open
     finds. A reopened port is checked to still hold that board, since boards that reboot together can
     come back with their tty names swapped, and a board that moved is found again by its MAC -- for that
     attempt only: the port it was given stays the one tried first.
+
+    ngv is the NGV detector of an ITS-G5 link, "off", "on" or "all" (NGV_MODES; ignored on another radio). With it on,
+    START asks for it, and the board's answer is judged once capturing: "<name> capturing (its, NGV detector on)"; an
+    answer without the word is firmware without the detector, and NO (or OFF) a refusal, each said once per link as an
+    "ngv" status, which is an error for Kismet. The detector's stats records are no packets: each stream's first one,
+    and then one that changed at most every NGV_STATS_EVERY_S, is an "ngv-stats" status (ngv_stats_text).
     """
 
-    def __init__(self, port, mode, channels, dwell_ms, on_packet, on_status=None, mac=None, name=None):
+    def __init__(self, port, mode, channels, dwell_ms, on_packet, on_status=None, mac=None, name=None,
+                 wall_ns=time.time_ns, boot_ns=boot_clock_ns, ngv="off"):
         super().__init__(daemon=True)
+        if ngv not in NGV_MODES:
+            raise ValueError("ngv must be off, on or all, not %r" % ngv)
+        self.ngv = ngv if mode == MODE_ITS else "off"
+        self.ngv_answer = None       # the answer in this stream's marker, b"CAND" ...; None for none
+        self.ngv_stats = None        # the last stats record's counters (ngv_stats)
+        self._ngv_stats_said = None  # (when, text) of the last stats status of this stream; None for none yet
+        self._ngv_said = set()       # the NGV errors said on this link: "oldfw", "refused"
+        self._now = time.monotonic   # the clock the stats statuses go by (the tests give their own)
+        # The clocks (the tests give their own); the wall clock less the boot clock at the last START, None when it
+        # could not be read; and how far the packet times are moved since (_follow_clock). Capture loop only.
+        self._wall_ns, self._boot_ns = wall_ns, boot_ns
+        self._start_offset_us = None
+        self._shift_us = 0
         if mode not in MODE_COMMAND:
             raise ValueError("unknown radio %r" % mode)
         self.name = name or port
@@ -746,6 +913,15 @@ class BoardLink(threading.Thread):
         self.sync_losses = 0
         self.synced = False     # our marker found: what follows is the stream we asked for
         self.capturing = False  # ... and its PCAP header had our link type
+        # The link type of the last PCAP header that was not our radio's, None once one is or after a reconnect: what
+        # a board answers in when its firmware lacks the radio (the remote helper's reason when it gives up)
+        self.answered_in = None
+        # The channels the board was last told by a write that went through, None when that is not known: before the
+        # first START on a port, after a write that failed, a lost sync (the board may have rebooted onto its own
+        # channels) or a reconnect. The remote helper does not tell an ITS-G5 board again what it was told.
+        self.told_channels = None
+        # A write failed, maybe half way through a line: the next one starts on a line of its own (_write_lines)
+        self._line_cut = False
         # The first open, for whoever has to say whether the board could be opened at all
         self.first_attempt = threading.Event()
         self.open_error = None
@@ -770,7 +946,8 @@ class BoardLink(threading.Thread):
         # Under the lock, so that a handshake going out at the same time cannot send a stale list after it
         with self._lock:
             self.channels = channels
-            self._write_locked(b"CHANNELS %s\n" % format_channel_spec(channels, self.mode).encode())
+            told = self._write_locked(b"CHANNELS %s\n" % format_channel_spec(channels, self.mode).encode())
+            self.told_channels = channels if told else None
 
     def set_dwell(self, dwell_ms):
         dwell_ms = int(dwell_ms)
@@ -784,14 +961,28 @@ class BoardLink(threading.Thread):
         self._stop_event.set()
 
     def _write_locked(self, data):
-        """Best effort: a port that is gone is noticed and reopened by the capture loop."""
+        """Best effort: a port that is gone is noticed and reopened by the capture loop. True when the write went
+        through."""
         ser = self._ser
         if ser is None:
-            return  # sent with the next START
+            return False  # sent with the next START
         try:
-            ser.write(data)
+            self._write_lines(ser, data)
         except (serial.SerialException, OSError):
-            pass
+            return False
+        return True
+
+    def _write_lines(self, ser, data):
+        """Whole command lines to the board, under the lock; raises what the write raises. A write that failed
+        (pyserial's write_timeout, say, with the board reading nothing) may have left the start of a line behind,
+        which the board would read as the start of the next one and refuse that with it, so the next write begins
+        with a line end of its own: the firmware takes an empty line for nothing. As write_lines() in the C
+        helper."""
+        if self._line_cut:
+            data = b"\n" + data
+        self._line_cut = True
+        ser.write(data)
+        self._line_cut = False
 
     # --- the capture loop ---
 
@@ -803,15 +994,22 @@ class BoardLink(threading.Thread):
         # Write errors are deliberately not caught here. A board that has just rebooted is most often
         # found by a write failing; the caller treats it as a disconnect and reopens.
         with self._lock:
-            ser.write(b"MODE %s\n" % MODE_COMMAND[self.mode])
+            self._write_lines(ser, b"MODE %s\n" % MODE_COMMAND[self.mode])
 
     def _send_start(self, ser):
         nonce = secrets.token_hex(4).encode()
         with self._lock:
             cmd = b"CHANNELS %s\n" % format_channel_spec(self.channels, self.mode).encode()
             cmd += b"DWELL %d\n" % self.dwell_ms
-            cmd += b"START %d %s\n" % (time.time_ns() // 1000, nonce)
-            ser.write(cmd)
+            # START's time and the clocks' difference _follow_clock goes by come from one reading: a step between two
+            # would pass for one after START
+            clocks = read_clocks(self._wall_ns, self._boot_ns)
+            self._start_offset_us, self._shift_us = (clocks[1] if clocks else None), 0
+            cmd += b"START %d %s%s\n" % (clocks[0] if clocks else self._wall_ns() // 1000, nonce,
+                                         NGV_START_WORD.get(self.ngv, b""))
+            self.told_channels = None
+            self._write_lines(ser, cmd)
+            self.told_channels = list(self.channels)
         return nonce
 
     def run(self):
@@ -843,6 +1041,7 @@ class BoardLink(threading.Thread):
             # nonce, and the answer to the previous one may be sitting in this very read.
             if data:
                 last_byte = time.monotonic()
+                self._follow_clock()
                 if self._consume(data, scanner, framer, nonce):
                     last_start, mode_sent = 0.0, None  # only a fresh START brings a marker with our nonce
 
@@ -938,32 +1137,102 @@ class BoardLink(threading.Thread):
                 if data is None:
                     return lost
                 self.synced = True
+                self.ngv_answer = scanner.ngv_answer
+                self._ngv_stats_said = None
             records = framer.feed(data)
             if not self.capturing and not framer.need_global_hdr:
                 # Only now, not at the marker: a board whose firmware lacks this radio answers START too,
                 # with a header in another link type, and would say "capturing" and "lost sync" in turn
                 self.capturing = True
-                self._status("%s capturing (%s)" % (self.name, RADIO_NAME[self.mode]), "capturing")
+                self.answered_in = None
+                self._capturing_status()
             for record in records:
+                if self.mode == MODE_ITS:
+                    stats = ngv_stats(record[3])
+                    if stats is not None:
+                        self._ngv_stats_status(stats)
+                        continue
                 self.packets += 1
+                if self._shift_us:  # the board's time, moved by a step of this machine's clock since START
+                    t = max(0, record[0] * 1000000 + record[1] + self._shift_us)
+                    record = (t // 1000000, t % 1000000) + tuple(record[2:])
                 self.on_packet(*record)
             if not framer.sync_lost:
                 return lost
             self.sync_losses += 1
-            self._status("%s: lost sync (%s)" % (self.name, framer.sync_lost), "lost")
+            with self._lock:
+                self.told_channels = None  # a board that restarted its stream may have rebooted
+            # In ITS-G5 mode a header in another link type is a board without the mode, and the status says so. On
+            # the other radios that is a board still on another radio as often as one whose firmware lacks this one.
+            lacks = ""
+            if framer.lost_linktype is not None:
+                self.answered_in = framer.lost_linktype
+                if self.mode == MODE_ITS:
+                    lacks = "; " + NO_ITS_MODE
+            self._status("%s: lost sync (%s)%s" % (self.name, framer.sync_lost, lacks), "lost")
             self.synced = self.capturing = False
             lost = True
             data = framer.resync()
 
+    def _capturing_status(self):
+        """"<name> capturing (<radio>)", and the NGV detector's answer judged: capturing_status() in the C helper"""
+        radio = RADIO_NAME[self.mode]
+        if self.ngv == "off":
+            self._status("%s capturing (%s)" % (self.name, radio), "capturing")
+            return
+        if self.ngv_answer in (b"CAND", b"ALL"):
+            self._status("%s capturing (%s, NGV detector %s)"
+                         % (self.name, radio, "all" if self.ngv_answer == b"ALL" else "on"), "capturing")
+            return
+        self._status("%s capturing (%s)" % (self.name, radio), "capturing")
+        if self.ngv_answer is None:
+            if "oldfw" not in self._ngv_said:
+                self._ngv_said.add("oldfw")
+                self.on_status("%s: the board's firmware has no NGV (802.11bd) detector, so ngv=%s does nothing: "
+                               "flash the current sniffer firmware" % (self.name, self.ngv), "ngv")
+        elif "refused" not in self._ngv_said:
+            # on its ITS-G5 radio, since this runs only once the stream has that link type
+            self._ngv_said.add("refused")
+            self.on_status("%s: the board refused the NGV detector (NGV=%s) although it is on its ITS-G5 radio: see its "
+                           "UART0 log, or flash the current sniffer firmware"
+                           % (self.name, "OFF" if self.ngv_answer == b"OFF" else "NO"), "ngv")
+
+    def _ngv_stats_status(self, stats):
+        """A stats record: said when it is the stream's first, or changed and NGV_STATS_EVERY_S after the last said"""
+        self.ngv_stats = stats
+        text = ngv_stats_text(self.name, stats)
+        now = self._now()
+        said = self._ngv_stats_said
+        if said is None or (text != said[1] and now - said[0] >= NGV_STATS_EVERY_S):
+            self._ngv_stats_said = (now, text)
+            self.on_status(text, "ngv-stats")
+
+    def _follow_clock(self):
+        """Before the records of each read go on: a step of this machine's clock since START, either way, moves them
+        by as much from now on, and is said once (follow_clock() in the C helper)"""
+        if self._start_offset_us is None:
+            return
+        clocks = read_clocks(self._wall_ns, self._boot_ns)
+        if clocks is None:
+            return
+        moved = clocks[1] - self._start_offset_us
+        change = moved - self._shift_us
+        if abs(change) > CLOCK_STEP_MIN_US:
+            self._shift_us = moved
+            self._status("%s: this machine's clock was set %+.3f s; the board's packet times follow it"
+                         % (self.name, change / 1e6), "info")
+
     def _disconnected(self, error, scanner, framer):
         with self._lock:
             ser, self._ser = self._ser, None
+            self.told_channels = None
         if ser is not None:
             close_serial(ser)
             self.synced = self.capturing = False
             framer.resync()  # a half received record is of no use
             scanner.buf.clear()
         framer.right_linktype = None  # what comes back may have rebooted into anything
+        self.answered_in = None
         # The first open's error is open_error, and whoever started the link may give up on it (the remote
         # helper ends that connection), so it says nothing of waiting. Later the link goes on trying, as the
         # C helper does, and says so.

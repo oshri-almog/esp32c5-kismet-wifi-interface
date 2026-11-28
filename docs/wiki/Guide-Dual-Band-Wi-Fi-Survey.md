@@ -100,12 +100,12 @@ To drop a few channels from the full list instead of writing out a new one, use 
 
 ## Step 3: Make it permanent and log it
 
-For a survey you run more than once, put the sources and the logging in `kismet_site.conf` instead of typing them. Kismet reads this file last, and its settings win. For the home-directory install it is `~/kismet-install/etc/kismet_site.conf`:
+For a survey you run more than once, put the sources and the logging in `kismet_site.conf` instead of typing them. Kismet reads this file last, and its settings win. For the home-directory install it is `~/kismet-install/etc/kismet_site.conf`. Each source carries `type=esp32c5`, which has Kismet open it without probing for its type ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)):
 
 ```ini
 # Two Wi-Fi boards, split by Kismet (step 2a). Change the MACs to your boards'.
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=wifi,name=wifi-b
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=wifi,name=wifi-b,type=esp32c5
 
 # Logs go here, wherever Kismet is started. The folder must exist.
 log_prefix=/home/pi/kismet-logs/

@@ -2,7 +2,7 @@ Short answers to the questions people ask first, with links to the pages that go
 
 ## Which boards work?
 
-Any ESP32-C5 board that you connect by its native USB port (the chip's USB-Serial-JTAG port, USB ID `303a:1001`) and that has at least 2 MB of flash. The firmware is built for the ESP32-C5 only; other ESP32 chips will not run it.
+Any ESP32-C5 board that you connect by its native USB port (the chip's USB-Serial-JTAG port, USB ID `303a:1001`) and that has at least 2 MB of flash. The firmware is built for the ESP32-C5; the same source also builds for the ESP32-S3, which has 2.4 GHz Wi-Fi and Bluetooth LE only, no 5 GHz, no 802.15.4 and no ITS-G5 ([`firmware/README.md`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/firmware/README.md)). Other ESP32 chips will not run it.
 
 The project was tested with four ESP32-C5 boards (chip revision v1.0, 8 MB flash) on a powered USB hub. Use a **powered** hub for several boards: an unpowered one browns out and produces failures that look like firmware bugs. [Hardware](Hardware) has the details.
 
@@ -16,7 +16,7 @@ One thing to know whichever way you flash: a board last used for Zigbee or Threa
 
 They do different things, and a monitor-mode Wi-Fi adapter on Linux remains Kismet's usual Wi-Fi source. What an ESP32-C5 board adds:
 
-- **More than Wi-Fi.** The same board captures 2.4 and 5 GHz Wi-Fi, IEEE 802.15.4 (Zigbee, Thread) or Bluetooth LE advertising, one at a time.
+- **More than Wi-Fi.** The same board captures 2.4 and 5 GHz Wi-Fi, IEEE 802.15.4 (Zigbee, Thread) or Bluetooth LE advertising, one at a time, and has an ITS-G5 (V2X) mode not yet shown on hardware (see below).
 - **No monitor-mode driver.** The board needs only a serial port, which is why boards plugged into a Windows PC can feed Kismet.
 - **Several small radios.** Each board is its own source, so a few boards can cover a few channels at once.
 
@@ -26,13 +26,13 @@ What it does not do: it listens on one channel at a time, its USB link carries a
 
 No. A board listens with one radio at a time. Switching radio reboots the board, which takes about 0.5 s; the helpers do it for you when a source asks for a different radio than the board is on. On the Raspberry Pi, a source that had to switch the board's radio was capturing about 1.5 s after Kismet launched it, against 1 to 1.5 s when the board was already on that radio (the helpers always set the radio and wait 0.8 s before they start). Now and then a board hangs in a switch, mostly when sources for mixed radios start together, and answers nothing until it is reset or replugged ([Troubleshooting](Troubleshooting#a-board-stops-answering-after-a-radio-switch)). [Multiple Boards](Multiple-Boards) shows how to give each radio its own board. While a source uses a board, the board's port is locked, and a second source on it fails with "already in use by another capture".
 
-To watch all three at once, use three boards. The radio is fixed per boot because switching radios at runtime left boards deaf to Wi-Fi until they were unplugged. [How It Works](How-It-Works) explains this.
+To watch all of them at once, use a board for each. The radio is fixed per boot because switching radios at runtime left boards deaf to Wi-Fi until they were unplugged. [How It Works](How-It-Works) explains this.
 
 ## How many boards can I use?
 
 Each board is a source of its own and needs a USB port; the project sets no limit. Put several boards on a **powered** hub. Boards on the same radio share Kismet's channel list: each hops the whole list from a different starting point, so they are not on the same channel at once. Kismet opens more than 16 sources in groups, 10 s apart.
 
-Tested so far: four boards attached to a Raspberry Pi 4, all four capturing at once (two on Wi-Fi, one on 802.15.4, one on BLE; the 802.15.4 source received nothing, as no Zigbee or Thread traffic was nearby): as local sources of the C helper, through four remote C helpers, through one Python remote helper process, which ran them for 10 minutes without an error, and in the Docker image. On 2026-10-02 the C helper's local sources and the one Python process ran again, with the helpers as of commit `f8e6792`: the Python run was clean, and in the first local run one board hung on its switch to BLE (see above); after a reset the repeat ran clean. Later that day both ran clean again with the current helpers, while that board kept its radio; starts that switched it to BLE together with other boards still made it drop off USB, and sometimes hang (see above). See [Multiple Boards](Multiple-Boards).
+Tested so far: four boards attached to a Raspberry Pi 4, all four capturing at once (two on Wi-Fi, one on 802.15.4, one on BLE; the 802.15.4 source received nothing, as no Zigbee or Thread traffic was nearby): as local sources of the C helper, through four remote C helpers, through one Python remote helper process, which ran them for 10 minutes without an error, and in the Docker image. On 2026-10-02 the C helper's local sources and the one Python process ran again, with the helpers as of commit `f8e6792`: the Python run was clean, and in the first local run one board hung on its switch to BLE (see above); after a reset the repeat ran clean. Later that day both ran clean again with the helpers as of `v0.1.0`, while that board kept its radio; starts that switched it to BLE together with other boards still made it drop off USB, and sometimes hang (see above). See [Multiple Boards](Multiple-Boards).
 
 ## Which Raspberry Pi do I need?
 
@@ -40,7 +40,7 @@ Tested: a Raspberry Pi 4 with 8 GB, on 64-bit Debian 13. Compiling Kismet is wha
 
 ## Does it work on Windows?
 
-The boards do; Kismet does not run on Windows. Plug the boards into the Windows PC and run the Python remote helper there. It feeds a Kismet server in WSL2, in Docker Desktop, on a Raspberry Pi or on any Linux machine. This was tested on Windows 11 with boards on COM ports, feeding Kismet in WSL2 and on a Raspberry Pi across the LAN (on 2026-10-02, with the helper as of commit `f8e6792`), and in Docker Desktop (with an earlier version). Later that day the current helper, with its changes since then, ran on Windows with a board, feeding Kismet in WSL2; it has not yet fed the Pi across the LAN.
+The boards do; Kismet does not run on Windows. Plug the boards into the Windows PC and run the Python remote helper there. It feeds a Kismet server in WSL2, in Docker Desktop, on a Raspberry Pi or on any Linux machine. This was tested on Windows 11 with boards on COM ports, feeding Kismet in WSL2 and on a Raspberry Pi across the LAN (on 2026-10-02, with the helper as of commit `f8e6792`), and in Docker Desktop (with an earlier version). Later that day the helper as of `v0.1.0`, with its changes since then, ran on Windows with a board, feeding Kismet in WSL2; it has not yet fed the Pi across the LAN.
 
 Docker Desktop cannot see USB boards by itself, so the boards cannot go into a container directly on Windows. Attaching them to WSL with usbipd might make that possible, but it has not been tried. See [Install on Windows](Install-on-Windows).
 
@@ -57,6 +57,22 @@ No. The helper needs read and write access to the board's serial port, nothing e
 Not unless you ask it to. On Wi-Fi it runs in promiscuous mode with neither a station nor an access point: no beacons, no probe requests, no association. On Bluetooth it runs a passive scan and never advertises, connects or pairs. On 802.15.4 it receives in promiscuous mode and is not a coordinator. <!-- VERIFY: whether ESP-IDF's 802.15.4 driver sends an automatic ACK for a frame that requests one while the firmware listens in promiscuous mode (firmware sets promiscuous on, coordinator off: esp32c5_sniffer.c sniffer_154_init); no test looked for ACKs on air -->
 
 The one exception is the firmware's `TXTEST` command, which sends 802.15.4 test frames so a second board can prove its receive path works. It only works in 802.15.4 mode, you have to send it to the board yourself over its serial port, and neither helper ever sends it. See [Firmware Protocol](Firmware-Protocol).
+
+In ITS-G5 mode the board only receives, and nothing in the project ever transmits at 5.9 GHz: that band is for ITS equipment, and the board is approved for none of it.
+
+## Can it receive V2X?
+
+ITS-G5, the V2X of European vehicles and roadside units (IEEE 802.11p at 5.9 GHz), in principle; it has not been shown yet. An ESP32-C5 with current firmware has an ITS-G5 mode (`esp32c5its-ttyACM0`), and Kismet built with this project's script gets a phy for it, `ITSG5`, which makes a device of each station, with its reported position, speed, station ID and messages, and adds a V2X tab with a map to the web UI. The phy and the helpers pass their tests with the fake board and with recorded captures, checked against Wireshark. But the mode turns the Wi-Fi radio to 802.11p through undocumented functions of Espressif's PHY library, and no board has received an ITS-G5 frame with it yet: there is no ITS-G5 traffic near the project's test site.
+
+It cannot receive C-V2X (LTE-V2X, 5G NR-V2X), a cellular radio, and an ESP32-S3 has no ITS-G5 at all, having no 5 GHz radio. See [ITS-G5 Capture](ITS-G5-Capture).
+
+## Does it support 802.11bd (ITS-G5 Release 2, NGV)?
+
+In part, and not yet shown on hardware. A Release 2 station must also be able to send plain 802.11p frames, and a board receives and decodes those like any others. Kismet's ITSG5 phy then marks the station as a Release 2 one, by the Duration/ID 2 such a station puts in its group-addressed 802.11p frames (IEEE 802.11-2024, clause 31.2.1): the **Rel. 2** column of the V2X tab. Release 2's own packet format, NGV, is beyond the ESP32-C5 with any firmware: its radio has no NGV receive format, and its Wi-Fi driver advertises neither LDPC decoding nor midamble (Doppler) tracking, both of which NGV needs. An experimental detector, `ngv=on` in an ITS-G5 source's definition, has the board pass on the frames it received with errors, and Kismet counts the ones that are NGV packets, for each channel, with what their NGV-SIG says, but with no sender and no contents. Whether the ESP32-C5 passes those frames on at all has not been tested. Decoding NGV would need a software-defined radio and a receiver of its own. There is no NGV traffic anywhere to try it on yet. See [ITS-G5 Capture](ITS-G5-Capture#release-2-ieee-80211bd-ngv).
+
+## What about C-V2X (LTE-V2X, 5G NR-V2X)?
+
+No. C-V2X is the 3GPP cellular family: LTE-V2X and 5G NR-V2X, which stations send to each other over the sidelink (the PC5 interface). It is not 802.11, so no 802.11 receiver can decode it, whatever its channel, and nothing in this project is meant for it. ITS-G5 Release 2 is a different thing: 802.11bd, an amendment of 802.11 (see the answer above).
 
 ## Can it capture Bluetooth LE connections?
 
@@ -76,14 +92,15 @@ The ESP32-C5 scans advertising channels 37, 38 and 39 together and does not say 
 
 Yes. [esp32c5-wireshark-sniffer](https://github.com/oshri-almog/esp32c5-wireshark-sniffer) uses the same boards and the same line protocol, and its firmware is where this project's firmware came from. A board flashed with this project's firmware should work in the Wireshark project too (same protocol; not yet tried). The other way round depends on the firmware version:
 
-| Firmware on the board | Wi-Fi | Zigbee and Thread | Bluetooth LE |
-|---|---|---|---|
-| This project's | Yes | Yes | Yes |
-| Wireshark project 1.2.0 (its browser flasher) | Yes | Yes | Yes: the helpers fill in the BLE CRC and the flags that firmware leaves clear, and say so once |
-| Wireshark project 1.1.0 | Yes | Yes | No: it ignores the switch to BLE |
-| Wireshark project 1.0.0 | Not shown: the one run was on a board that had been on 802.15.4 when it was flashed (see below) | No | No |
+| Firmware on the board | Wi-Fi | Zigbee and Thread | Bluetooth LE | ITS-G5 (V2X) |
+|---|---|---|---|---|
+| This project's, current | Yes | Yes | Yes | The mode is there; not yet shown on hardware |
+| This project's `v0.1.0` | Yes | Yes | Yes | No: it ignores the switch to ITS-G5 |
+| Wireshark project 1.2.0 (its browser flasher) | Yes | Yes | Yes: the helpers fill in the BLE CRC and the flags that firmware leaves clear, and say so once | No |
+| Wireshark project 1.1.0 | Yes | Yes | No: it ignores the switch to BLE | No |
+| Wireshark project 1.0.0 | Not shown: the one run was on a board that had been on 802.15.4 when it was flashed (see below) | No | No | No |
 
-Each row was tried on one of the test boards, flashed with that version's published image. On 1.2.0 it captured all three radios under both helpers, and every BLE packet reached Kismet repaired. On 1.1.0 a BLE source never started capturing: the board stayed on Wi-Fi, and the helpers gave up every 15 s and tried again. On 1.0.0 a Wi-Fi source said it was capturing but got no packets at all, before and after a reset. That board had been on 802.15.4 when 1.0.0 was flashed onto it, the case that leaves a board deaf to Wi-Fi ([Troubleshooting](Troubleshooting#a-board-that-ran-zigbee-captures-no-wi-fi)), and the cure, a switch to Bluetooth LE and back, does not exist on 1.0.0, so the run did not settle whether 1.0.0 captures Wi-Fi. The same board captured Wi-Fi on 1.1.0 and 1.2.0. These runs used earlier versions of the helpers. <!-- VERIFY: 1.0.0 Wi-Fi on a board flashed from Wi-Fi mode (the only run, hw2 o100, flashed it onto a board left in 802.15.4 mode by the 1.1.0 zigbee run) -->
+The ITS-G5 column and the `v0.1.0` row come from the firmware's code and from the fake board acting as firmware without the mode; no board was tried for them. Each Wireshark project row was tried on one of the test boards, flashed with that version's published image. On 1.2.0 it captured all three radios under both helpers, and every BLE packet reached Kismet repaired. On 1.1.0 a BLE source never started capturing: the board stayed on Wi-Fi, and the helpers gave up every 15 s and tried again. On 1.0.0 a Wi-Fi source said it was capturing but got no packets at all, before and after a reset. That board had been on 802.15.4 when 1.0.0 was flashed onto it, the case that leaves a board deaf to Wi-Fi ([Troubleshooting](Troubleshooting#a-board-that-ran-zigbee-captures-no-wi-fi)), and the cure, a switch to Bluetooth LE and back, does not exist on 1.0.0, so the run did not settle whether 1.0.0 captures Wi-Fi. The same board captured Wi-Fi on 1.1.0 and 1.2.0. These runs used earlier versions of the helpers. <!-- VERIFY: 1.0.0 Wi-Fi on a board flashed from Wi-Fi mode (the only run, hw2 o100, flashed it onto a board left in 802.15.4 mode by the 1.1.0 zigbee run) -->
 
 Before they were reflashed, the four test boards all ran a build with the same version and build time as 1.2.0. Two of them answered `START`; the other two streamed Wi-Fi but did not answer it within 3 s, so a helper would never have got in sync with them. The published 1.2.0 image, flashed onto a board, answered `START` at once every time, so the cause lies elsewhere and was not found. A board that behaves like that needs this project's firmware, as the last paragraph of this answer says.
 

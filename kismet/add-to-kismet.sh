@@ -18,6 +18,25 @@
 #   - registers the source type in kismet_server.cc
 #   - adds the helper to configure.ac, Makefile.in and .gitignore, next to the CatSniffer
 #     helper, whose lines serve as anchors
+#   - copies the ITS-G5 phy (phy_itsg5.h, phy_itsg5.cc and its decoder, its_decode.h and
+#     its_decode.c) and its web UI module (http_data/js/kismet.ui.itsg5.js) into the tree,
+#     the same way, registers the phy in kismet_server.cc after Kismet's last one, and adds its
+#     two objects to Makefile.in, after that phy's. A board in its "its" mode hears V2X
+#     (IEEE 802.11p at 5.9 GHz: CAM, DENM, SPATEM, MAPEM...), which reaches Kismet as 802.11
+#     radiotap; dot11 makes a bare "Wi-Fi Client" of each station, and this phy decodes the
+#     GeoNetworking and CAM/DENM content into a V2X device of its own (phy_itsg5.h says more)
+#   - copies the ADS-B phy's extension (phy_adsb_ext.h, phy_adsb_ext.cc, adsb_ext_records.h) and
+#     its web UI module (http_data/js/kismet.ui.adsb_ext.js), adds its object to Makefile.in and
+#     hooks it into phy_adsb: an include and a member in phy_adsb.h, its construction in
+#     phy_adsb.cc. It turns JSON records of aircraft heard other ways than 1090 MHz ("uat978",
+#     UAT 978 MHz from the Android app, so far) into the same ADS-B devices, and tags each device
+#     with the links it was heard on. It also fixes phy_adsb's parsed-JSON path, which refused an
+#     ICAO address given as a string and threw on one given as a number (an upstream bug; skipped,
+#     with a note, where that code has changed)
+#   - copies the RADIOSONDE phy (phy_radiosonde.h, phy_radiosonde.cc, radiosonde_records.h) and
+#     its web UI module (http_data/js/kismet.ui.radiosonde.js), registers the phy after the ITS-G5
+#     one and adds its object to Makefile.in: a device for each radiosonde whose "RADIOSONDE" JSON
+#     records the Android app sends over an rtl433 source
 #   - regenerates configure, when configure.ac has changed since it was made
 #   - fixes seven bugs in Kismet's capture framework that every capture helper has. They are
 #     upstream bug fixes, not part of the esp32c5 source, and each goes to Kismet as a change
@@ -96,6 +115,11 @@ copy_if_changed datasource_esp32c5.h
 mkdir -p "$KISMET/capture_esp32c5"
 copy_if_changed capture_esp32c5/capture_esp32c5.c
 copy_if_changed capture_esp32c5/Makefile.in
+copy_if_changed its_decode.h
+copy_if_changed its_decode.c
+copy_if_changed phy_itsg5.h
+copy_if_changed phy_itsg5.cc
+copy_if_changed http_data/js/kismet.ui.itsg5.js
 
 python3 - "$KISMET" <<'EOF'
 import re
@@ -211,6 +235,23 @@ edit(".gitignore", after_line(
     "capture_catsniffer_zigbee/kismet_cap_catsniffer_zigbee",
     "capture_esp32c5/kismet_cap_esp32c5\n",
     "capture_esp32c5/kismet_cap_esp32c5"))
+
+# The ITS-G5 phy goes in after Kismet's last phy, the radiation one: its dissector runs after
+# dot11's whatever the order, by its priority, but a new phy id at the end keeps the ids of
+# Kismet's own phys what they were. Its two objects join the kismet binary's list, which goes on
+# after that line (a C object: the decoder is C99, like mpack.c in that list).
+edit("kismet_server.cc", after_line(
+    '#include "phy_radiation.h"',
+    '#include "phy_itsg5.h"\n',
+    '"phy_itsg5.h"'))
+edit("kismet_server.cc", after_line(
+    "new kis_radiation_phy()",
+    "    devicetracker->register_phy_handler(dynamic_cast<kis_phy_handler *>(new kis_itsg5_phy()));\n",
+    "new kis_itsg5_phy()"))
+edit("Makefile.in", after_line(
+    "phy_80211_ssidtracker.cc.o phy_radiation.cc.o \\",
+    "\tits_decode.c.o phy_itsg5.cc.o \\\n",
+    "phy_itsg5.cc.o"))
 
 
 # Upstream fix: cf_commit_packet leaks the cf_frame_metadata of every frame sent. Only the
@@ -913,6 +954,177 @@ def host_with_port(texts):
 
 edit_files(["capture_framework.c", "capture_framework.h"], host_with_port)
 EOF
+
+# ---- phy_adsb extension (begin) ----
+# The ADS-B phy's extension (phy_adsb_ext.h says what it is and why it is not a phy of its own):
+# its files, its object in the kismet binary's list (after the ITS-G5 phy's), and three hooks in
+# phy_adsb, which owns it: phy_adsb_ext.h included by phy_adsb.h, a friend and a member there,
+# and the member made in phy_adsb's constructor, once the ICAO database is. The extension's own
+# packet chain handler does the rest; phy_adsb's handler is not touched. phy_adsb.h is included
+# by phy_adsb.cc, kismet_server.cc and datasource_rtladsb.cc, which make recompiles.
+copy_if_changed adsb_ext_records.h
+copy_if_changed phy_adsb_ext.h
+copy_if_changed phy_adsb_ext.cc
+copy_if_changed http_data/js/kismet.ui.adsb_ext.js
+
+python3 - "$KISMET" <<'ADSB_EXT_EOF'
+import sys
+
+tree = sys.argv[1]
+
+
+def edit(name, change):
+    path = "%s/%s" % (tree, name)
+    with open(path) as f:
+        text = f.read()
+    new = change(text)
+    if new != text:
+        with open(path, "w") as f:
+            f.write(new)
+        print("  edited %s" % name)
+
+
+def after_line(anchor, addition, marker):
+    """Inserts addition after the (whole) line containing anchor, unless marker is already there."""
+    def change(text):
+        if marker in text:
+            return text
+        at = text.find(anchor)
+        if at < 0:
+            sys.exit("anchor not found, Kismet has changed: %r" % anchor)
+        end = text.index("\n", at) + 1
+        return text[:end] + addition + text[end:]
+    return change
+
+
+edit("phy_adsb.h", after_line(
+    '#include "trackedelement.h"',
+    '#include "phy_adsb_ext.h"\n',
+    '"phy_adsb_ext.h"'))
+edit("phy_adsb.h", after_line(
+    "    static int packet_handler(CHAINCALL_PARMS);",
+    "\n"
+    "    // Aircraft heard other ways than 1090 MHz (phy_adsb_ext.h)\n"
+    "    friend class kis_adsb_ext;\n"
+    "    std::shared_ptr<kis_adsb_ext> ext;\n",
+    "std::shared_ptr<kis_adsb_ext> ext;"))
+edit("phy_adsb.cc", after_line(
+    "    icaodb = std::make_shared<kis_adsb_icao>();",
+    "    ext = std::make_shared<kis_adsb_ext>(this);\n",
+    "std::make_shared<kis_adsb_ext>(this)"))
+edit("Makefile.in", after_line(
+    "\tits_decode.c.o phy_itsg5.cc.o \\",
+    "\tphy_adsb_ext.cc.o \\\n",
+    "phy_adsb_ext.cc.o"))
+
+
+# Upstream fix: phy_adsb's parsed-JSON path (json_to_rtl, for "RTLadsb" and "adsb" records with an
+# "icao" field) refused an ICAO address given as a string, the form Kismet's own rtladsb helper
+# sends ('icao': msg.hex()), and took one given as a number only as far as the device: add_adsb()
+# then threw type_error.302 in set_icao(), leaving an "ADSB Airplane" with no record. Either form
+# is taken now, and written back as the string the raw message path makes of an address, which
+# the rest of that path reads. Skipped when it is there, and with a note when the code changed.
+ICAO_OLD = """    auto icao_j = json["icao"];
+    if (icao_j.is_number()) {
+        rtlmac = icao_to_mac(icao_j.get<uint32_t>());
+    } else {
+        return false;
+    }
+"""
+ICAO_NEW = """    // The ICAO address, as a number or as a string of hex digits ("4840d6", the form Kismet's own
+    // rtladsb helper sends): a string was refused here, and a number made the device and then threw
+    // in add_adsb(), whose set_icao() and lookup_icao() take a string. Either is written back as the
+    // string the raw message path makes of an address (lowercase hex, no leading zeros), which the
+    // rest of this function and add_adsb() read.
+    auto icao_j = json["icao"];
+    uint32_t icao_n = 0;
+    if (icao_j.is_number_integer()) {
+        auto v = icao_j.get<int64_t>();
+        if (v < 0 || v > 0xFFFFFF)
+            return false;
+        icao_n = (uint32_t) v;
+    } else if (icao_j.is_string()) {
+        const auto s = icao_j.get<std::string>();
+        if (s.empty() || s.length() > 6 ||
+                s.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+            return false;
+        icao_n = (uint32_t) std::stoul(s, nullptr, 16);
+    } else {
+        return false;
+    }
+    json["icao"] = fmt::format("{:x}", icao_n);
+    rtlmac = icao_to_mac(icao_n);
+"""
+
+
+def json_icao(text):
+    if "uint32_t icao_n = 0;" in text:
+        return text  # fixed already, here
+    if text.count(ICAO_OLD) != 1:
+        print("  phy_adsb.cc: json_to_rtl's ICAO address code has changed, its fix not applied")
+        return text
+    return text.replace(ICAO_OLD, ICAO_NEW)
+
+
+edit("phy_adsb.cc", json_icao)
+ADSB_EXT_EOF
+# ---- phy_adsb extension (end) ----
+
+# ---- RADIOSONDE phy (begin) ----
+# The RADIOSONDE phy (phy_radiosonde.h says what it does): its files, its object in the kismet
+# binary's list (after the ITS-G5 phy's line), and its registration in kismet_server.cc, right
+# after the ITS-G5 phy, which this script puts after Kismet's last phy: a new phy id at the end
+# keeps the ids of Kismet's own phys what they were. Only kismet_server.cc includes
+# phy_radiosonde.h, so make recompiles it and phy_radiosonde.cc, and links kismet.
+copy_if_changed radiosonde_records.h
+copy_if_changed phy_radiosonde.h
+copy_if_changed phy_radiosonde.cc
+copy_if_changed http_data/js/kismet.ui.radiosonde.js
+
+python3 - "$KISMET" <<'RADIOSONDE_EOF'
+import sys
+
+tree = sys.argv[1]
+
+
+def edit(name, change):
+    path = "%s/%s" % (tree, name)
+    with open(path) as f:
+        text = f.read()
+    new = change(text)
+    if new != text:
+        with open(path, "w") as f:
+            f.write(new)
+        print("  edited %s" % name)
+
+
+def after_line(anchor, addition, marker):
+    """Inserts addition after the (whole) line containing anchor, unless marker is already there."""
+    def change(text):
+        if marker in text:
+            return text
+        at = text.find(anchor)
+        if at < 0:
+            sys.exit("anchor not found, Kismet has changed: %r" % anchor)
+        end = text.index("\n", at) + 1
+        return text[:end] + addition + text[end:]
+    return change
+
+
+edit("kismet_server.cc", after_line(
+    '#include "phy_itsg5.h"',
+    '#include "phy_radiosonde.h"\n',
+    '"phy_radiosonde.h"'))
+edit("kismet_server.cc", after_line(
+    "new kis_itsg5_phy()",
+    "    devicetracker->register_phy_handler(dynamic_cast<kis_phy_handler *>(new kis_radiosonde_phy()));\n",
+    "new kis_radiosonde_phy()"))
+edit("Makefile.in", after_line(
+    "\tits_decode.c.o phy_itsg5.cc.o \\",
+    "\tphy_radiosonde.cc.o \\\n",
+    "phy_radiosonde.cc.o"))
+RADIOSONDE_EOF
+# ---- RADIOSONDE phy (end) ----
 
 # configure.ac pulls pkg-config's macros and its own m4/ in through aclocal, so
 # autoconf on its own fails with "possibly undefined macro: AC_DEFINE". Only when configure.ac

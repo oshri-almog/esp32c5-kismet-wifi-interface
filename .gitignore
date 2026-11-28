@@ -1,5 +1,8 @@
-# ESP-IDF build output and generated config
+# ESP-IDF build output and generated config (build_c5 and build_s3 are the per-chip builds
+# the Android app's bundle-firmware.sh and the CI take the firmware from)
 firmware/build/
+firmware/build_c5/
+firmware/build_s3/
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/managed_components/
@@ -11,8 +14,29 @@ firmware/dependencies.lock
 *.kismet
 *.kismet-journal
 
+# The test-signal generators in tools/rf-testgen write their IQ files (GBs) to a folder outside the
+# repository given with --out; these lines are only a backstop. The small fixtures in
+# tools/rf-testgen/vectors/ are tracked, pcaps included.
+tools/rf-testgen/**/out/
+tools/rf-testgen/**/work/
+tools/rf-testgen/**/*.cs8
+tools/rf-testgen/**/*.c16
+tools/rf-testgen/**/*.cu8
+tools/rf-testgen/**/*.cf32
+tools/rf-testgen/ngv/tests/results*.json
+!tools/rf-testgen/vectors/**/*.pcap
+
 # docker compose settings, which can hold the Kismet login or an API key
 .env
+
+# Android app: Gradle's state, the fetched native sources and their build, the bundled firmware
+android/.gradle/
+android/local.properties
+android/native/third_party/
+android/native/out/
+android/app/firmware-assets/
+android/dist/
+*.apk
 
 # Python
 __pycache__/

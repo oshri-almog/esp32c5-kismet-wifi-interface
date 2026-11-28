@@ -10,7 +10,7 @@ This page covers running several ESP32-C5 boards on one machine. It explains how
   - **All four boards ran as Kismet sources at once**, two Wi-Fi, one Zigbee and one BTLE: for 60 s each through the C helper started by Kismet, through one Python remote helper process with four sources, and through four C remote helpers, and for 10 minutes through one Python remote helper process. All sources kept running without errors, except in some runs through the C helper, as local sources and as remote helpers, where the BTLE board hung on its switch from Wi-Fi to BLE at the start (see [Troubleshooting](Troubleshooting#a-board-stops-answering-after-a-radio-switch)).
   - In Docker on the Pi, the image's `kismet` service ran all four boards, first found by themselves and then named in `KISMET_SOURCES` by their `/dev/serial/by-id` links, with the three radios mixed.
 - **Windows 11** with two boards on a powered hub (COM30 and COM32), both given to one Python remote helper. COM32 captured throughout; COM30 was stuck in Windows error 31 for most of the run (see [Troubleshooting](Troubleshooting)).
-- The runs with all four boards on 2026-10-02 first used the helpers as of commit `f8e6792` and this project's firmware (image 01a50bd6): the four sources at once through the C helper started by Kismet and through one Python remote helper process, and the four Wi-Fi boards. Later that day the current helpers, with their changes since then (to redirects, proxies, the websocket's `Host` header and some messages), ran with these boards, and a Zigbee source received 200 of 200 test frames from another board through each helper. Then the four sources at once ran again with the current helpers, through the C helper started by Kismet and through one Python remote helper process, without an error while the BTLE board kept its radio. Starts that also switched the BTLE board to BLE still made it drop off USB, and sometimes hang ([Troubleshooting](Troubleshooting#a-board-stops-answering-after-a-radio-switch)).
+- The runs with all four boards on 2026-10-02 first used the helpers as of commit `f8e6792` and this project's firmware (image 01a50bd6): the four sources at once through the C helper started by Kismet and through one Python remote helper process, and the four Wi-Fi boards. Later that day the helpers as of `v0.1.0`, with their changes since then (to redirects, proxies, the websocket's `Host` header and some messages), ran with these boards, and a Zigbee source received 200 of 200 test frames from another board through each helper. Then the four sources at once ran again with those helpers, through the C helper started by Kismet and through one Python remote helper process, without an error while the BTLE board kept its radio. Starts that also switched the BTLE board to BLE still made it drop off USB, and sometimes hang ([Troubleshooting](Troubleshooting#a-board-stops-answering-after-a-radio-switch)).
 
 ## Naming the boards
 
@@ -21,12 +21,13 @@ A source definition names the radio and the port. The word between `esp32c5` and
 | `esp32c5-ttyACM0` | `esp32c5-COM14` | Wi-Fi |
 | `esp32c5zigbee-ttyACM1` | `esp32c5zigbee-COM15` | 802.15.4 (Zigbee, Thread) |
 | `esp32c5btle-ttyACM2` | `esp32c5btle-COM16` | Bluetooth LE |
+| `esp32c5its-ttyACM3` | `esp32c5its-COM17` | ITS-G5 / V2X (ESP32-C5 only) |
 
 Add `name=` to give a source a readable name in Kismet, such as `esp32c5-ttyACM0:name=wifi-a`. [Source Definitions](Source-Definitions) has every form.
 
 ### Listing the boards
 
-On Linux, the C helper lists every board it can see, three times, once per radio:
+On Linux, the C helper lists every board it can see, four times, once per radio:
 
 ```bash
 kismet_cap_esp32c5 --list 2>&1
@@ -37,14 +38,15 @@ esp32c5 supported data sources:
     esp32c5-ttyACM0:mode=wifi (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5zigbee-ttyACM0:mode=zigbee (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5btle-ttyACM0:mode=btle (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
+    esp32c5its-ttyACM0:mode=its (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
 ```
 
 - The list goes to standard error and the helper exits with status 2. Both are normal for Kismet's capture helpers, hence the `2>&1`.
-- The three lines are alternatives, not three sources to run together.
-- A board that a source is using right now is left out, all three lines. The helper checks the port's lock without opening it.
+- The four lines are alternatives, not four sources to run together.
+- A board that a source is using right now is left out, all four lines. The helper checks the port's lock without opening it.
 - `kismet_cap_esp32c5` is installed next to `kismet`, for example in `~/kismet-install/bin`. If that folder is not on your `PATH`, run it as `~/kismet-install/bin/kismet_cap_esp32c5 --list 2>&1`.
 
-The Python remote helper lists each port with its MAC and the three `--source` names. It uses pyserial's port list rather than Linux sysfs, so it works on Windows too. Run it from the project folder, with its requirements installed ([Remote Capture](Remote-Capture)). On Windows:
+The Python remote helper lists each port with its MAC and the four `--source` names. It uses pyserial's port list rather than Linux sysfs, so it works on Windows too. Run it from the project folder, with its requirements installed ([Remote Capture](Remote-Capture)). On Windows:
 
 ```powershell
 python -m esp32c5_kismet.remote --list
@@ -56,7 +58,7 @@ On Linux, run it with the Python of the virtual environment that holds its requi
 .venv/bin/python -m esp32c5_kismet.remote --list
 ```
 
-On Windows each board shows as a line such as `COM14  F0:F5:BD:01:02:03`, followed by `--source esp32c5-COM14` and the other two names; on Linux as `/dev/ttyACM0  F0:F5:BD:01:02:03`, followed by `--source esp32c5-ttyACM0` and the other two. The MACs on this page are examples. On Linux it also leaves out a board that another capture is using, and says so after the list, for example `Left out, in use by another capture: /dev/ttyACM0`; on Windows it lists every board. It has been run on Windows and Linux; macOS and the BSDs are untested.
+On Windows each board shows as a line such as `COM14  F0:F5:BD:01:02:03`, followed by `--source esp32c5-COM14` and the other three names; on Linux as `/dev/ttyACM0  F0:F5:BD:01:02:03`, followed by `--source esp32c5-ttyACM0` and the other three. The MACs on this page are examples. On Linux it also leaves out a board that another capture is using, and says so after the list, for example `Left out, in use by another capture: /dev/ttyACM0`; on Windows it lists every board. It has been run on Windows and Linux; macOS and the BSDs are untested.
 
 **Other ESP32 boards show up too.** Boards are found by their USB ID, 303a:1001, and every Espressif chip on its native USB port has that ID: ESP32-C3, C6, H2, S3, P4 and others. A listed board need not be an ESP32-C5 sniffer. With other ESP32 boards plugged in, always name the port.
 
@@ -85,12 +87,12 @@ ls -l /dev/serial/by-id/
 Use the link with `device=` and set the radio with `mode=`:
 
 ```ini
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a,type=esp32c5
 ```
 
-The colons in the path are fine: Kismet splits a definition at its first colon only. The test Pi ran its sources this way.
+The colons in the path are fine: Kismet splits a definition at its first colon only. `type=esp32c5` has Kismet open the source without probing for its type, which now and then crashes this Kismet version as it starts ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). The test Pi ran its sources this way, without `type=esp32c5`.
 
-The project's Docker container makes the same `/dev/serial/by-id` links as the host, so use them in `KISMET_SOURCES` there too, for example `esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee` ([Docker Reference](Docker-Reference)). The test Pi ran four sources in the container this way.
+The project's Docker container makes the same `/dev/serial/by-id` links as the host, so use them in `KISMET_SOURCES` there too, for example `esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee,type=esp32c5` ([Docker Reference](Docker-Reference)). The test Pi ran four sources in the container this way, then without `type=esp32c5`.
 
 ### On Windows: COM numbers
 
@@ -120,12 +122,12 @@ A board that stays away for good:
 Kismet knows a source by its UUID. The helpers build it from the board's MAC and the radio:
 
 ```text
-E5C5000M-0000-0000-0000-<MAC without colons>        M = 1 Wi-Fi, 2 Zigbee, 3 BTLE
+E5C5000M-0000-0000-0000-<MAC without colons>        M = 1 Wi-Fi, 2 Zigbee, 3 BTLE, 4 ITS-G5
 ```
 
 A board with the MAC F0:F5:BD:01:02:03 is `E5C50001-0000-0000-0000-F0F5BD010203` on Wi-Fi and `E5C50003-0000-0000-0000-F0F5BD010203` on BTLE. So:
 
-- **One board has three UUIDs**, one per radio.
+- **One board has four UUIDs**, one per radio.
 - **The UUID does not depend on the port name.** The same board on the same radio is the same source in Kismet, on `ttyACM0` or `ttyACM3`, and through a by-id link.
 - **Both helpers give the same UUID** for the same board and radio.
 - Kismet matches remote sources **by UUID only**, and never removes a source it has seen. A stable UUID is what keeps a reconnecting board from turning into a second source.
@@ -160,10 +162,10 @@ What the exclusive mode does not give is a view of the other side's locks; only 
 Use one board for each radio you want at the same time. For the four-board layout, two Wi-Fi boards, one Zigbee and one BTLE, add this to `kismet_site.conf` and change the MACs to your boards':
 
 ```ini
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=wifi,name=wifi-b
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:05-if00,mode=zigbee,name=zigbee
-source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:06-if00,mode=btle,name=btle
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:04-if00,mode=wifi,name=wifi-b,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:05-if00,mode=zigbee,name=zigbee,type=esp32c5
+source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:06-if00,mode=btle,name=btle,type=esp32c5
 ```
 
 - Several `source=` lines in `kismet_site.conf` all count. Together they replace any `source=` lines in Kismet's own config files, which have none.
@@ -180,7 +182,7 @@ python -m esp32c5_kismet.remote --connect 192.168.1.50:2501 --source esp32c5-COM
 
 This assumes the API key is in `KISMET_CAP_APIKEY`; see [Remote Capture](Remote-Capture).
 
-In the Docker image, the `kismet` role adds one source per board it finds, each in the radio `ESP32C5_MODE` names (Wi-Fi unless set). For a mix, list the sources in `KISMET_SOURCES`, separated by spaces, for example `esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee esp32c5-ttyACM2:mode=btle`, or with the by-id links as above. A definition in that list cannot contain a space. See [Docker Reference](Docker-Reference).
+In the Docker image, the `kismet` role adds one source per board it finds, each in the radio `ESP32C5_MODE` names (Wi-Fi unless set; `zigbee`, `btle` or `its` for the others). For a mix, list the sources in `KISMET_SOURCES`, separated by spaces, for example `esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee esp32c5-ttyACM2:mode=btle`, or with the by-id links as above. A definition in that list cannot contain a space. See [Docker Reference](Docker-Reference).
 
 ## Sharing out the Wi-Fi channels
 
@@ -197,6 +199,8 @@ The details and the exact lines are on [Channel Control](Channel-Control). What 
 > **Note:** Mixing locked and hopping boards on the same radio may undo the lock. When a hopping board opens after a locked one, Kismet's split may send the locked board a hop list too. This was read from Kismet's code, not seen in a test. [Channel Control](Channel-Control) has the details and a workaround.
 
 The same choices apply to several Zigbee boards: let Kismet split channels 11–26, or lock each board on a channel of interest.
+
+ITS-G5 boards are another matter: an ITS-G5 source offers Kismet one channel, 180 unless its `channel=` names another, so Kismet does not split them. To cover more than the control channel, give each board its own, for example `esp32c5its-ttyACM0` on 180 and `esp32c5its-ttyACM1:channel=176` ([Channel Control](Channel-Control#its-g5-one-channel-by-default)). None of this has run on boards yet.
 
 Several BTLE boards in one place add little. They all listen on the same advertising channels. Kismet treats the second board's copy of an advertisement as a duplicate of the first board's, and a duplicate BTLE packet does not update the device ([Bluetooth LE Capture](Bluetooth-LE-Capture)). A second BTLE board is worth more somewhere else.
 

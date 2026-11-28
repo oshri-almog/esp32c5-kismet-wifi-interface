@@ -32,10 +32,10 @@ To start Kismet with one Wi-Fi source, run this and change `ttyACM0` to your boa
 kismet -c esp32c5-ttyACM0
 ```
 
-To keep the source across restarts, put it in `kismet_site.conf` instead (see [Kismet Configuration](Kismet-Configuration)):
+To keep the source across restarts, put it in `kismet_site.conf` instead (see [Kismet Configuration](Kismet-Configuration)), with `type=esp32c5`, which has Kismet open it without probing for its type ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)):
 
 ```ini
-source=esp32c5-ttyACM0:name=wifi-a
+source=esp32c5-ttyACM0:name=wifi-a,type=esp32c5
 ```
 
 A board remembers the radio it last used. If it was last on Zigbee or BLE, opening a Wi-Fi source reboots it into Wi-Fi first. In the test runs a source was capturing about 1.5 s after Kismet launched it when the board had to switch, and 1 to 1.5 s when it was already on Wi-Fi: the helper always sends the board its radio first and waits 0.8 s before it starts the capture.
@@ -92,7 +92,7 @@ Every Wi-Fi frame arrives with a 16-byte radiotap header:
 
 The radiotap header does **not** carry the data rate or MCS, the channel width, HT/VHT/HE details, a TSFT timestamp or an antenna number.
 
-The board stamps each frame in microseconds when it reaches the firmware, which is close to, but not exactly, the time it was on the air. The helper sets the board's clock to wall-clock time when the capture starts. For a remote source, Kismet replaces the time with its own arrival time unless the source has `timestamp=false` (see [Remote Capture](Remote-Capture)).
+The board stamps each frame in microseconds when it reaches the firmware, which is close to, but not exactly, the time it was on the air. The helper sets the board's clock to wall-clock time when the capture starts, and moves the packet times by any step of that clock since ([How It Works](How-It-Works#the-boards-clock)). For a remote source, Kismet replaces the time with its own arrival time unless the source has `timestamp=false` (see [Remote Capture](Remote-Capture)).
 
 ## Frame types
 

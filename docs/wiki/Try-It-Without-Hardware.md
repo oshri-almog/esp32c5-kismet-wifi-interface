@@ -11,12 +11,13 @@ What the fake board sends depends on its radio and on the channel Kismet has tun
 | Wi-Fi (`wifi`, the default) | Beacons from three access points: `ESP32C5-FAKE-24` on 2.4 GHz, `ESP32C5-FAKE-5LOW` and `ESP32C5-FAKE-5HIGH` on 5 GHz | 6, 36 and 149 |
 | Zigbee and Thread (`zigbee`) | Data frames from two 802.15.4 nodes | 15 and 25 |
 | Bluetooth LE (`btle`) | Advertisements from a device named `ESP32C5-FAKE` | all the time (the radio scans 37 to 39 together) |
+| ITS-G5 / V2X (`its`) | CAMs and DENMs from two vehicles, one of them signing its CAMs as an 802.11bd (Release 2) station, and frames that are no GeoNetworking from a third station; another vehicle on 176. With `ESP32C5_NGV=on`, also what an ESP32-C5 would make of 802.11bd (NGV) packets. Needs an image built from the current files: the `v0.1.0` images have no ITS-G5 | 180, and 176 |
 
 Like a real board, the fake board runs one radio at a time and reboots when asked for another one.
 
 The demo needs no USB device, so it runs where real boards cannot reach a container, such as Docker Desktop on Windows. It does not look for boards plugged into the host either, so it will not open a real board by accident: on a Raspberry Pi with four boards plugged in, the demo came up with its one fake source and nothing else.
 
-It has been tested with all three radios on Docker Desktop on Windows 11 (amd64), with a local build and with the published `v0.1.0` image, and on Linux for amd64 and arm64 by the project's CI, which runs the smoke test on every change to the image. On the Raspberry Pi 4 (arm64) it ran with Wi-Fi, with an image from before the last two rounds of changes. Docker Desktop on macOS has not been tried.
+It has been tested with Wi-Fi, 802.15.4 and BLE on Docker Desktop on Windows 11 (amd64), with a local build and with the published `v0.1.0` image, and on Linux for amd64 and arm64 by the project's CI, which runs the smoke test on every change to the image. On the Raspberry Pi 4 (arm64) it ran with Wi-Fi, with an image from before the last two rounds of changes. Docker Desktop on macOS has not been tried. ITS-G5 has been tried in a demo image built from the current files on Docker Desktop (amd64), by the smoke test.
 
 ## Get the demo image
 
@@ -120,7 +121,7 @@ If `docker volume ls -f dangling=true` still lists those names after `rm`, remov
 
 ## Switch the demo radio
 
-The `ESP32C5_DEMO` variable picks the fake board's radio: `wifi` (the default), `zigbee` or `btle`. The container reads it at start, so stop the demo and start it again with the new value.
+The `ESP32C5_DEMO` variable picks the fake board's radio: `wifi` (the default), `zigbee`, `btle` or, in an image built from the current files, `its`. The container reads it at start, so stop the demo and start it again with the new value.
 
 With `docker run`, add `-e ESP32C5_DEMO=zigbee`:
 
@@ -147,7 +148,24 @@ $env:ESP32C5_DEMO = "btle"
 docker compose --profile demo up demo
 ```
 
-The setting lasts until you close this PowerShell window; `Remove-Item Env:ESP32C5_DEMO` goes back to Wi-Fi. Or put `ESP32C5_DEMO=btle` in `.env`, which works with or without `sudo`. `802154` works as well as `zigbee`, and `ble` as well as `btle`.
+The setting lasts until you close this PowerShell window; `Remove-Item Env:ESP32C5_DEMO` goes back to Wi-Fi. Or put `ESP32C5_DEMO=btle` in `.env`, which works with or without `sudo`. `802154` works as well as `zigbee`, `ble` as well as `btle`, and `v2x`, `itsg5` and `80211p` as well as `its`.
+
+For ITS-G5, build the demo image first, because the published `v0.1.0` one has no ITS-G5, and run your build:
+
+```bash
+docker build -f docker/Dockerfile --target demo -t esp32c5-kismet:demo .
+docker run --rm --name esp32c5-demo -p 127.0.0.1:2501:2501 -e KISMET_USER=demo -e KISMET_PASSWORD=demo -e ESP32C5_DEMO=its esp32c5-kismet:demo
+```
+
+The first build compiles Kismet and takes a long while ([Docker Reference](Docker-Reference#build-times-and-sizes)).
+
+To see the experimental 802.11bd (NGV) detector as well, add `-e ESP32C5_NGV=on` to the ITS-G5 demo, in the same image:
+
+```bash
+docker run --rm --name esp32c5-demo -p 127.0.0.1:2501:2501 -e KISMET_USER=demo -e KISMET_PASSWORD=demo -e ESP32C5_DEMO=its -e ESP32C5_NGV=on esp32c5-kismet:demo
+```
+
+With compose, put `ESP32C5_DEMO=its` and `ESP32C5_NGV=on` in `.env`, or in front of the command as above. The fake board then also sends what an ESP32-C5 would pass on of 802.11bd (NGV) packets, made from the test vectors of the project's own NGV generator, and frames with errors that are none. There is no NGV traffic on the air to receive yet; see [ITS-G5 Capture](ITS-G5-Capture#trying-the-detector).
 
 ## What you should see
 
@@ -160,10 +178,11 @@ The setting lasts until you close this PowerShell window; `Remove-Item Env:ESP32
 
    followed by Kismet's own start-up messages. Among them, three lines that look alarming are normal: `ERROR: Tried to re-register duplicate alert FLIPPERZERO` appears at every start of this Kismet version, `ROOTUSER` warns that Kismet runs as root (it does, inside the container), and `LOGDISABLED` appears under compose, which turns logging off.
 
-2. **Data Sources** (in the web UI's menu) lists one source, `demo`, of type `esp32c5`, running. Its hardware reads `ESP32-C5`: a fake board has no MAC to show. That is what Kismet reports through its REST API; the web UI itself has not been looked at in a browser in the tests.
+2. **Data Sources** (in the web UI's menu) lists one source, `demo`, of type `esp32c5`, running. Its hardware reads `ESP32-C5`: a fake board has no MAC to show. That is what Kismet reports through its REST API, which the tests checked; of the web UI, only the V2X tab and the V2X device details were looked at, in headless Edge (row `its` below).
    - Wi-Fi: Kismet hops 42 channels at 5 hops a second, so one pass takes about 8.4 s. The source's channel field keeps showing `6` while it hops: Kismet shows a hopping source's start channel. Each packet's channel is the real one.
    - Zigbee: 16 channels, 11 to 26, starting on 15.
    - BLE: channel 37 only, which stands for all three advertising channels.
+   - ITS-G5: channel 180 only, the control channel. Kismet shows the source as hopping, over that one channel, and the board stays on 180.
 
 3. **Devices** fill in:
 
@@ -172,6 +191,8 @@ The setting lasts until you close this PowerShell window; `Remove-Item Env:ESP32
    | `wifi` | Access points `ESP32C5-FAKE-24` (channel 6, 2.4 GHz), `ESP32C5-FAKE-5LOW` (channel 36) and `ESP32C5-FAKE-5HIGH` (channel 149, both 5 GHz) | Each appears once the hopping reaches its channel; all three within the first 35 s in the smoke test |
    | `zigbee` | 802.15.4 devices `10:01` and `25:01`, and `FF:FF`, the broadcast address they send to | Within about 25 s |
    | `btle` | BTLE device `C6:00:00:C5:E5:5A`, named `ESP32C5-FAKE` | Within about 20 s |
+   | `its` | Two ITSG5 devices, `02:1A:2B:3C:4D:5E` and `FE:38:4C:E0:B8:90`, of the type `V2X Vehicle`, with the positions they report in their `itsg5.device` record, which the web UI's **V2X** tab puts on a map (looked at in headless Edge, without its map tiles); and, under IEEE802.11, a Wi-Fi device for each of them and for `02:E5:C5:00:00:B4`, whose frames are no GeoNetworking. In the V2X tab's **Rel. 2** column, `FE:38:4C:E0:B8:90` shows `yes`: its frames carry the Duration/ID 2 of an 802.11bd station | Within about 20 s, the smoke test's wait |
+   | `its` with `ESP32C5_NGV=on` | The same devices, and no more: an NGV packet makes no device. The V2X tab's **802.11bd (NGV) activity** panel has a row for the source `demo` on channel 180, with its count of NGV PPDUs rising and the last one's NGV-SIG, such as `10 MHz, NGV-MCS 0, LTF 2x, midamble 8`; Kismet raises one `NGVACTIVITY` alert | Within a minute, the smoke test's limit |
 
    The BTLE device's packet count stays at a few packets while the source's count keeps rising. Kismet drops packets that are byte-for-byte repeats of recent ones, and the fake board repeats one advertisement, as real devices do. Real boards show the same; see [Bluetooth LE Capture](Bluetooth-LE-Capture).
 
@@ -199,7 +220,7 @@ When you are ready for real boards, [Choosing a Setup](Choosing-a-Setup) helps y
 
 [`tools/fake_board.py`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tools/fake_board.py) is the fake board the demo uses. It creates a pseudo-terminal that behaves like a board: it answers the firmware's line protocol, reboots in about 0.53 s when asked for another radio, keeps its port open through the reboot as the real board does, and streams made-up traffic that depends on the channel it is tuned to. It needs Python 3 and nothing else, and runs on Linux and in WSL. It does not run on Windows itself, since Windows has no pseudo-terminals; macOS is untested.
 
-1. Start the fake board, from the repository's root directory. The first argument is the path where it puts the port; the second, optional one is the radio to boot with, `WIFI` (the default), `802154` or `BLE`:
+1. Start the fake board, from the repository's root directory. The first argument is the path where it puts the port; the second, optional one is the radio to boot with, `WIFI` (the default), `802154`, `BLE` or `ITS`:
 
    ```bash
    python3 tools/fake_board.py /tmp/esp32c5-fake
@@ -256,7 +277,8 @@ These options damage or disturb the stream on purpose, to test how the helpers c
 | `--restart-every N` | Every Nth record the board restarts its stream in place, as after a reset that keeps the port. |
 | `--vanish` | On a radio change the port goes away for two seconds and comes back as a new pseudo-terminal behind the same path. |
 | `--old-firmware` | BLE records the way the esp32c5-wireshark-sniffer firmware sends them: no CRC flags, CRC zeroed. |
-| `--lacks RADIO` | Firmware without that radio, `BLE` or `802154`, as that project's older versions are: `MODE` for it is ignored, and the board goes on answering in its own radio's link type. |
+| `--lacks RADIO` | Firmware without that radio, `BLE`, `802154` or `ITS`: `BLE` and `802154` as that project's older versions are, `ITS` as firmware from before ITS-G5 mode, or an ESP32-S3, is. `MODE` for it is ignored, and the board goes on answering in its own radio's link type. `--lacks NGV` is firmware without the 802.11bd (NGV) detector. |
+| `--firmware-clock` | Stamps the records with the firmware's clock, from the time the last `START` gave, instead of this machine's. |
 | `--silent` | Says nothing at all and ignores what it is sent, as a board with other firmware, or stuck in its ROM download mode, does. |
 
 N counts from the last `START` the fake board answered, so the damage lands in a stream a helper asked for and is reading.

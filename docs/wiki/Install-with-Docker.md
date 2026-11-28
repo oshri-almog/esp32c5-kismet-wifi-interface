@@ -13,8 +13,8 @@ If you are still deciding between Docker and a native build, [Choosing a Setup](
 
 ## What has been tested
 
-- **The project's CI (GitHub Actions), amd64 and arm64:** the image built from the current files, and the smoke test passed on both architectures, 22 of 22 checks: the fake board in all three radios, and the `helper` role feeding a second container with a login whose password holds `&`, a space and `%41`. No real boards are involved.
-- **Raspberry Pi 4 (8 GB, Debian 13 trixie, arm64), 2026-10-02, the current image:** `sudo docker compose --profile demo build kismet demo` built both images in about 78.5 minutes. Then, with Compose and four boards on a powered hub:
+- **The project's CI (GitHub Actions), amd64 and arm64:** the image as of `v0.1.0`, before the ITS-G5 changes, built and passed the smoke test on both architectures, 22 of 22 checks: the fake board in all three radios, and the `helper` role feeding a second container with a login whose password holds `&`, a space and `%41`. No real boards are involved.
+- **Raspberry Pi 4 (8 GB, Debian 13 trixie, arm64), 2026-10-02, the image as of `v0.1.0`:** `sudo docker compose --profile demo build kismet demo` built both images in about 78.5 minutes. Then, with Compose and four boards on a powered hub:
   - the `kismet` service found the four boards by itself, made their `/dev/serial/by-id` links, and all four captured Wi-Fi, with no capability added;
   - with `KISMET_SOURCES` naming the boards by their `/dev/serial/by-id` links, two on Wi-Fi, one on 802.15.4 and one on BLE, all four sources ran; the Wi-Fi and BLE sources received packets, the 802.15.4 one none during the test;
   - while the container held the boards, opening one from the host failed with `Device or resource busy`, and the container's sources kept running. The Python remote helper's `--list` on the host still listed those boards;
@@ -24,7 +24,8 @@ If you are still deciding between Docker and a native build, [Choosing a Setup](
   - `docker run` without the device rules left the boards out and logged which rule was missing.
 - **Windows 11, Docker Desktop 4.92 (Docker Engine 29.8, amd64):** the image build, the smoke test, the Compose demo, and Kismet in a container fed by the Python remote helper from a real board on a COM port. These runs used an image built from an earlier version of the Docker files, and an earlier Python remote helper.
 - **Windows 11, Docker Desktop 4.92.0 (Docker Engine 29.8.0, amd64), 2026-10-02, the published `v0.1.0` images:** `docker pull` of `latest` and `demo` without a login; the Compose demo, which pulled its image instead of building it, and the demo with `docker run`, in all three radios; the `kismet` service with Compose, and its update with `docker compose pull`, then `docker compose up -d`; the `docker run` form of step 2 of [Kismet in Docker Desktop, boards through the Python remote helper](#kismet-in-docker-desktop-boards-through-the-python-remote-helper); and an API key made with `curl` from Git Bash and with `curl.exe` from Windows PowerShell 5.1. No boards were involved.
-- **Not tested yet:** the published images on a Raspberry Pi (their arm64 image was only read from the registry, not pulled with Docker) and with real boards, boards passed into Docker Desktop through usbipd, macOS, Fedora, Arch, rootless Docker and Podman, and Kismet's web UI in a browser (only its REST API was checked). On the Pi: the login reset, a `kismet_site.conf` of your own, and a restart after a reboot.
+- **The current image, since `v0.1.0`:** with ITS-G5 and its 802.11bd (NGV) detector, and with `type=esp32c5` given to each board the `kismet` service finds, it has passed the smoke test's 45 checks with the fake board, in all four radios, the ITS-G5 demo with `ESP32C5_NGV=on` and the `helper` role, on Docker Desktop (amd64) only. It has not run in CI, on arm64 or with real boards.
+- **Not tested yet:** the published images on a Raspberry Pi (their arm64 image was only read from the registry, not pulled with Docker) and with real boards, boards passed into Docker Desktop through usbipd, macOS, Fedora, Arch, rootless Docker and Podman, and Kismet's web UI in a browser, apart from the V2X tab and the V2X device details, looked at in headless Edge (the tests checked its REST API). On the Pi: the login reset, a `kismet_site.conf` of your own, and a restart after a reboot.
 
 ## Before you start
 
@@ -112,18 +113,18 @@ Set both or neither. Without them the container makes up a login and prints it o
 By default every board found becomes a Wi-Fi source. To put one board on each radio, list the sources yourself. Change the `ttyACM` numbers to the ones step 2 showed:
 
 ```ini
-KISMET_SOURCES="esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee esp32c5-ttyACM2:mode=btle"
+KISMET_SOURCES="esp32c5-ttyACM0:mode=wifi,type=esp32c5 esp32c5-ttyACM1:mode=zigbee,type=esp32c5 esp32c5-ttyACM2:mode=btle,type=esp32c5"
 ```
 
-Or put every board found on one radio with `ESP32C5_MODE=zigbee` (or `btle`).
+Or put every board found on one radio with `ESP32C5_MODE=zigbee` (or `btle`, or `its` for ITS-G5, which needs an image built from the current files; see [ITS-G5 Capture](ITS-G5-Capture)).
 
 A source can also name a board by its `/dev/serial/by-id` link, which stays right when the `ttyACM` numbers change. The container makes the same links as the host:
 
 ```ini
-KISMET_SOURCES="esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee"
+KISMET_SOURCES="esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee,type=esp32c5"
 ```
 
-Separate definitions with spaces; a definition itself cannot contain a space. The full syntax is in [Source Definitions](Source-Definitions). The file holds a password, so keep it private:
+Separate definitions with spaces; a definition itself cannot contain a space. For the `kismet` service, end each with `type=esp32c5`, as above: Kismet then opens it at once, without probing for its type, as it does the boards the container finds ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5) says why). The full syntax is in [Source Definitions](Source-Definitions). The file holds a password, so keep it private:
 
 ```bash
 chmod 600 .env
@@ -152,12 +153,12 @@ sudo docker compose logs -f kismet
 With two boards found you should see lines like these, then Kismet's own log. Compose puts `kismet-1  |` in front of every line of the service's log; `docker logs` shows the same lines without it. Ctrl+C stops following the log; Kismet keeps running.
 
 ```text
-kismet-1  | [esp32c5-kismet] source: esp32c5-ttyACM0:mode=wifi
-kismet-1  | [esp32c5-kismet] source: esp32c5-ttyACM1:mode=wifi
+kismet-1  | [esp32c5-kismet] source: esp32c5-ttyACM0:mode=wifi,type=esp32c5
+kismet-1  | [esp32c5-kismet] source: esp32c5-ttyACM1:mode=wifi,type=esp32c5
 kismet-1  | [esp32c5-kismet] Kismet starts with 2 source(s)
 ```
 
-Once a board is streaming, Kismet logs a line such as `INFO: esp32c5-ttyACM0 capturing (wifi)`.
+The published `v0.1.0` image logs them without `,type=esp32c5`. Once a board is streaming, Kismet logs a line such as `INFO: esp32c5-ttyACM0 capturing (wifi)`.
 
 <!-- VERIFY: the `capturing` line comes from the helper (capture_esp32c5.c:1430) and was seen in a native Kismet's log (evidence/hw3/h4-busy/a/kismet.log); neither Pi container test (results/pi-docker-test.log, nor the current image's on 2026-10-02) recorded it -->
 
@@ -303,8 +304,9 @@ Set these in `.env` next to `compose.yaml`, or with `-e` on `docker run`. The fu
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KISMET_SOURCES` | empty | Source definitions separated by spaces. Empty: every board found, each on the radio in `ESP32C5_MODE`. |
-| `ESP32C5_MODE` | `wifi` | `wifi`, `zigbee` or `btle`: the radio for boards found by the container. Not used when `KISMET_SOURCES` is set. |
+| `KISMET_SOURCES` | empty | Source definitions separated by spaces, each ending in `type=esp32c5` ([step 3](#3-choose-the-login-and-the-sources)). Empty: every board found, each on the radio in `ESP32C5_MODE`. |
+| `ESP32C5_MODE` | `wifi` | `wifi`, `zigbee`, `btle` or `its` (ITS-G5, not in the `v0.1.0` images): the radio for boards found by the container. Not used when `KISMET_SOURCES` is set. |
+| `ESP32C5_NGV` | `off` | `on` or `all` turns on the experimental 802.11bd (NGV) detector of the ITS-G5 boards the container finds (`ESP32C5_MODE=its`); definitions in `KISMET_SOURCES` take `ngv=on` themselves. Another value: the container exits with status 2, saying why, and with `restart: unless-stopped` Docker starts it again and again, logging the message each time. See [ITS-G5 Capture](ITS-G5-Capture#the-ngv-detector-experimental). Not in the `v0.1.0` images. |
 | `ESP32C5_WAIT` | `30` | Seconds to wait at start for a first board, when none is there. Boards the container finds by itself are then looked at again every 2 s until the list stops changing, for at most 10 s more (`ESP32C5_WAIT` + 10 s in all after a wait). `0` turns off both. |
 | `KISMET_USER`, `KISMET_PASSWORD` | empty | The web login (step 5). |
 | `KISMET_PORT` | `2501` | Compose only: the host port for Kismet's web UI. Change it when another Kismet already uses 2501. |

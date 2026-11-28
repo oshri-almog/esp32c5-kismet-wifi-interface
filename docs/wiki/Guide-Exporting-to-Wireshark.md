@@ -167,6 +167,7 @@ Open the file with **File → Open**. Each radio arrives with its own link type:
 | Wi-Fi | 127, IEEE 802.11 with radiotap | Every 802.11 frame with its radiotap header: channel frequency, band, signal and noise in dBm. No data rate, MCS or channel width. The FCS has been removed |
 | Zigbee and Thread (802.15.4) | 230, IEEE 802.15.4 without FCS | The 802.15.4 MAC frame and whatever Wireshark decodes above it. No FCS (the radio checks it in hardware), and no per-frame channel or signal: those went to Kismet beside the frame, not in it |
 | Bluetooth LE | 256, Bluetooth LE link layer with the radio pseudo-header | Each advertisement with its signal, channel 37 as a label for all three advertising channels, the "CRC checked" and "CRC valid" flags, and the advertising data decoded: names, manufacturer data, service UUIDs |
+| ITS-G5 (V2X) | 127, IEEE 802.11 with radiotap, as Wi-Fi | Each frame at 5000 + 5 × channel MHz with the half-rate flag (10 MHz), and its GeoNetworking, BTP and ITS message decoded: CAM, DENM and the rest, with the IEEE 1609.2 envelope of a signed one. Checked with `tshark` 4.6.9 on the fake board's frames, not on a Kismet log |
 
 This was checked with Wireshark 4.2 (`tshark`) on Kismet's pcapng log, on a `kismetdb_to_pcap` file and on the live stream, all from simulated boards that send this firmware's record formats on the three radios: each source had its own link type as above, and nothing in the files carries an 802.15.4 frame's channel or signal. On the test Pi, the live stream held the 802.15.4 frames as link type 230.
 
@@ -176,7 +177,7 @@ Notes per radio:
 - **Zigbee.** Traffic above the network layer is encrypted. Give Wireshark the network key under *Preferences → Protocols → ZigBee → Pre-configured Keys*.
 - **Thread.** Its frames are protected with keys derived from the Thread network key, which Wireshark needs as well: add it under *Preferences → Protocols → IEEE 802.15.4 → Decryption keys*, with the key hash set to *Thread hash*. [Guide: Zigbee and Thread Networks](Guide-Zigbee-and-Thread-Networks) has more. Both settings are in Wireshark 4.2; decrypting a real Zigbee or Thread capture from these boards has not been tried.
 - **Bluetooth LE.** The files keep every repeat of every advertisement, including the ones Kismet counted as duplicates. For BLE 5 devices that set the ChSel bit, the header byte and CRC in the file differ from what was sent; see [Bluetooth LE Capture](Bluetooth-LE-Capture).
-- **Timestamps.** For a board plugged into the Kismet machine, the time is the board's own clock, set to the computer's clock when the capture starts. For a remote source, Kismet replaces it with the time the packet arrived, unless the source has `timestamp=false`.
+- **Timestamps.** For a board plugged into the Kismet machine, the time is the board's own clock, set to the computer's clock when the capture starts, and moved by any step of the computer's clock since ([How It Works](How-It-Works#the-boards-clock)). For a remote source, Kismet replaces it with the time the packet arrived, unless the source has `timestamp=false`.
 
 ## Live in Wireshark, without Kismet
 

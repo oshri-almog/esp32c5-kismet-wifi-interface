@@ -115,7 +115,7 @@ A remote helper prints these on its standard error. All but the `the Kismet user
 | `FATAL: The API key does not fit in the websocket request's headers, which have <n> bytes left for it; the keys Kismet makes have 32 characters` | An API key far longer than Kismet's own. Nothing is sent. |
 | `FATAL: A user name with ':' puts the login in the websocket URI, which would be <n> bytes long with it, more than the 1023 it can be; use an API key` | A long login whose user name has `:`. The helper prints its usage and exits with 255. |
 | `INFO: Sleeping 5 seconds before attempting to reconnect to remote server` | The retry loop: after the capture ended, the server could not be reached, `Could not probe local source ...`, `Datasource could not connect websocket client`, the redirect, or either `does not fit` line. The four option errors at the top of the table, like the `':'` one just above, print the usage and exit with 255 instead, and are not retried. Over the websocket, `FATAL:  Datasource exiting libwebsocket loop` and `INFO: capture process exited 0 signal 0` come before it. The helper tries again 5 s later and prints the `FATAL` line again each time, until the cause is gone. With `--disable-retry` it exits instead; after a failed probe, with status 0 over the websocket and 4 over `--tcp`. |
-| `INFO: <name> cannot tune to channel 40 in btle mode` | A remote helper was asked for a channel its radio does not have. The board stays on its channel and the set is answered as a success; Kismet logs it as `ERROR: <source name> - <name> cannot tune to channel 40 in btle mode`. |
+| `INFO: <name> cannot tune to channel 40 in btle mode` (or `channel 36 in its mode`, say) | A remote helper was asked for a channel its radio does not have. The board stays on its channel and the set is answered as a success; Kismet logs it as `ERROR: <source name> - <name> cannot tune to channel 40 in btle mode`. |
 
 ### --list output
 
@@ -130,12 +130,13 @@ esp32c5 supported data sources:
     esp32c5-ttyACM0:mode=wifi (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5zigbee-ttyACM0:mode=zigbee (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
     esp32c5btle-ttyACM0:mode=btle (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
+    esp32c5its-ttyACM0:mode=its (Espressif USB-Serial-JTAG (F0:F5:BD:01:02:03))
 ```
 
-In the hardware test on a Raspberry Pi, each of its four boards gave these three lines, with its own MAC.
+In the hardware test on a Raspberry Pi, each of its four boards gave the first three lines, with its own MAC; the helper then had no ITS-G5 radio. The fourth line is from the C harness, on a made-up board.
 
-- Each board appears three times, once per radio. They are alternatives: a board captures with one radio at a time.
-- A board whose port is in use by a capture, of either helper, is left out, all three lines. The helper sees that in `/proc/locks`, without opening the port, so it misses a lock taken in another container, or on the host when `--list` runs in a container; that board is listed, and opening it fails with "already in use".
+- Each board appears four times, once per radio. They are alternatives: a board captures with one radio at a time. The `its` line is offered for every board, though only an ESP32-C5 with current firmware can capture ITS-G5.
+- A board whose port is in use by a capture, of either helper, is left out, all four lines. The helper sees that in `/proc/locks`, without opening the port, so it misses a lock taken in another container, or on the host when `--list` runs in a container; that board is listed, and opening it fails with "already in use".
 - With no free board, or no Linux sysfs: `esp32c5 - No supported data sources found...`.
 - Every ESP32 on its native USB port has the same USB ID, so a listed board need not be an ESP32-C5 sniffer.
 
@@ -203,7 +204,8 @@ usage: python -m esp32c5_kismet.remote [-h] [--connect HOST:PORT] [--tcp]
                                        [--ssl] [--ssl-certificate CAFILE]
                                        [--user USER] [--password PASSWORD]
                                        [--apikey APIKEY] [--endpoint ENDPOINT]
-                                       [--source DEF] [--list] [--debug]
+                                       [--source DEF] [--list]
+                                       [--ngv {off,on,all}] [--debug]
 ```
 
 That is the usage in an 80-column terminal; Python wraps it to the terminal's width. `--help` goes on with the options, the forms of a source definition, the login from the environment, the exit status and examples.
@@ -220,6 +222,7 @@ That is the usage in an 80-column terminal; Python wraps it to the terminal's wi
 | `--ssl-certificate CAFILE` | none | CA certificate to check the server with. Implies `--ssl`. |
 | `--endpoint ENDPOINT` | `/datasource/remote/remotesource.ws` | Websocket path, for Kismet behind a reverse proxy. |
 | `--list` | off | List the boards plugged in and exit. Needs no `--connect`. On Linux, boards in use are left out. |
+| `--ngv {off,on,all}` | `off` | The 802.11bd (NGV) detector of each ITS-G5 `--source` without `ngv=` in its definition ([ITS-G5 Capture](ITS-G5-Capture#the-ngv-detector-experimental)). Other radios ignore it. |
 | `--debug` | off | Log every protocol message except packets. |
 | `-h`, `--help` | | Print the usage and exit. |
 
@@ -253,12 +256,13 @@ COM14  F0:F5:BD:01:02:03
     --source esp32c5-COM14
     --source esp32c5zigbee-COM14
     --source esp32c5btle-COM14
+    --source esp32c5its-COM14
 One source per board: it captures with one radio at a time. Every ESP32 on its native USB port has this USB ID, so a board listed here need not be an ESP32-C5 sniffer.
 ```
 
-On Linux the lines read `/dev/ttyACM0  F0:F5:BD:01:02:03` and `--source esp32c5-ttyACM0`, as on the Raspberry Pi. A board whose USB serial number is not a MAC shows `(no MAC in its USB serial number)`. A listed port that no short name can reach would get `--source esp32c5:device=<port>,mode=wifi` and the like. With nothing plugged in: `No Espressif USB-Serial-JTAG device (USB ID 303a:1001) found.` and exit code 1.
+The `its` line (ITS-G5) is new since the hardware runs, which printed the other three. On Linux the lines read `/dev/ttyACM0  F0:F5:BD:01:02:03` and `--source esp32c5-ttyACM0`, as on the Raspberry Pi. A board whose USB serial number is not a MAC shows `(no MAC in its USB serial number)`. A listed port that no short name can reach would get `--source esp32c5:device=<port>,mode=wifi` and the like. With nothing plugged in: `No Espressif USB-Serial-JTAG device (USB ID 303a:1001) found.` and exit code 1.
 
-On Linux, a board whose port another capture holds is left out, all three lines, as the C helper's `--list` leaves it out, and a line after the list names it: `Left out, in use by another capture: /dev/ttyACM1`. When every board is left out, the list ends with that line and exit code 1. The helper reads that from `/proc/locks`, so it misses a lock taken in another container. On Windows, and elsewhere, every board is listed, in use or not: only opening the port could tell, and that can reset the board.
+On Linux, a board whose port another capture holds is left out, all four lines, as the C helper's `--list` leaves it out, and a line after the list names it: `Left out, in use by another capture: /dev/ttyACM1`. When every board is left out, the list ends with that line and exit code 1. The helper reads that from `/proc/locks`, so it misses a lock taken in another container. On Windows, and elsewhere, every board is listed, in use or not: only opening the port could tell, and that can reset the board.
 
 ### Exit codes
 
@@ -287,7 +291,10 @@ All of these print the usage, then `python -m esp32c5_kismet.remote: error: <tex
 | `esp32c5-COM14 and esp32c5:device=com14,mode=zigbee both want COM14` | Two definitions for one board. |
 | `esp32c5:mode=wifi and esp32c5:mode=zigbee name no port, so both would take the same board; ...` | Two definitions without a port. |
 | `esp32c5-COM14:channel=15: esp32c5-COM14: channel=15 is not a channel the board can tune to in wifi mode` | A `channel=` the radio does not have. The whole definition comes first. |
-| `esp32c5-COM14:mode=lora: unknown mode 'lora': use wifi, zigbee (802154, 802.15.4, thread) or btle (ble, bluetooth)` | A `mode=` that is not a radio. |
+| `esp32c5its-COM14:channel=173: esp32c5its-COM14: channel=173 is not a channel the board can tune to in its mode` | The same for ITS-G5, whose channels are the even ones from 172 to 184. |
+| `esp32c5-COM14:mode=lora: unknown mode 'lora': use wifi, zigbee (802154, 802.15.4, thread), btle (ble, bluetooth) or its (v2x, itsg5, 80211p)` | A `mode=` that is not a radio. |
+| `esp32c5its-COM14:ngv=maybe: esp32c5its-COM14: ngv must be off, on or all` | An `ngv=` that is not `off`, `on` or `all`. |
+| `esp32c5-COM14:ngv=on: esp32c5-COM14: ngv=on needs mode its (the NGV detector is ITS-G5 only)` | `ngv=on` or `ngv=all` on a radio other than ITS-G5. |
 | `esp32c5-COM14:zigbee: option 'zigbee' has no value` | A piece without `=` right after the `:`, before any option. Write `mode=zigbee`. |
 
 Warnings that do not stop it:
@@ -329,7 +336,7 @@ When the websocket goes through an HTTP proxy from the environment, the helper s
 
 It logs `INFO: stopping` and `<definition>: connection ended: stopped` for each source connected at the time, closes every connection and port, and exits with 0. Pressing Ctrl+C or Ctrl+Break again, or sending another SIGTERM, while it stops changes nothing: it still exits with 0. Kismet then shows the source in error with the reason `websocket connection closed`; that is expected.
 
-With a real board on Windows, feeding Kismet in WSL2, the current helper stopped with 0 on one, two or three presses of Ctrl+C or Ctrl+Break: in about 0.2 s at most while it captured, and in 1.21 s at most when the stop came while a refused connection was still failing. An earlier build stopped in 0.06 to 0.55 s from PowerShell, cmd and Git Bash, and `kill -INT` stopped one that Git Bash had started in the background in about 0.5 s. On the Pi, with real boards, SIGTERM stopped it with 0, about 0.1 s after `stopping` with one source; the current helper, with four sources, was gone within 0.31 s of the signal, and a second SIGTERM during the stop was ignored. The unit tests and `tests/remote_e2e.sh`, which stops the helper with SIGTERM and SIGINT, cover the stop too.
+With a real board on Windows, feeding Kismet in WSL2, the helper as of `v0.1.0` stopped with 0 on one, two or three presses of Ctrl+C or Ctrl+Break: in about 0.2 s at most while it captured, and in 1.21 s at most when the stop came while a refused connection was still failing. An earlier build stopped in 0.06 to 0.55 s from PowerShell, cmd and Git Bash, and `kill -INT` stopped one that Git Bash had started in the background in about 0.5 s. On the Pi, with real boards, SIGTERM stopped it with 0, about 0.1 s after `stopping` with one source; the helper as of `v0.1.0`, with four sources, was gone within 0.31 s of the signal, and a second SIGTERM during the stop was ignored. The unit tests and `tests/remote_e2e.sh`, which stops the helper with SIGTERM and SIGINT, cover the stop too.
 
 ### Examples
 
@@ -366,12 +373,13 @@ The image's entrypoint, `/usr/local/bin/esp32c5-kismet`, has three roles. The fi
 | Variable | Default | Role | Meaning |
 |---|---|---|---|
 | `KISMET_SOURCES` | empty | kismet, helper | Source definitions separated by spaces. Empty: one source per board found. |
-| `ESP32C5_MODE` | `wifi` | kismet, helper | The radio for boards found by themselves: `wifi`, `zigbee` or `btle`. |
+| `ESP32C5_MODE` | `wifi` | kismet, helper | The radio for boards found by themselves: `wifi`, `zigbee`, `btle` or `its` (ITS-G5). |
+| `ESP32C5_NGV` | `off` | kismet, helper | `off`, `on` or `all`, in any case: the 802.11bd (NGV) detector, given as `ngv=` to the boards found by themselves when `ESP32C5_MODE` is ITS-G5, and to an ITS-G5 demo. Not to `KISMET_SOURCES`, whose definitions take `ngv=` themselves. Another value: `ESP32C5_NGV must be off, on or all`, exit 2. |
 | `ESP32C5_WAIT` | `30` | kismet, helper | kismet: seconds to wait at start for a board, then until no more turn up (up to 10 s longer). helper: no wait for a first board, only the wait until no more turn up. `0` turns both off. compose.yaml passes it to the `kismet` and `helper` services, default `30`. |
 | `KISMET_USER`, `KISMET_PASSWORD` | empty | kismet, helper | kismet: the web login, written at every start. helper: the remote-capture login when there is no API key. They work only as a pair. |
 | `KISMET_SERVER` | none | helper | `HOST:PORT` of the Kismet to feed, on its web port. Required. |
 | `KISMET_APIKEY` | empty | helper | An API key with the `datasource` role. Wins over the login. |
-| `ESP32C5_DEMO` | `wifi` in the demo image | kismet | The fake board's radio: `wifi`, `zigbee` (or `802154`) or `btle` (or `ble`). Empty turns it off. With the fake board running, the entrypoint does not look for boards. |
+| `ESP32C5_DEMO` | `wifi` in the demo image | kismet | The fake board's radio: `wifi`, `zigbee` (or `802154`), `btle` (or `ble`) or `its` (or `v2x`, `itsg5`, `80211p`). Empty turns it off. With the fake board running, the entrypoint does not look for boards. |
 
 <!-- VERIFY: the look again until two checks agree, with boards that come up one after another during the ESP32C5_WAIT wait (a hub), and a capture started from the exec role ("anything else"), have not been tried with real boards; the Pi's Docker tests (results/pi-docker-test.log, and the current image on 2026-10-02) covered four boards found at start, the demo leaving the host's boards alone, by-id links and the missing-rule hint -->
 
@@ -417,18 +425,21 @@ Without the device rules, the entrypoint names the missing one:
 A stand-in for a board, on a pseudo-terminal, for trying Kismet and the helpers without hardware. **POSIX only**: it has run on Linux and in WSL2, has not been tried on macOS, and does not run on Windows. See [Try It Without Hardware](Try-It-Without-Hardware).
 
 ```text
-python3 tools/fake_board.py PATH [MODE] [--garble N] [--inject N] [--restart-every N] [--vanish] [--old-firmware]
+python3 tools/fake_board.py PATH [MODE] [--garble N] [--inject N] [--restart-every N] [--vanish] [--old-firmware] [--lacks RADIO] [--firmware-clock] [--silent]
 ```
 
 | Argument | What it does |
 |---|---|
 | `PATH` | Where to put the port: a symbolic link to the pseudo-terminal, e.g. `/tmp/esp32c5-fake`. |
-| `MODE` | The radio to boot with: `WIFI` (default), `802154` (or `ZIGBEE`, `THREAD`) or `BLE` (or `BT`, `BLUETOOTH`). Any case. Anything else boots Wi-Fi. |
+| `MODE` | The radio to boot with: `WIFI` (default), `802154` (or `ZIGBEE`, `THREAD`), `BLE` (or `BT`, `BLUETOOTH`) or `ITS` (or `V2X`, `ITSG5`, `80211P`). Any case. Anything else boots Wi-Fi. |
 | `--garble N` | Damage every Nth record, to test resynchronisation. |
 | `--inject N` | Make every Nth record a frame whose payload holds the restart signature, as anyone on the air could send. |
 | `--restart-every N` | Restart the stream in place every Nth record, as after a reset. |
 | `--vanish` | On a change of radio, close the port and come back on a new pseudo-terminal two seconds later. |
 | `--old-firmware` | Send BTLE records without the CRC flags and with a zeroed CRC, as older firmware does. |
+| `--lacks RADIO` | Act as firmware without that radio, `BLE`, `802154` or `ITS` (or their other names): `MODE` for it is ignored, and `START` is answered in the link type of the radio the board is on. `ITS` stands for firmware from before ITS-G5 mode, or an ESP32-S3. `--lacks NGV` is firmware from before the NGV detector: `START`'s `NGV=` is ignored, and the marker has no answer. It may be given twice, a radio and `NGV`. |
+| `--firmware-clock` | Stamp the records as the firmware does: by its own clock from boot, plus the difference to the time the last `START` gave, taken when its line was read. Without it, the records have this machine's time. |
+| `--silent` | Say nothing at all and ignore what it is sent, as a board with other firmware, or stuck in its ROM download mode, does. |
 
 The Nth record is counted from the last START the fake board answered. Without options it behaves like a board: it remembers its radio, reboots in about 0.53 s when asked for another one (the port stays open), and sends about 100 records a second on a channel with traffic:
 
@@ -437,6 +448,7 @@ The Nth record is counted from the last START the fake board answered. Without o
 | Wi-Fi | beacons from `ESP32C5-FAKE-24` on channel 6, `ESP32C5-FAKE-5LOW` on 36 and `ESP32C5-FAKE-5HIGH` on 149 |
 | 802.15.4 | data frames from a node on channel 15 and another on 25 |
 | BTLE | an advertiser called `ESP32C5-FAKE` |
+| ITS-G5 | on channel 180 a vehicle sending CAMs and DENMs, another sending signed CAMs as an 802.11bd station (Duration/ID 2), and a station whose frames are no GeoNetworking; on 176 a third vehicle ([ITS-G5 Capture](ITS-G5-Capture#the-fake-board)). With `NGV=CAND` or `NGV=ALL` in `START`, also what an 802.11p receiver makes of NGV PPDUs, and its detector's counters ([Trying the detector](ITS-G5-Capture#trying-the-detector)) |
 
 It runs in the foreground and logs to stdout, one line per event, starting with `[fake]`. Stop it with Ctrl+C.
 
@@ -461,7 +473,7 @@ sh kismet/add-to-kismet.sh ~/src/kismet
 ```
 
 - One argument: the path to the Kismet source tree. It needs `python3`, `aclocal` (from automake) and `autoconf`.
-- It copies `datasource_esp32c5.h` and `capture_esp32c5/` into the tree, each file only when it differs from the tree's copy (`  copied <file>`), so that an unchanged file keeps its time and `make` does not rebuild Kismet for nothing. It registers the source in `kismet_server.cc`, `Makefile.in` and `configure.ac`, adds a `.gitignore` line, and applies seven upstream bug fixes to Kismet's capture framework (`capture_framework.c`, and `capture_framework.h` for two of them): a memory leak; websocket remote capture sending in 5 s bursts; a websocket closing at the wrong moment, which left the capture process holding its port and never reconnecting; the websocket login moved out of the address into the request's headers, with redirects refused (with libwebsockets 4.0 and later, without connecting to where they point); libwebsockets' `rejecting message on queue depth 40` warnings; an empty `INFO: ` line after every channel set; and the websocket request's `Host` header, which now carries the port. Each edit prints `  edited <file>`. It regenerates `configure` when `configure.ac` is newer than it (`  regenerating configure (needs autoconf and automake)`).
+- It copies `datasource_esp32c5.h` and `capture_esp32c5/` into the tree, and the ITS-G5 phy: `phy_itsg5.h`, `phy_itsg5.cc`, its decoder `its_decode.h` and `its_decode.c`, and its web UI module `http_data/js/kismet.ui.itsg5.js`. Each file is copied only when it differs from the tree's copy (`  copied <file>`), so that an unchanged file keeps its time and `make` does not rebuild Kismet for nothing. It registers the source in `kismet_server.cc`, `Makefile.in` and `configure.ac`, registers the ITSG5 phy in `kismet_server.cc` after Kismet's last phy and adds its two objects to `Makefile.in`, adds a `.gitignore` line, and applies seven upstream bug fixes to Kismet's capture framework (`capture_framework.c`, and `capture_framework.h` for two of them): a memory leak; websocket remote capture sending in 5 s bursts; a websocket closing at the wrong moment, which left the capture process holding its port and never reconnecting; the websocket login moved out of the address into the request's headers, with redirects refused (with libwebsockets 4.0 and later, without connecting to where they point); libwebsockets' `rejecting message on queue depth 40` warnings; an empty `INFO: ` line after every channel set; and the websocket request's `Host` header, which now carries the port. Each edit prints `  edited <file>`. It regenerates `configure` when `configure.ac` is newer than it (`  regenerating configure (needs autoconf and automake)`).
 - It is safe to run again: every edit is skipped when it is already there, and a second run changes no file. Re-running it is how an updated helper gets into the tree.
 - At the end it prints `Done. Now: cd <tree> && ./configure && make`.
 
@@ -553,7 +565,7 @@ kismetdb_to_pcap -i Kismet-20260928-14-03-22-1.kismet -o capture.pcapng
 
 This was run on a log of simulated boards on all three radios; the resulting pcapng holds one interface per source with link types 127, 230 and 256 ([Guide: Exporting to Wireshark](Guide-Exporting-to-Wireshark)). It has not been run on a log from real boards.
 
-In the kismetdb log itself, the packets' `frequency` column is 0 for 802.15.4 and BTLE, whatever the helper sends: Kismet fills it in for Wi-Fi only. The device records have the right frequency.
+In the kismetdb log itself, the packets' `frequency` column is 0 for 802.15.4 and BTLE, whatever the helper sends: Kismet fills it in for Wi-Fi and ITS-G5 only. The device records have the right frequency. ITS-G5 packets are radiotap, link type 127, like Wi-Fi's, and their decoded fields are in the kismetdb's `data` table ([ITS-G5 Capture](ITS-G5-Capture#kismetdb-records)).
 
 ## Test scripts
 
@@ -564,9 +576,10 @@ For development; see [Development and Testing](Development-and-Testing).
 | `python tests/test_board.py` | Offline tests of the Python board link. No board needed. |
 | `python tests/test_kismet_v3.py` | Offline tests of the Python remote helper's protocol, against a fake Kismet. `TEST_DEBUG=1` shows the helper's log. |
 | `sh tests/c/run.sh [KISMET_TREE]` | The C helper's parser and logic tests. Needs a Kismet tree that went through `add-to-kismet.sh`, `configure` and `make` (default `$KISMET_SRC`, else `~/src/kismet`). Linux. Prints `ALL OK`. |
+| `sh tests/c/run_its.sh [--dump] [CAPTURE.pcap ...]` | The ITSG5 phy's frame decoder, `kismet/its_decode.c`, on its own: no Kismet tree, only a C compiler (and a C++ one, if there is one). With pcap files it decodes every frame in them too; `--dump` prints a line per frame. Prints `ALL OK`. |
 | `KISMET=~/kismet-install/bin/kismet sh tests/kismet_e2e.sh` | The fake board, the C helper and a real Kismet on port 2501. Stop any other Kismet first. Its TLS cases need `openssl`, and print SKIP without it. |
 | `KISMET=~/kismet-install/bin/kismet PYTHON="$PWD/.venv/bin/python" sh tests/remote_e2e.sh` | The fake board, the Python remote helper and a real Kismet on ports 2511 (websocket) and 3511 (legacy TCP), so a Kismet on 2501 is left alone. `PYTHON` must be an absolute path to a Python with pyserial, msgpack and websocket-client, such as the virtual environment's. It also needs `curl`, `ss` and `ip`; its HTTP proxy cases print SKIP when the machine has no address but loopback. Linux or WSL2; it has run as root in WSL2 and as an ordinary user on the Raspberry Pi. Prints `ALL OK`. |
-| `sh tests/docker_smoke.sh esp32c5-kismet:demo` | The demo image, every radio and the helper role. Uses host port 2599. On Windows in Git Bash: `PYTHON=python sh tests/docker_smoke.sh esp32c5-kismet:demo`. |
+| `sh tests/docker_smoke.sh esp32c5-kismet:demo` | The demo image, every radio (ITS-G5 included, decoded by the ITSG5 phy) and the helper role. Uses host port 2599. On Windows in Git Bash: `PYTHON=python sh tests/docker_smoke.sh esp32c5-kismet:demo`. |
 
 ## Exit codes at a glance
 

@@ -1,0 +1,42 @@
+# RADIOSONDE records as the Android app sends them over an rtl433 source (the contract
+# radiosonde.md), for tools/sdr_replay.py and tests/sdr_e2e.sh. The tags pick a case's records.
+#
+# s1: one record per decoder: the contract's three examples (an RS41-SGP, an encrypted RS41-SGM,
+# an iMet-4), and a DFM, an M10, an M20 (no sats), an iMet-54 (position, temperature and humidity
+# only) and an MTS-01, with the fields radiosonde.md's per-decoder table gives each, from the
+# frames of the app's SondeAdapterTest
+{"type":"RADIOSONDE","tag":"s1","json":{"serial":"S1234567","type":"RS41","subtype":"RS41-SGP","decoder":"rs41mod","freq_hz":405300054,"snr_db":23.4,"frame":5052,"datetime":"2026-11-23T11:32:18.999Z","datetime_ref":"GPS","lat":37.66937,"lon":-121.12117,"alt_m":28560.22311,"position_ref":"GPS","vel_h_ms":17.55852,"vel_v_ms":6.83796,"heading_deg":267.70507,"temp_c":-54.3,"humidity_pct":12.1,"pressure_hpa":15.02,"sats":8,"batt_v":2.7,"tx_freq_khz":405300}}
+{"type":"RADIOSONDE","tag":"s1","json":{"serial":"T2310123","type":"RS41","subtype":"RS41-SGM","decoder":"rs41mod","freq_hz":403000100,"snr_db":23.4,"frame":4321,"batt_v":2.9,"encrypted":true,"tx_freq_khz":403000}}
+{"type":"RADIOSONDE","tag":"s1","json":{"serial":"IMET4-402.0-20261123T111820Z","serial_derived":true,"type":"IMET4","decoder":"imet4iq","freq_hz":401994200,"snr_db":23.4,"frame":812,"datetime":"11:32:10Z","datetime_ref":"GPS","lat":36.92,"lon":-122.29,"alt_m":5432,"position_ref":"MSL","sats":10,"temp_c":-12.34,"humidity_pct":33.21,"pressure_hpa":512.3,"batt_v":5.1}}
+{"type":"RADIOSONDE","tag":"s1","json":{"serial":"DFM-123456","type":"DFM","subtype":"0xA:DFM09P","decoder":"dfm09mod","freq_hz":403000000,"snr_db":23.4,"frame":41530,"datetime":"2026-11-23T11:32:10.000Z","datetime_ref":"UTC","lat":37.1,"lon":-121.8,"alt_m":1234.5,"position_ref":"GPS","vel_h_ms":5.1,"vel_v_ms":4.9,"heading_deg":90.0,"temp_c":12.3,"sats":9,"batt_v":5.41}}
+{"type":"RADIOSONDE","tag":"s1","json":{"serial":"M10-805-2-12345","type":"M10","decoder":"m10m20mod","freq_hz":404500000,"snr_db":18.2,"frame":2034567,"datetime":"2026-11-23T11:32:10.000Z","datetime_ref":"UTC","lat":37.3,"lon":-121.7,"alt_m":4567.0,"position_ref":"GPS","vel_h_ms":8.0,"vel_v_ms":5.2,"heading_deg":45.0,"temp_c":-5.5,"sats":7,"batt_v":3.1}}
+{"type":"RADIOSONDE","tag":"s1","json":{"serial":"M20-105-1-12345","type":"M20","subtype":"0x20","decoder":"m10m20mod","freq_hz":404000000,"snr_db":23.4,"frame":7720,"datetime":"2026-11-23T11:32:10.000Z","datetime_ref":"GPS","lat":37.2,"lon":-121.9,"alt_m":9876.0,"position_ref":"GPS","vel_h_ms":10.0,"vel_v_ms":-3.0,"heading_deg":180.0,"temp_c":-20.5,"humidity_pct":45.0,"pressure_hpa":300.25,"batt_v":3.02}}
+{"type":"RADIOSONDE","tag":"s1","json":{"serial":"IMET5-55667788","type":"IMET54","decoder":"imet54mod","freq_hz":405000000,"snr_db":23.4,"lat":37.0,"lon":-122.0,"alt_m":2222.0,"position_ref":"MSL","temp_c":1.5,"humidity_pct":80.0}}
+{"type":"RADIOSONDE","tag":"s1","json":{"serial":"MTS01-10010365","type":"MTS01","decoder":"mts01mod","freq_hz":402500000,"snr_db":23.4,"frame":77,"datetime":"2026-11-23T11:32:10.000Z","datetime_ref":"UTC","lat":40.1,"lon":-123.7,"alt_m":3333.0,"position_ref":"MSL","vel_h_ms":7.0,"heading_deg":300.0,"temp_c":-2.0,"batt_v":3.1}}
+
+# s2: iMet-4 names. 1 s after s1's iMet-4 was switched on and 55.8 kHz from it: the same sonde
+# (its device, with this serial); 20 s after: another; the frequency alone: "an iMet-4 near
+# 402.0 MHz" (serial key IMET4-402.0)
+{"type":"RADIOSONDE","tag":"s2","json":{"serial":"IMET4-402.0-20261123T111821Z","serial_derived":true,"type":"IMET4","decoder":"imet4iq","freq_hz":402050000,"snr_db":21.0,"frame":813,"datetime":"11:32:11Z","datetime_ref":"GPS","lat":36.921,"lon":-122.289,"alt_m":5437,"position_ref":"MSL","sats":10,"temp_c":-12.4,"humidity_pct":33.0,"pressure_hpa":511.9,"batt_v":5.1}}
+{"type":"RADIOSONDE","tag":"s2","json":{"serial":"IMET4-402.0-20261123T111840Z","serial_derived":true,"type":"IMET4","decoder":"imet4iq","freq_hz":402000000,"snr_db":19.0,"frame":800,"datetime":"11:32:18Z","datetime_ref":"GPS","lat":36.5,"lon":-122.5,"alt_m":4000,"position_ref":"MSL","sats":9,"temp_c":-5.0,"batt_v":5.0}}
+{"type":"RADIOSONDE","tag":"s2","json":{"serial":"IMET4-401994","serial_derived":true,"type":"IMET4","decoder":"imet4iq","freq_hz":401994200,"snr_db":17.5,"frame":900,"temp_c":-13.0,"humidity_pct":30.5,"pressure_hpa":500.0,"batt_v":5.1}}
+
+# s3: a track: S1234567 climbing, 100 records 100 m apart (1000 m to 10900 m), then one at 500 m
+{"flood":{"count":100,"type":"RADIOSONDE","tag":"s3","json":{"serial":"S1234567","type":"RS41","subtype":"RS41-SGP","decoder":"rs41mod","freq_hz":405300054,"snr_db":23.4,"lat":37.66937,"lon":-121.12117,"position_ref":"GPS","vel_v_ms":5.0},"set":{"alt_m":{"start":1000,"step":100},"frame":{"start":6000,"step":1}}}}
+{"type":"RADIOSONDE","tag":"s3","json":{"serial":"S1234567","type":"RS41","subtype":"RS41-SGP","decoder":"rs41mod","freq_hz":405300054,"snr_db":23.4,"frame":6100,"lat":37.6,"lon":-121.2,"alt_m":500,"position_ref":"GPS","vel_v_ms":-12.0}}
+
+# s6: types that are not "RADIOSONDE": nothing may come of them. Then a valid record, S6000000,
+# whose device says Kismet has handled the two before it
+{"type":"RADIOSONDE2","tag":"s6","json":{"serial":"S6666666","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":37.5,"lon":-121.5}}
+{"type":"radiosonde","tag":"s6","json":{"serial":"S6666667","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":37.5,"lon":-121.5}}
+{"type":"RADIOSONDE","tag":"s6","json":{"serial":"S6000000","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0}}
+
+# s7: a valid record after the hostile ones (radiosonde_hostile.jsonl): the handler still works
+{"type":"RADIOSONDE","tag":"s7","json":{"serial":"S7777777","type":"RS41","subtype":"RS41-SGP","decoder":"rs41mod","freq_hz":404100000,"snr_db":12.0,"frame":1,"lat":37.4,"lon":-121.6,"alt_m":100.0,"position_ref":"GPS"}}
+
+# s8: a flood of 2000 sondes, each its own serial, for radiosonde_max_devices
+{"flood":{"count":2000,"type":"RADIOSONDE","tag":"s8","json":{"type":"RS41","decoder":"rs41mod","freq_hz":405000000,"snr_db":10.0,"frame":1},"set":{"serial":{"format":"FLOOD{:05d}","start":0}}}}
+
+# s9: one sonde from two decoders: the same device whatever decoder and subtype, in any Kismet run
+{"type":"RADIOSONDE","tag":"s9","json":{"serial":"S1234567","type":"RS41","subtype":"RS41-SGP","decoder":"rs41mod","freq_hz":405300054,"snr_db":23.4,"frame":5052,"lat":37.66937,"lon":-121.12117,"alt_m":28560.22311,"position_ref":"GPS"}}
+{"type":"RADIOSONDE","tag":"s9","json":{"serial":"S1234567","type":"RS41","subtype":"x","decoder":"other","freq_hz":405300054,"snr_db":23.4,"frame":5053,"lat":37.66938,"lon":-121.12116,"alt_m":28565.0,"position_ref":"GPS"}}

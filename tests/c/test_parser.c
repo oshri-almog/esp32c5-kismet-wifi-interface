@@ -1,6 +1,12 @@
 /* Offline tests for kismet_cap_esp32c5: the stream parser and when it says
- * "capturing", the 802.15.4 and BTLE handling and every radio's signal block,
- * source names, channel= and BTLE channel sets, refused channels, the probe (a
+ * "capturing", the 802.15.4, BTLE and ITS-G5 handling and every radio's signal block,
+ * the NGV (802.11bd) detector (ngv=, the word START ends with, the board's answer in
+ * the marker and the restart signature, its errored and metadata records passed on as
+ * they are, its stats records said and never passed on, firmware without it),
+ * the time START gives the board and the packet times when this machine's clock is
+ * set while it captures (on a clock the test sets, and through the capture thread
+ * itself, against a pseudo-terminal board that keeps time as the firmware does),
+ * source names, channel= and BTLE and ITS-G5 channel sets, refused channels, the probe (a
  * remote helper refusing a port another process holds), --list, finding a board by
  * its MAC, the port lock and the tty's exclusive mode, the reason told to Kismet (and
  * a failed send, which ends the capture without a second spindown), the websocket
@@ -108,6 +114,16 @@ static unsigned int message_flags[64];
 static size_t nmessages;
 /* cf_send_data fails (returns -1) while this is set */
 static bool send_data_fails;
+/* The stubs are also called from a capture thread the test runs (test_clock_thread):
+ * the lists grow under this lock, and are read once that thread has ended */
+static pthread_mutex_t stub_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static size_t packets_now(void) {
+    pthread_mutex_lock(&stub_lock);
+    size_t n = npkts;
+    pthread_mutex_unlock(&stub_lock);
+    return n;
+}
 
 int stub_cf_send_data(kis_capture_handler_t *caph, const char *msg, unsigned int msg_type,
         struct cf_params_signal *signal, struct cf_params_gps *gps, struct timeval ts,
@@ -116,6 +132,7 @@ int stub_cf_send_data(kis_capture_handler_t *caph, const char *msg, unsigned int
 
     if (send_data_fails)
         return -1;
+    pthread_mutex_lock(&stub_lock);
     if (npkts == pkts_cap) {
         pkts_cap = pkts_cap ? pkts_cap * 2 : 256;
         pkts = (packet_t *) realloc(pkts, sizeof(packet_t) * pkts_cap);
@@ -134,14 +151,17 @@ int stub_cf_send_data(kis_capture_handler_t *caph, const char *msg, unsigned int
         p->dbm = (int32_t) signal->signal_dbm;
         p->freq_khz = signal->freq_khz;
     }
+    pthread_mutex_unlock(&stub_lock);
     return 1;
 }
 
 static void note(const char *text, unsigned int flags) {
+    pthread_mutex_lock(&stub_lock);
     if (nmessages < sizeof(messages) / sizeof(messages[0])) {
         message_flags[nmessages] = flags;
         snprintf(messages[nmessages++], STATUS_MAX, "%s", text);
     }
+    pthread_mutex_unlock(&stub_lock);
 }
 
 int stub_cf_send_message(kis_capture_handler_t *caph, const char *message, unsigned int flags) {
@@ -624,6 +644,42 @@ static void test_capturing(void) {
     check(ok, "a board without the radio: lost sync said once, \"capturing\" never, at every chunk size");
     bytes_free(&s);
 
+    /* ITS-G5 is radiotap like Wi-Fi, but in the board's own link type, 147.  A board
+     * without the mode -- firmware from before it, or an ESP32-S3 -- ignores MODE ITS
+     * and answers in Wi-Fi's 127: its Wi-Fi must never pass for ITS-G5 */
+    for (int i = 0; i < 3; i++) {
+        put_start(&s, 127);
+        put_recs(&s, i * 3, i * 3 + 3);
+    }
+    reset(MODE_ITS);
+    feed(s.p, s.n, 11);
+    check(npkts == 0 && !capturing(L) && messages_with("capturing") == 0 &&
+            messages_with("test: lost sync (the board sends link type 127, not 147)") == 1 && L->sync_losses == 3,
+            "ITS-G5 on a board without it: Wi-Fi's 127 refused, lost sync said once, nothing passed on (%zu)", npkts);
+    /* ... with what the board lacks, in the Android app's words, and the link type it
+     * answers in kept for the reason the helper ends with */
+    check(messages_with("test: lost sync (the board sends link type 127, not 147); its firmware has no V2X "
+            "(ITS-G5) mode: flash the current sniffer firmware, on an ESP32-C5 (an ESP32-S3 has no 5 GHz radio)") == 1 &&
+            L->answered_in == 127, "... and the lost sync says the firmware has no ITS-G5 mode (%s)",
+            nmessages > 0 ? messages[0] : "");
+    bytes_free(&s);
+    /* another radio's link type in BTLE mode says nothing of ITS-G5 */
+    put_start(&s, 127);
+    reset(MODE_BLE);
+    feed(s.p, s.n, 4096);
+    check(messages_with("test: lost sync (the board sends link type 127, not 256)") == 1 && messages_with("V2X") == 0,
+            "... which a radio other than ITS-G5 leaves out");
+    bytes_free(&s);
+    put_start(&s, 147);
+    put_recs(&s, 0, 5);
+    reset(MODE_ITS);
+    L->answered_in = 127;
+    feed(s.p, s.n, 7);
+    check(npkts == 5 && capturing(L) && messages_with("test capturing (its)") == 1 && L->sync_losses == 0 &&
+            L->answered_in == 0,
+            "ITS-G5 in 147: \"test capturing (its)\", and the records pass (%zu)", npkts);
+    bytes_free(&s);
+
     /* and back: a damaged record loses sync, the next answer captures again */
     put_start(&s, 127);
     put_recs(&s, 0, 3);
@@ -817,6 +873,547 @@ static void test_wifi_freq(void) {
 }
 
 /* ------------------------------------------------------------------------------
+ * ITS-G5: radiotap in the board's link type, to Kismet as radiotap, with its channel
+ * ---------------------------------------------------------------------------- */
+
+/* The firmware's ITS-G5 radiotap header: Wi-Fi's 16 bytes, 5000 + 5 * channel MHz,
+ * and 5 GHz, OFDM and half rate (10 MHz) in the channel flags */
+static void put_its_radiotap(bytes_t *b, uint16_t mhz) {
+    put(b, "\x00\x00", 2);
+    put_le16(b, 16);
+    put_le32(b, (1 << 1) | (1 << 3) | (1 << 5) | (1 << 6));
+    put(b, "\x00\x00", 2);
+    put_le16(b, mhz);
+    put_le16(b, 0x0100 | 0x0040 | 0x4000);
+    put(b, "\xc4\x9f", 2);                  /* -60 dBm, -97 dBm */
+}
+
+/* An 802.11 OCB data frame, from 02:1a:2b:3c:4d:5e to the broadcast address with the
+ * wildcard BSSID, LLC/SNAP and the start of a GeoNetworking packet */
+static const uint8_t ocb_frame[] = { 0x08, 0x00, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc0, 0xab,
+    0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x89, 0x47,
+    0x11, 0x00, 0x05, 0x01, 0x20, 0x50, 0x02, 0x80, 0x00, 0x2f, 0x01, 0x00 };
+
+static void test_its(void) {
+    static const uint16_t mhz[] = { 5900, 5920, 5860, 5880, 5700, 5905 };
+    static const char *want[] = { "180", "184", "172", "176", "", "" };
+    const size_t n = sizeof(mhz) / sizeof(mhz[0]);
+    bytes_t s = { 0 }, f = { 0 };
+    bool ok = true;
+
+    check(mode_dlt(MODE_ITS) == LINKTYPE_IEEE802_11_RADIOTAP && mode_board_linktype(MODE_ITS) == 147 &&
+            strcmp(mode_name(MODE_ITS), "its") == 0 && strcmp(mode_command(MODE_ITS), "ITS") == 0,
+            "ITS-G5: the board sends 147, Kismet gets 127, the radio is \"its\" and the command MODE ITS");
+    check(mode_dlt(MODE_WIFI) == 127 && mode_dlt(MODE_154) == 230 && mode_dlt(MODE_BLE) == 256 &&
+            mode_board_linktype(MODE_WIFI) == 127 && mode_board_linktype(MODE_154) == 283 &&
+            mode_board_linktype(MODE_BLE) == 256, "... and the other radios' link types are as they were");
+
+    put_start(&s, 147);
+    for (size_t i = 0; i < n; i++) {
+        bytes_free(&f);
+        put_its_radiotap(&f, mhz[i]);
+        put(&f, ocb_frame, sizeof(ocb_frame));
+        put_rec_with(&s, (int) i, f.p, f.n);
+    }
+    put_rec_with(&s, 9, ocb_frame, sizeof(ocb_frame));       /* no radiotap header at all */
+    reset(MODE_ITS);
+    feed(s.p, s.n, 11);
+    for (size_t i = 0; i < n && npkts == n + 1; i++) {
+        if (pkts[i].dlt != LINKTYPE_IEEE802_11_RADIOTAP || !pkts[i].has_signal ||
+                pkts[i].freq_khz != mhz[i] * 1000ULL || strcmp(pkts[i].channel, want[i]) != 0 ||
+                pkts[i].dbm != 0 || pkts[i].len != 16 + sizeof(ocb_frame) ||
+                memcmp(pkts[i].data + 16, ocb_frame, sizeof(ocb_frame)) != 0) {
+            printf("     %u MHz: dlt %u, signal %d, %llu kHz, channel '%s', %u bytes\n", mhz[i], pkts[i].dlt,
+                    pkts[i].has_signal, (unsigned long long) pkts[i].freq_khz, pkts[i].channel, pkts[i].len);
+            ok = false;
+        }
+    }
+    check(npkts == n + 1 && ok, "ITS-G5: each record as radiotap (127), unchanged, the signal block with the radiotap "
+            "frequency and its ITS channel (5900 MHz is 180), and no channel for one that is none (%zu)", npkts);
+    check(npkts == n + 1 && !pkts[n].has_signal && pkts[n].len == sizeof(ocb_frame),
+            "ITS-G5: no signal block for a record without a radiotap header");
+    check(capturing(L) && messages_with("test capturing (its)") == 1, "ITS-G5: \"test capturing (its)\"");
+    bytes_free(&s);
+    bytes_free(&f);
+}
+
+/* ------------------------------------------------------------------------------
+ * The NGV (802.11bd) detector: ngv=, the START word, the marker's answer, the
+ * firmware's records (errored frames, metadata, stats) and old firmware
+ * ---------------------------------------------------------------------------- */
+
+/* The firmware's detector radiotap header (esp32c5_sniffer.c, ngv_radiotap_head):
+ * Flags, Rate, Channel, two signals and a vendor-namespace TLV of it_len - 20 bytes,
+ * OUI 02:E5:C5, sub-namespace 0, the vendor type; the vendor data is the caller's */
+static void put_ngv_radiotap(bytes_t *b, uint16_t it_len, uint8_t flags, uint8_t rate, uint16_t mhz,
+        int8_t signal, uint16_t vendor_type) {
+    uint8_t s = (uint8_t) signal;
+    put(b, "\x00\x00", 2);
+    put_le16(b, it_len);
+    put_le32(b, 0x1000006E);
+    put(b, &flags, 1);
+    put(b, &rate, 1);
+    put_le16(b, mhz);
+    put_le16(b, 0x4140);
+    put(b, &s, 1);
+    put(b, signal == -128 ? "\x80" : "\x9f", 1);
+    put_le16(b, 30);
+    put_le16(b, it_len - 20);
+    put(b, "\x02\xe5\xc5\x00", 4);
+    put_le16(b, vendor_type);
+    put_le16(b, 0);
+}
+
+/* An errored frame (type 1) or metadata only (type 2): version 1, mode, packet type,
+ * 0, seq, a made-up rx_ctrl of 64 bytes, then the frame */
+static void put_ngv_errored(bytes_t *b, uint16_t vendor_type, uint8_t flags, const uint8_t *frame, size_t n) {
+    uint8_t rx[64];
+    put_ngv_radiotap(b, 100, flags, 6, 5900, -61, vendor_type);
+    put(b, vendor_type == 2 ? "\x01\x02\x03\x00" : "\x01\x01\x02\x00", 4);
+    put_le32(b, 7);
+    memset(rx, 0x5a, sizeof(rx));
+    put(b, rx, sizeof(rx));
+    put(b, frame, n);
+}
+
+/* A stats record (type 3), its counters in order: seen, errored, misc, candidates,
+ * forwarded, rate_limited, ring_full, truncated */
+static void put_ngv_stats(bytes_t *b, uint8_t mode, const uint32_t c[8]) {
+    put_ngv_radiotap(b, 80, 0x40, 0, 5900, -128, 3);
+    uint8_t head[4] = { 1, mode, 0, 0 };
+    put(b, head, 4);
+    put_le32(b, 123456);
+    for (int i = 0; i < 8; i++)
+        put_le32(b, c[i]);
+    put(b, "\x01\x0b\x01\x02", 4);
+    put_le16(b, 144);
+    put_le16(b, 140);
+    put_le32(b, 0x7F);
+}
+
+/* A marker with the detector's answer after the nonce: "\n<<START>> <nonce> NGV=<word>\n" */
+static void put_ngv_marker(bytes_t *b, const char *nonce, const char *word) {
+    put_str(b, "\n" START_MARKER " ");
+    put_str(b, nonce);
+    if (word != NULL) {
+        put_str(b, " NGV=");
+        put_str(b, word);
+    }
+    put_str(b, "\n");
+}
+
+/* The first 7 octets of the first NGV PPDU of tools/fake_board.py (L-SIG LENGTH 144):
+ * RL-SIG, NGV-SIG and RNGV-SIG as an 802.11p receiver decodes them */
+static const uint8_t ngv_prefix[7] = { 0x95, 0x62, 0x6e, 0x1c, 0xee, 0xc0, 0x11 };
+
+/* below, with the other definition tests */
+static int parsed_ngv;
+static int parse(const char *definition, char *msg, int *mode, unsigned int *channel,
+        char **device, char *mac, char **uuid);
+
+static void test_ngv_option(void) {
+    static const struct {
+        const char *definition;
+        int ret, ngv;
+        const char *msg;
+    } cases[] = {
+        { "esp32c5its-ttyACM0", 1, NGV_OFF, "" },
+        { "esp32c5its-ttyACM0:ngv=off", 1, NGV_OFF, "" },
+        { "esp32c5its-ttyACM0:ngv=on", 1, NGV_ON, "" },
+        { "esp32c5its-ttyACM0:ngv=On", 1, NGV_ON, "" },
+        { "esp32c5its-ttyACM0:ngv=ALL", 1, NGV_ALL, "" },
+        { "esp32c5:device=/dev/ttyACM0,mode=its,ngv=all", 1, NGV_ALL, "" },
+        { "esp32c5-ttyACM0:ngv=off", 1, NGV_OFF, "" },
+        { "esp32c5its-ttyACM0:ngv=maybe", -1, NGV_OFF, "esp32c5its-ttyACM0: ngv must be off, on or all" },
+        { "esp32c5its-ttyACM0:ngv=onn", -1, NGV_OFF, "esp32c5its-ttyACM0: ngv must be off, on or all" },
+        { "esp32c5its-ttyACM0:ngv=1", -1, NGV_OFF, "esp32c5its-ttyACM0: ngv must be off, on or all" },
+        { "esp32c5-ttyACM0:mode=wifi,ngv=on", -1, NGV_OFF,
+            "esp32c5-ttyACM0: ngv=on needs mode its (the NGV detector is ITS-G5 only)" },
+        { "esp32c5btle-ttyACM0:ngv=ALL", -1, NGV_OFF,
+            "esp32c5btle-ttyACM0: ngv=ALL needs mode its (the NGV detector is ITS-G5 only)" },
+        { "esp32c5zigbee-ttyACM0:ngv=on", -1, NGV_OFF,
+            "esp32c5zigbee-ttyACM0: ngv=on needs mode its (the NGV detector is ITS-G5 only)" },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char msg[STATUS_MAX], mac[13], *device, *uuid;
+        unsigned int channel;
+        int mode, r = parse(cases[i].definition, msg, &mode, &channel, &device, mac, &uuid);
+        check(r == cases[i].ret && (r != 1 || parsed_ngv == cases[i].ngv) &&
+                (cases[i].msg[0] == '\0' ? r == 1 : strcmp(msg, cases[i].msg) == 0),
+                "ngv_option: %s -> %d, ngv %d (%s)", cases[i].definition, r, parsed_ngv, msg);
+        free(device);
+        free(uuid);
+    }
+}
+
+/* send_start on a pipe, as start_on_pipe, but the whole START line */
+static void start_line_on_pipe(char *out, size_t out_sz) {
+    char line[256];
+    int p[2];
+    ssize_t n;
+
+    out[0] = '\0';
+    if (pipe(p) < 0)
+        return;
+    L->fd = p[1];
+    send_start(L);
+    n = read(p[0], line, sizeof(line) - 1);
+    line[n > 0 ? n : 0] = '\0';
+    close(p[0]);
+    close(p[1]);
+    L->fd = -1;
+    char *s = strstr(line, "START ");
+    if (s != NULL)
+        snprintf(out, out_sz, "%s", s);
+}
+
+static void test_ngv_start_line(void) {
+    static const struct {
+        int mode, ngv;
+        const char *tail;
+    } cases[] = {
+        { MODE_ITS, NGV_ON, " NGV=CAND\n" },
+        { MODE_ITS, NGV_ALL, " NGV=ALL\n" },
+        { MODE_ITS, NGV_OFF, "" },
+        { MODE_WIFI, NGV_ON, "" },     /* never off ITS-G5, even when asked for */
+        { MODE_BLE, NGV_ALL, "" },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char line[256], want[128];
+        reset(cases[i].mode);
+        L->ngv = cases[i].ngv;
+        L->channel = initial_channel(cases[i].mode);
+        start_line_on_pipe(line, sizeof(line));
+        long long t = 0;
+        char nonce[32] = "";
+        bool parsed = sscanf(line, "START %lld %31s", &t, nonce) == 2;
+        snprintf(want, sizeof(want), "%s%s", nonce, cases[i].tail[0] ? cases[i].tail : "\n");
+        const char *after = strstr(line, nonce);
+        check(parsed && t > 0 && after != NULL && strcmp(after, want) == 0 &&
+                (cases[i].tail[0] != '\0') == (strstr(line, "NGV=") != NULL),
+                "ngv_start_line: %s ngv %d -> %.*s", mode_name(cases[i].mode), cases[i].ngv,
+                (int) strcspn(line, "\n"), line);
+    }
+}
+
+static void test_ngv_marker(void) {
+    static const struct {
+        int ngv;
+        const char *word;
+        int answer;
+        const char *status;
+    } answers[] = {
+        { NGV_ON, "CAND", NGV_ANSWER_CAND, "test capturing (its, NGV detector on)" },
+        { NGV_ALL, "ALL", NGV_ANSWER_ALL, "test capturing (its, NGV detector all)" },
+        { NGV_ALL, "CAND", NGV_ANSWER_CAND, "test capturing (its, NGV detector on)" },
+        { NGV_OFF, "OFF", NGV_ANSWER_OFF, "test capturing (its)" },
+        { NGV_ON, NULL, NGV_ANSWER_NONE, "test capturing (its)" },
+    };
+    bytes_t s = { 0 };
+
+    /* each answer, at every chunk size, the line end split from it included */
+    for (size_t a = 0; a < sizeof(answers) / sizeof(answers[0]); a++) {
+        bool ok = true;
+        put_ngv_marker(&s, NONCE, answers[a].word);
+        put_global(&s, 147);
+        put_recs(&s, 0, 4);
+        for (size_t c = 0; c < NCHUNKS; c++) {
+            reset(MODE_ITS);
+            L->ngv = answers[a].ngv;
+            feed(s.p, s.n, chunk_of(c, &s));
+            if (!capturing(L) || npkts != 4 || L->ngv_answer != answers[a].answer ||
+                    messages_with(answers[a].status) != 1 || L->sync_losses != 0) {
+                printf("     chunk=%zu: capturing %d, %zu packets, answer %d, %zu said (%s)\n",
+                        chunk_of(c, &s), capturing(L), npkts, L->ngv_answer, nmessages,
+                        nmessages ? messages[0] : "");
+                ok = false;
+            }
+        }
+        check(ok, "ngv_marker: \" NGV=%s\" after the nonce is our marker, answer kept, \"%s\", at every "
+                "chunk size", answers[a].word ? answers[a].word : "(none)", answers[a].status);
+        bytes_free(&s);
+    }
+
+    /* "\r\n" as well */
+    put_str(&s, "\n" START_MARKER " " NONCE " NGV=ALL\r\n");
+    put_global(&s, 147);
+    put_recs(&s, 0, 2);
+    reset(MODE_ITS);
+    L->ngv = NGV_ALL;
+    feed(s.p, s.n, 3);
+    check(capturing(L) && npkts == 2 && L->ngv_answer == NGV_ANSWER_ALL,
+            "ngv_marker: \" NGV=ALL\\r\\n\" too");
+    bytes_free(&s);
+
+    /* any other word after the nonce is not our marker: no sync, nothing passed on */
+    static const char *bad[] = { " NGV=MAYBE", " NGV=CANDX", " NGV=", " NGV=cand", " NGVX=ALL", " XYZ",
+        " NGV=ALL extra", "  NGV=ALL" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        bool ok = true;
+        put_str(&s, "\n" START_MARKER " " NONCE);
+        put_str(&s, bad[i]);
+        put_str(&s, "\n");
+        put_global(&s, 147);
+        put_recs(&s, 0, 3);
+        for (size_t c = 0; c < NCHUNKS; c++) {
+            reset(MODE_ITS);
+            L->ngv = NGV_ON;
+            feed(s.p, s.n, chunk_of(c, &s));
+            ok = ok && !L->synced && npkts == 0;
+        }
+        check(ok, "ngv_marker: \"<<START>> " NONCE "%s\" is no marker of ours, at every chunk size", bad[i]);
+        bytes_free(&s);
+    }
+
+    /* rule 2c: the restart signature takes the answer too */
+    static const struct {
+        const char *text;
+        int want;
+    } sigs[] = {
+        { START_MARKER " ab12 NGV=CAND\n", 1 },
+        { START_MARKER " ab12 NGV=ALL\r\n", 1 },
+        { START_MARKER " ab12 NGV=OFF\n", 1 },
+        { START_MARKER " ab12 NGV=NO\n", 1 },
+        { START_MARKER " ab12\n", 1 },
+        { START_MARKER "\n", 1 },
+        { START_MARKER " ab12 NGV=MAYBE\n", 0 },
+        { START_MARKER " ab12 NGV=AL\n", 0 },
+        { START_MARKER " ab12 NGVALL\n", 0 },
+        { START_MARKER " ab12 NGV=ALL ", 0 },
+        { START_MARKER " ab12 NGV=AL", -1 },
+        { START_MARKER " ab12 NG", -1 },
+        { START_MARKER " ab12 NGV=CAND", -1 },
+    };
+    for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
+        put_str(&s, sigs[i].text);
+        if (sigs[i].want != -1)
+            put(&s, magic8, 8);
+        int r = restart_signature_at(s.p, s.n, 0);
+        check(r == sigs[i].want, "ngv_marker: restart signature \"%.*s\"%s -> %d", (int) strcspn(sigs[i].text, "\r\n"),
+                sigs[i].text, sigs[i].want == -1 ? " (cut there)" : " + magic", r);
+        bytes_free(&s);
+    }
+
+    /* ... and a stream the board restarted mid-record, its new marker with the answer
+     * inside what was taken for the record cut short, resyncs there */
+    {
+        bytes_t head = { 0 }, tail = { 0 };
+        put_ngv_marker(&s, NONCE, "CAND");
+        put_global(&s, 147);
+        put_recs(&s, 0, 3);
+        put_recs(&head, 0, 3);
+        put_hdr(&s, 1700000003, 5, 600, 600);           /* a record cut short at 40 bytes */
+        put(&s, "0123456789012345678901234567890123456789", 40);
+        put_ngv_marker(&s, NONCE, "CAND");
+        put_global(&s, 147);
+        put_recs(&s, 10, 16);
+        put_recs(&tail, 10, 16);
+        expect_ends("ngv_marker: a reset mid-record, its marker with \" NGV=CAND\"", MODE_ITS, &s, &head, &tail);
+        bytes_free(&head);
+        bytes_free(&tail);
+        bytes_free(&s);
+    }
+}
+
+static void test_ngv_records(void) {
+    static const uint32_t c1[8] = { 5, 5, 1, 2, 2, 0, 0, 0 }, c2[8] = { 10, 10, 2, 4, 4, 0, 0, 0 };
+    uint8_t frame[144];
+    bytes_t s = { 0 }, k1 = { 0 }, k1cut = { 0 }, k2 = { 0 }, st = { 0 }, st2 = { 0 }, notst = { 0 };
+
+    memset(frame, 0xA5, sizeof(frame));
+    memcpy(frame, ngv_prefix, sizeof(ngv_prefix));
+    put_ngv_errored(&k1, 1, 0x50, frame, sizeof(frame));
+    put_ngv_errored(&k1cut, 1, 0x40, frame, 7);          /* cut: incl_len below orig_len */
+    put_ngv_errored(&k2, 2, 0x40, NULL, 0);
+    put_ngv_stats(&st, 1, c1);
+    put_ngv_stats(&st2, 1, c2);
+    put_ngv_stats(&notst, 1, c1);
+    notst.p[28] = 2;                                     /* another version: not ours to read */
+
+    put_ngv_marker(&s, NONCE, "CAND");
+    put_global(&s, 147);
+    put_rec_with(&s, 0, st.p, st.n);
+    put_rec_with(&s, 1, k1.p, k1.n);
+    put_hdr(&s, 1700000002, 0, k1cut.n, 100 + 144);
+    put(&s, k1cut.p, k1cut.n);
+    put_rec_with(&s, 3, k2.p, k2.n);
+    put_rec_with(&s, 4, st.p, st.n);                     /* the same counters again */
+    put_rec_with(&s, 5, st2.p, st2.n);                   /* changed, but within 60 s */
+    put_rec_with(&s, 6, notst.p, notst.n);
+    reset(MODE_ITS);
+    L->ngv = NGV_ON;
+    feed(s.p, s.n, 7);
+    check(npkts == 4, "ngv_records: of 7 records the 3 stats are no packets (%zu packets)", npkts);
+    check(npkts == 4 && pkts[0].dlt == 127 && pkts[0].len == k1.n && pkts[0].orig_len == k1.n &&
+            memcmp(pkts[0].data, k1.p, k1.n) == 0 && pkts[0].data[8] == 0x50 &&
+            pkts[0].has_signal && pkts[0].freq_khz == 5900000 && strcmp(pkts[0].channel, "180") == 0,
+            "ngv_records: an errored frame (Flags 0x50, FCS included) goes to Kismet unchanged, 5900 MHz, channel 180");
+    check(npkts == 4 && pkts[1].len == k1cut.n && pkts[1].orig_len == 100 + 144 &&
+            memcmp(pkts[1].data, k1cut.p, k1cut.n) == 0 && pkts[1].data[8] == 0x40,
+            "ngv_records: ... one cut short (incl_len %u of orig_len %u, Flags 0x40) as well", npkts == 4 ? pkts[1].len : 0,
+            npkts == 4 ? pkts[1].orig_len : 0);
+    check(npkts == 4 && pkts[2].len == 100 && memcmp(pkts[2].data, k2.p, k2.n) == 0,
+            "ngv_records: ... and a metadata-only record (type 2)");
+    check(npkts == 4 && pkts[3].len == notst.n && memcmp(pkts[3].data, notst.p, notst.n) == 0,
+            "ngv_records: a stats record of another version is passed on, not read");
+    check(messages_with("test: NGV detector on: the board heard 5 frames with errors (1 metadata only, 2 at "
+            "3 Mb/s), passed on 2, dropped 0 over the rate limit and 0 for a full buffer") == 1 &&
+            messages_with("NGV detector on: the board heard") == 1,
+            "ngv_records: the first stats record is said, the same one again and a change within 60 s are not "
+            "(%zu said)", messages_with("NGV detector"));
+
+    /* 60 s on, the change is said */
+    bytes_free(&s);
+    L->ngv_stats_at -= 61;
+    put_rec_with(&s, 7, st2.p, st2.n);
+    feed(s.p, s.n, 4096);
+    check(messages_with("test: NGV detector on: the board heard 10 frames with errors (2 metadata only, 4 at "
+            "3 Mb/s), passed on 4, dropped 0 over the rate limit and 0 for a full buffer") == 1 && npkts == 4,
+            "ngv_records: a change 60 s on is said");
+    /* ... but the same again 60 s on is not */
+    bytes_free(&s);
+    L->ngv_stats_at -= 61;
+    put_rec_with(&s, 7, st2.p, st2.n);
+    feed(s.p, s.n, 4096);
+    check(messages_with("NGV detector on: the board heard") == 2 && npkts == 4,
+            "ngv_records: the same again 60 s on is not said (%zu said)", messages_with("NGV detector"));
+    /* ... and a new stream says its first one whatever it says */
+    bytes_free(&s);
+    put_ngv_marker(&s, NONCE, "CAND");
+    put_global(&s, 147);
+    put_rec_with(&s, 8, st2.p, st2.n);
+    feed(s.p, s.n, 4096);
+    check(messages_with("the board heard 10 frames with errors") == 2 && L->sync_losses == 1,
+            "ngv_records: a new stream's first stats record is said again");
+    bytes_free(&s);
+
+    /* in ALL, as "all" */
+    put_ngv_marker(&s, NONCE, "ALL");
+    put_global(&s, 147);
+    bytes_free(&st);
+    put_ngv_stats(&st, 2, c1);
+    put_rec_with(&s, 0, st.p, st.n);
+    reset(MODE_ITS);
+    L->ngv = NGV_ALL;
+    feed(s.p, s.n, 4096);
+    check(npkts == 0 && messages_with("test: NGV detector all: the board heard 5 frames") == 1,
+            "ngv_records: ALL's stats say \"NGV detector all\"");
+    bytes_free(&s);
+
+    /* the fixed channel flags and signal (bytes 12-15) are matched too: one changed is a packet, not said */
+    for (int at = 12; at <= 14; at += 2) {
+        bytes_t odd = { 0 };
+        put_ngv_stats(&odd, 1, c1);
+        odd.p[at] ^= 0x01;
+        put_ngv_marker(&s, NONCE, "CAND");
+        put_global(&s, 147);
+        put_rec_with(&s, 0, odd.p, odd.n);
+        reset(MODE_ITS);
+        L->ngv = NGV_ON;
+        feed(s.p, s.n, 4096);
+        check(npkts == 1 && pkts[0].len == odd.n && memcmp(pkts[0].data, odd.p, odd.n) == 0 &&
+                messages_with("the board heard") == 0,
+                "ngv_records: a stats record with byte %d changed is passed on, not read (%zu packets, %zu said)",
+                at, npkts, messages_with("the board heard"));
+        bytes_free(&odd);
+        bytes_free(&s);
+    }
+
+    /* a record that happens to look like stats on a radio other than ITS-G5 is a packet */
+    put_start(&s, 127);
+    put_rec_with(&s, 0, st.p, st.n);
+    reset(MODE_WIFI);
+    feed(s.p, s.n, 4096);
+    check(npkts == 1 && messages_with("NGV") == 0, "ngv_records: Wi-Fi passes such a record on as it is");
+    bytes_free(&s);
+
+    bytes_free(&k1);
+    bytes_free(&k1cut);
+    bytes_free(&k2);
+    bytes_free(&st);
+    bytes_free(&st2);
+    bytes_free(&notst);
+}
+
+static void test_ngv_oldfw(void) {
+    bytes_t s = { 0 };
+
+    /* a plain answer to a START with NGV=CAND: firmware without the detector */
+    for (int i = 0; i < 3; i++) {
+        put_marker(&s, NONCE);
+        put_global(&s, 147);
+        put_recs(&s, i * 3, i * 3 + 3);
+    }
+    reset(MODE_ITS);
+    L->ngv = NGV_ON;
+    feed(s.p, s.n, 11);
+    check(npkts == 9 && capturing(L) && messages_with("test capturing (its)") == 3,
+            "ngv_oldfw: the capture goes on (%zu packets, %lu lost sync)", npkts, L->sync_losses);
+    check(messages_flagged("test: the board's firmware has no NGV (802.11bd) detector, so ngv=on does nothing: "
+            "flash the current sniffer firmware", MSGFLAG_ERROR) == 1,
+            "ngv_oldfw: the old-firmware error is said once, over three streams");
+    bytes_free(&s);
+
+    put_marker(&s, NONCE);
+    put_global(&s, 147);
+    reset(MODE_ITS);
+    L->ngv = NGV_ALL;
+    feed(s.p, s.n, 4096);
+    check(messages_with("so ngv=all does nothing") == 1, "ngv_oldfw: ... with ngv=all as \"ngv=all\"");
+    bytes_free(&s);
+
+    /* refused */
+    for (int i = 0; i < 2; i++) {
+        put_ngv_marker(&s, NONCE, i ? "OFF" : "NO");
+        put_global(&s, 147);
+        put_recs(&s, i, i + 1);
+    }
+    reset(MODE_ITS);
+    L->ngv = NGV_ON;
+    feed(s.p, s.n, 4096);
+    check(npkts == 2 && messages_flagged("test: the board refused the NGV detector (NGV=NO) although it is on its "
+            "ITS-G5 radio: see its UART0 log, or flash the current sniffer firmware", MSGFLAG_ERROR) == 1
+            && messages_with("the board refused") == 1 && messages_with("firmware has no NGV") == 0,
+            "ngv_oldfw: NO (or OFF) is the board refusing, on its ITS-G5 radio, said once, and the capture goes on");
+    bytes_free(&s);
+    /* ... in the board's word: OFF first is said as OFF */
+    put_ngv_marker(&s, NONCE, "OFF");
+    put_global(&s, 147);
+    put_recs(&s, 0, 1);
+    reset(MODE_ITS);
+    L->ngv = NGV_ON;
+    feed(s.p, s.n, 4096);
+    check(npkts == 1 && messages_flagged("test: the board refused the NGV detector (NGV=OFF) although it is on its "
+            "ITS-G5 radio: see its UART0 log, or flash the current sniffer firmware", MSGFLAG_ERROR) == 1
+            && messages_with("(NGV=NO)") == 0, "ngv_oldfw: an answer of OFF is said as NGV=OFF, not NO");
+    bytes_free(&s);
+
+    /* nothing asked, nothing said */
+    put_marker(&s, NONCE);
+    put_global(&s, 147);
+    put_recs(&s, 0, 2);
+    reset(MODE_ITS);
+    feed(s.p, s.n, 4096);
+    check(npkts == 2 && messages_with("NGV") == 0 && messages_with("test capturing (its)") == 1,
+            "ngv_oldfw: ngv=off says nothing of NGV");
+    bytes_free(&s);
+
+    /* the answer is judged with the ITS-G5 header: a START answered on Wi-Fi is just lost sync */
+    put_marker(&s, NONCE);
+    put_global(&s, 127);
+    reset(MODE_ITS);
+    L->ngv = NGV_ON;
+    feed(s.p, s.n, 4096);
+    check(messages_with("NGV") == 0 && messages_with("lost sync (the board sends link type 127, not 147)") == 1,
+            "ngv_oldfw: a plain answer in Wi-Fi's link type says nothing of NGV");
+    bytes_free(&s);
+}
+
+/* ------------------------------------------------------------------------------
  * BTLE
  * ---------------------------------------------------------------------------- */
 
@@ -882,7 +1479,8 @@ static void test_btle(void) {
  * Source definitions: the radio and the port from the name
  * ---------------------------------------------------------------------------- */
 
-/* parse_definition on a definition; *device and *uuid are the caller's to free */
+/* parse_definition on a definition, what it made of ngv= in parsed_ngv; *device and
+ * *uuid are the caller's to free */
 static int parse(const char *definition, char *msg, int *mode, unsigned int *channel,
         char **device, char *mac, char **uuid) {
     char def[256], *interface = NULL;
@@ -892,7 +1490,8 @@ static int parse(const char *definition, char *msg, int *mode, unsigned int *cha
     snprintf(def, sizeof(def), "%s", definition);
     msg[0] = mac[0] = '\0';
     *device = *uuid = NULL;
-    r = parse_definition(def, msg, mode, channel, &interface, device, mac, uuid, iface);
+    parsed_ngv = -1;
+    r = parse_definition(def, msg, mode, channel, &parsed_ngv, &interface, device, mac, uuid, iface);
     free(interface);
     cf_params_interface_free(iface);
     return r;
@@ -925,8 +1524,22 @@ static void test_definitions(void) {
         { "esp32c5-pts/../watchdog", NO_BOARD_NOW, MODE_WIFI, NULL },
         { "esp32c5-kitchen:device=/dev/ttyACM3", 1, MODE_WIFI, "/dev/ttyACM3" },
         { "esp32c5btle:device=/dev/ttyACM3", 1, MODE_BLE, "/dev/ttyACM3" },
+        /* ITS-G5 by each of its words, in any case; no '-' in any, as the port follows the first */
+        { "esp32c5its-ttyACM0", 1, MODE_ITS, "/dev/ttyACM0" },
+        { "esp32c5v2x-ttyACM0", 1, MODE_ITS, "/dev/ttyACM0" },
+        { "esp32c5ITSG5-ttyUSB1", 1, MODE_ITS, "/dev/ttyUSB1" },
+        { "esp32c580211p-ttyACM2", 1, MODE_ITS, "/dev/ttyACM2" },
+        { "esp32c5-ttyACM0:mode=V2X", 1, MODE_ITS, "/dev/ttyACM0" },
+        { "esp32c5its-ttyACM0:mode=wifi", 1, MODE_WIFI, "/dev/ttyACM0" },
+        { "esp32c5its:device=/dev/ttyACM3,channel=176", 1, MODE_ITS, "/dev/ttyACM3" },
+        { "esp32c5its-kitchen", NO_BOARD_NOW, MODE_ITS, NULL },
         { "esp32c5-ttyACM0:mode=lte", -1, -1, NULL },
         { "esp32c5-ttyACM0:channel=15", -1, MODE_WIFI, NULL },
+        /* the channels of one radio are not the other's: 180 is ITS-G5's, 173 Wi-Fi's */
+        { "esp32c5-ttyACM0:channel=180", -1, MODE_WIFI, NULL },
+        { "esp32c5its-ttyACM0:channel=173", -1, MODE_ITS, NULL },
+        { "esp32c5its-ttyACM0:channel=186", -1, MODE_ITS, NULL },
+        { "esp32c5its-ttyACM0:channel=36", -1, MODE_ITS, NULL },
         { "wlan0", 0, 0, NULL },
     };
 
@@ -956,11 +1569,60 @@ static void test_definitions(void) {
         check(r == NO_BOARD_NOW && mode == MODE_154, "esp32c5zigbee alone is 802.15.4 and looks for its board");
     }
 
+    /* channel= in ITS-G5 mode: any ITS channel to start on; without it, 180 */
+    {
+        char msg[STATUS_MAX], mac[13];
+        char *device, *uuid;
+        unsigned int channel = 0;
+        int mode = 0, r = parse("esp32c5its-ttyACM0:channel=184", msg, &mode, &channel, &device, mac, &uuid);
+        check(r == 1 && mode == MODE_ITS && channel == 184, "esp32c5its channel=184 starts on 184 (%u)", channel);
+        free(device);
+        free(uuid);
+        r = parse("esp32c5its-ttyACM0", msg, &mode, &channel, &device, mac, &uuid);
+        check(r == 1 && channel == 180, "esp32c5its starts on 180, the control channel (%u)", channel);
+        free(device);
+        free(uuid);
+        r = parse("esp32c5its-ttyACM0:channel=36", msg, &mode, &channel, &device, mac, &uuid);
+        check(r == -1 && strstr(msg, "channel=36 is not a channel the board can tune to in its mode") != NULL,
+                "esp32c5its channel=36: %s", msg);
+    }
+
     cf_params_interface_t *iface = cf_params_interface_new();
-    fill_channels(iface, MODE_WIFI);
-    check(iface->channels_len == 42, "42 Wi-Fi channels offered (%zu)", iface->channels_len);
+    fill_channels(iface, MODE_WIFI, 36);
+    check(iface->channels_len == 42, "42 Wi-Fi channels offered, whatever the channel to start on (%zu)",
+            iface->channels_len);
+    cf_params_interface_free(iface);
+    iface = cf_params_interface_new();
+    fill_channels(iface, MODE_ITS, 180);
+    check(iface->channels_len == 1 && strcmp(iface->channels[0], "180") == 0,
+            "ITS-G5 offers 180 alone, so Kismet does not hop it off the control channel (%zu)", iface->channels_len);
+    cf_params_interface_free(iface);
+    /* channel=176: 176 alone, not 180 beside it, which Kismet would hop with the 176
+     * it adds to the list itself */
+    iface = cf_params_interface_new();
+    fill_channels(iface, MODE_ITS, 176);
+    check(iface->channels_len == 1 && strcmp(iface->channels[0], "176") == 0,
+            "ITS-G5 with channel=176 offers 176 alone, so Kismet stays there rather than hop 180 and 176 (%zu)",
+            iface->channels_len);
+    cf_params_interface_free(iface);
+    {
+        size_t its = 0;
+        for (unsigned int ch = 0; ch <= 200; ch++)
+            its += channel_ok(MODE_ITS, ch);
+        check(its == 7 && channel_ok(MODE_ITS, 172) && channel_ok(MODE_ITS, 184) && !channel_ok(MODE_ITS, 177) &&
+                !channel_ok(MODE_WIFI, 180) && channel_ok(MODE_WIFI, 177),
+                "ITS-G5 can tune to the 7 even channels 172 to 184, Wi-Fi still to 177 and not 180");
+    }
     check(strcmp(make_hardware("3844BEBFC910"), "Espressif USB-Serial-JTAG (38:44:BE:BF:C9:10)") == 0,
             "hardware names the USB device, not the chip");
+    {
+        /* tests/test_kismet_v3.py holds the Python helper's UUIDs to these */
+        char *a = make_uuid(MODE_ITS, "3844BEBFC910", "/dev/ttyACM0"), *b = make_uuid(MODE_ITS, "", "/dev/ttyACM0");
+        check(strcmp(a, "E5C50004-0000-0000-0000-3844BEBFC910") == 0 &&
+                strcmp(b, "E5C50004-0000-0000-0000-931F359CC900") == 0, "ITS-G5's uuid has the mode digit 4 (%s, %s)", a, b);
+        free(a);
+        free(b);
+    }
 }
 
 /* ------------------------------------------------------------------------------
@@ -1110,7 +1772,7 @@ static void test_sysfs(void) {
     char *device, *uuid, **ttys;
     unsigned int channel;
     int master[2], n, mode;
-    static const char *modes[] = { "wifi", "zigbee", "btle" };
+    static const char *modes[] = { "wifi", "zigbee", "btle", "its" };
     static const char *macs[] = { "3844BEBFC910", "AABBCCDDEEFF" };
 
     snprintf(root, sizeof(root), "%s/sys", tree);
@@ -1156,14 +1818,16 @@ static void test_sysfs(void) {
     /* --list: each board once per radio, under names that give the radio and the port */
     {
         cf_params_list_interface_t **list = NULL;
-        bool names_ok = true, back_ok = true;
+        bool names_ok = true, back_ok = true, flags_ok = true;
         n = list_callback(caph, 1, msg, &list);
-        check(n == 6, "--list offers each board three times (%d)", n);
-        for (int i = 0; i < n && n == 6; i++) {
-            char name[64], hw[64];
-            snprintf(name, sizeof(name), "esp32c5%s-ttyACM%d", i % 3 == 0 ? "" : modes[i % 3], i / 3);
+        check(n == 8, "--list offers each board four times, once per radio (%d)", n);
+        for (int i = 0; i < n && n == 8; i++) {
+            char name[64], hw[64], flags[32];
+            snprintf(name, sizeof(name), "esp32c5%s-ttyACM%d", i % 4 == 0 ? "" : modes[i % 4], i / 4);
             snprintf(hw, sizeof(hw), "Espressif USB-Serial-JTAG (%s)",
-                    i / 3 ? "AA:BB:CC:DD:EE:FF" : "38:44:BE:BF:C9:10");
+                    i / 4 ? "AA:BB:CC:DD:EE:FF" : "38:44:BE:BF:C9:10");
+            snprintf(flags, sizeof(flags), "mode=%s", modes[i % 4]);
+            flags_ok = flags_ok && list[i]->flags != NULL && strcmp(list[i]->flags, flags) == 0;
             for (int j = 0; j < i; j++)
                 names_ok = names_ok && strcmp(list[i]->interface, list[j]->interface) != 0;
             names_ok = names_ok && strcmp(list[i]->interface, name) == 0 &&
@@ -1171,9 +1835,9 @@ static void test_sysfs(void) {
 
             /* each name, used as a definition, is that radio on that port */
             int r = parse(list[i]->interface, msg, &mode, &channel, &device, mac, &uuid);
-            snprintf(want, sizeof(want), "E5C5000%d-0000-0000-0000-%s", i % 3 + 1, macs[i / 3]);
-            snprintf(node, sizeof(node), "%s/ttyACM%d", devs, i / 3);
-            if (r != 1 || mode != i % 3 + 1 || strcmp(device, node) != 0 || strcmp(uuid, want) != 0) {
+            snprintf(want, sizeof(want), "E5C5000%d-0000-0000-0000-%s", i % 4 + 1, macs[i / 4]);
+            snprintf(node, sizeof(node), "%s/ttyACM%d", devs, i / 4);
+            if (r != 1 || mode != i % 4 + 1 || strcmp(device, node) != 0 || strcmp(uuid, want) != 0) {
                 printf("     %s -> %d %s %s %s\n", list[i]->interface, r, mode_name(mode),
                         device ? device : msg, uuid ? uuid : "");
                 back_ok = false;
@@ -1181,7 +1845,8 @@ static void test_sysfs(void) {
             free(device);
             free(uuid);
         }
-        check(names_ok, "the six names are distinct, the radio and the port in each, letters, digits and '-' only");
+        check(names_ok, "the eight names are distinct, the radio and the port in each, letters, digits and '-' only");
+        check(flags_ok, "each name's flags say its radio, mode=wifi, zigbee, btle or its");
         check(back_ok, "each listed name opens that radio on that board, with the board's MAC in the UUID");
         if (n > 0)
             free_list(list, n);
@@ -1197,16 +1862,17 @@ static void test_sysfs(void) {
         snprintf(b, sizeof(b), "%s/ttyACM1", devs);
         ha = hold_lock(a);
         n = list_names(names, sizeof(names));
-        check(ha > 0 && n == 3 && strcmp(names, "esp32c5-ttyACM1 esp32c5zigbee-ttyACM1 esp32c5btle-ttyACM1") == 0,
-                "a board whose port another process has locked is left out of --list, all three names (%s)", names);
+        check(ha > 0 && n == 4 && strcmp(names, "esp32c5-ttyACM1 esp32c5zigbee-ttyACM1 esp32c5btle-ttyACM1 "
+                    "esp32c5its-ttyACM1") == 0,
+                "a board whose port another process has locked is left out of --list, all four names (%s)", names);
         hb = hold_lock(b);
         n = list_names(names, sizeof(names));
         check(hb > 0 && n == 0, "every board in use: nothing listed, and no array left (%d)", n);
         release_lock(ha);
         release_lock(hb);
-        check(list_names(names, sizeof(names)) == 6, "offered again once the ports are free");
+        check(list_names(names, sizeof(names)) == 8, "offered again once the ports are free");
         fa = serial_open(a, msg, sizeof(msg));
-        check(fa >= 0 && !node_locked(a) && list_names(names, sizeof(names)) == 6,
+        check(fa >= 0 && !node_locked(a) && list_names(names, sizeof(names)) == 8,
                 "a port this process holds itself is not in use by another");
         close(fa);
     }
@@ -1319,12 +1985,22 @@ static void test_probe(void) {
         { "esp32c5zigbee", 1, "no Espressif USB-Serial-JTAG device" },
         { "esp32c5btle-serial1:channel=38", 1, "no Espressif USB-Serial-JTAG device" },
         { "esp32c5:mode=zigbee,channel=25", 1, "no Espressif USB-Serial-JTAG device" },
+        { "esp32c5its", 1, "no Espressif USB-Serial-JTAG device" },
+        { "esp32c5v2x-serial1:channel=176", 1, "no Espressif USB-Serial-JTAG device" },
         /* a port by name: claimed as always, plugged in or not */
         { "esp32c5-ttyACM9", 1, "" },
         /* wrong in itself: no retry would help */
         { "esp32c5:mode=lte", -1, "mode must be" },
         { "esp32c5:channel=15", -1, "not a channel" },
         { "esp32c5btle-ttyACM0:channel=6", -1, "not a channel" },
+        { "esp32c5its-ttyACM0:channel=6", -1, "not a channel" },
+        { "esp32c5:mode=its,channel=175", -1, "not a channel" },
+        { "esp32c5:mode=802.11p", -1, "mode must be wifi, zigbee, btle or its" },
+        /* the NGV detector: off, on or all, and on or all on ITS-G5 alone */
+        { "esp32c5its-ttyACM9:ngv=on", 1, "" },
+        { "esp32c5its-ttyACM0:ngv=maybe", -1, "esp32c5its-ttyACM0: ngv must be off, on or all" },
+        { "esp32c5:mode=wifi,ngv=on", -1,
+            "esp32c5: ngv=on needs mode its (the NGV detector is ITS-G5 only)" },
         /* not a name of ours, and no board to be found: not claimed */
         { "esp32c5foo", NO_BOARD_NOW, "no Espressif USB-Serial-JTAG device" },
         { "wlan0", 0, "" },
@@ -1552,6 +2228,122 @@ static void test_open(void) {
         free(c40b);
     }
     close(l2->fd);
+    l2->fd = -1;
+
+    /* ITS-G5: opened on 180, Kismet told radiotap and 180 alone; a set to any ITS
+     * channel is taken and sent to the board, one to a Wi-Fi channel refused */
+    {
+        char def[128], *uuid = NULL;
+        uint32_t dlt = 0;
+        cf_params_interface_t *iface = NULL;
+        cf_params_spectrum_t *spectrum = NULL;
+        memset(l2, 0, sizeof(*l2));
+        l2->caph = h2;
+        l2->fd = -1;
+        pthread_mutex_init(&l2->lock, NULL);
+        snprintf(def, sizeof(def), "esp32c5its-%s", pts);
+        msg[0] = '\0';
+        int r = open_callback(h2, 1, def, msg, &dlt, &uuid, &iface, &spectrum);
+        check(r == 1 && l2->mode == MODE_ITS && dlt == LINKTYPE_IEEE802_11_RADIOTAP && l2->channel == 180 &&
+                strcmp(iface->chanset, "180") == 0 && strcmp(h2->channel, "180") == 0 &&
+                iface->channels_len == 1 && strcmp(iface->channels[0], "180") == 0,
+                "ITS-G5 opens on 180, as radiotap (DLT %u), with 180 alone to hop (%s)", dlt, msg);
+        free(uuid);
+        if (iface != NULL)
+            cf_params_interface_free(iface);
+
+        local_channel_t *c180 = (local_channel_t *) chantranslate_callback(h2, "180");
+        local_channel_t *c184 = (local_channel_t *) chantranslate_callback(h2, "184");
+        local_channel_t *c176 = (local_channel_t *) chantranslate_callback(h2, "176");
+        local_channel_t *c36 = (local_channel_t *) chantranslate_callback(h2, "36");
+        local_channel_t *c173 = (local_channel_t *) chantranslate_callback(h2, "173");
+        msg[0] = '\0';
+        n = read(master, buf, sizeof(buf) - 1);     /* what the open sent, if anything */
+        /* Until START the board has not been told a channel, so a hop to 180 goes out */
+        check(l2->board_channel == 0 && chancontrol_callback(h2, 0, c180, msg) == 1 && strcmp(h2->channel, "180") == 0 &&
+                l2->board_channel == 180, "ITS-G5: a hop to 180 before any START is taken, and told to the board");
+        usleep(50000);
+        n = read(master, buf, sizeof(buf) - 1);
+        buf[n > 0 ? n : 0] = '\0';
+        check(strcmp(buf, "CHANNELS 180\n") == 0, "... as CHANNELS 180 (%zd bytes)", n);
+        /* START tells the board its channel too */
+        l2->board_channel = 0;
+        check(send_start(l2) == 0 && l2->board_channel == 180, "ITS-G5: START tells the board 180");
+        usleep(50000);
+        n = read(master, buf, sizeof(buf) - 1);
+        check(chancontrol_callback(h2, 0, c180, msg) == 1 && strcmp(h2->channel, "180") == 0,
+                "ITS-G5: a hop to 180, where the board is, is taken");
+        check(chancontrol_callback(h2, 8, c184, msg) == 1 && strcmp(h2->channel, "184") == 0 &&
+                chancontrol_callback(h2, 0, c176, msg) == 1 && strcmp(h2->channel, "176") == 0 &&
+                chancontrol_callback(h2, 0, c176, msg) == 1 && strcmp(h2->channel, "176") == 0,
+                "ITS-G5: a set to 184 and hops to 176 are taken");
+        usleep(50000);
+        n = read(master, buf, sizeof(buf) - 1);
+        buf[n > 0 ? n : 0] = '\0';
+        check(strcmp(buf, "CHANNELS 184\nCHANNELS 176\n") == 0, "... and the board is told CHANNELS 184, then 176, "
+                "and not the channel it is on already, which would only make it retune (%zd bytes)", n);
+
+        nmessages = 0;
+        check(chancontrol_callback(h2, 9, c36, msg) == 0 && strstr(msg, "cannot tune to channel 36 in its mode") != NULL &&
+                strcmp(h2->channel, "176") == 0 && nmessages == 1 && message_flags[0] == MSGFLAG_ERROR,
+                "ITS-G5: 36 is refused, told to Kismet as an error message, and 176 stays: %s", msg);
+        check(chancontrol_callback(h2, 10, c173, msg) == 0 && strcmp(h2->channel, "176") == 0,
+                "ITS-G5: 173, Wi-Fi's, is refused too");
+        /* A write that does not go through has told the board nothing.  With the board
+         * reading nothing, the pseudo-terminal full, a set to 184 is taken but fails to
+         * reach it after a second; the next hop to 184 is sent all the same, on a line
+         * of its own, as the failed write may have left the start of one behind. */
+        {
+            static char fill[65536];
+            double t0;
+            memset(fill, 'x', sizeof(fill));
+            /* full once the kernel has moved what it can to the reading side, too */
+            for (int idle = 0; idle < 3; ) {
+                if (write(l2->fd, fill, 256) > 0) {
+                    idle = 0;
+                    continue;
+                }
+                idle++;
+                usleep(50000);
+            }
+            t0 = now_s();
+            r = chancontrol_callback(h2, 11, c184, msg);
+            t0 = now_s() - t0;
+            check(r == 1 && strcmp(h2->channel, "184") == 0 && l2->board_channel == 0 && l2->line_cut && t0 >= 0.9,
+                    "ITS-G5: a set to 184 the board cannot be told, the port full, is taken and not counted as "
+                    "told (the write gave up after %.1f s)", t0);
+            for (int pass = 0; pass < 3; pass++) {
+                while (read(master, fill, sizeof(fill)) > 0)
+                    ;
+                usleep(20000);
+            }
+            check(chancontrol_callback(h2, 0, c184, msg) == 1 && l2->board_channel == 184 && !l2->line_cut,
+                    "... so the next hop to 184 is sent, and goes through");
+            usleep(50000);
+            n = read(master, buf, sizeof(buf) - 1);
+            buf[n > 0 ? n : 0] = '\0';
+            check(strcmp(buf, "\nCHANNELS 184\n") == 0, "... on a line of its own: a line end first, which the "
+                    "firmware takes for an empty line (%zd bytes)", n);
+        }
+        /* A lost sync, which may be a board that rebooted onto its own channel, and a
+         * dropped port leave the board's channel unknown */
+        handshake_now(l2);
+        check(l2->board_channel == 0 && chancontrol_callback(h2, 0, c184, msg) == 1 && l2->board_channel == 184,
+                "ITS-G5: after a lost sync a hop to 184, the channel the board was told, is sent again");
+        usleep(50000);
+        n = read(master, buf, sizeof(buf) - 1);
+        buf[n > 0 ? n : 0] = '\0';
+        check(strcmp(buf, "CHANNELS 184\n") == 0, "... as CHANNELS 184 (%zd bytes)", n);
+        drop_port(l2, "test");
+        check(l2->fd < 0 && l2->board_channel == 0, "ITS-G5: a dropped port forgets the board's channel");
+        free(c180);
+        free(c184);
+        free(c176);
+        free(c36);
+        free(c173);
+        if (l2->fd >= 0)
+            close(l2->fd);
+    }
     close(master);
 }
 
@@ -2936,6 +3728,373 @@ static void test_ssl_and_host(void) {
 #endif
 }
 
+/* ------------------------------------------------------------------------------
+ * The board's clock: what START tells it, and a step of this machine's clock while
+ * it captures (see "The board's clock" in the helper)
+ * ---------------------------------------------------------------------------- */
+
+/* A clock the test sets, in microseconds: BOOTTIME and REALTIME.  hold_us is how far
+ * BOOTTIME has moved when it is read again after REALTIME, as in read_clocks: the
+ * thread held up in between. */
+static int64_t fk_boot_us, fk_wall_us, fk_hold_us;
+static bool fk_wall_read;
+
+static int fake_clock_read(clockid_t id, struct timespec *ts) {
+    int64_t v;
+
+    if (id == CLOCK_BOOTTIME) {
+        v = fk_boot_us + (fk_wall_read ? fk_hold_us : 0);
+        fk_wall_read = false;
+    } else if (id == CLOCK_REALTIME) {
+        v = fk_wall_us;
+        fk_wall_read = true;
+    } else {
+        return -1;
+    }
+    ts->tv_sec = v / 1000000;
+    ts->tv_nsec = (v % 1000000) * 1000;
+    return 0;
+}
+
+/* send_start on a pipe: its result, and the time its START line gave (-1 for none) */
+static int start_on_pipe(long long *start_us) {
+    char line[128];
+    int p[2], r;
+    ssize_t n;
+
+    *start_us = -1;
+    if (pipe(p) < 0)
+        return -2;
+    L->fd = p[1];
+    r = send_start(L);
+    n = read(p[0], line, sizeof(line) - 1);
+    line[n > 0 ? n : 0] = '\0';
+    close(p[0]);
+    close(p[1]);
+    L->fd = -1;
+    char *s = strstr(line, "\nSTART ");
+    if (s != NULL)
+        *start_us = strtoll(s + 7, NULL, 10);
+    return r;
+}
+
+/* The answer to the last START: our marker and the header */
+static void put_answer(bytes_t *b, uint32_t linktype) {
+    put_marker(b, L->nonce);
+    put_global(b, linktype);
+}
+
+/* One record the board stamped (sec, usec), read the way the capture thread reads:
+ * follow_clock, then consume.  The time it went to Kismet with, {-1, -1} if none. */
+static struct timeval clock_rec(uint32_t sec, uint32_t usec) {
+    bytes_t b = { 0 };
+    uint8_t payload[40] = { 0 };
+    size_t before = npkts;
+    struct timeval none = { -1, -1 };
+
+    put_hdr(&b, sec, usec, sizeof(payload), sizeof(payload));
+    put(&b, payload, sizeof(payload));
+    memcpy(L->buf + L->buf_len, b.p, b.n);
+    L->buf_len += b.n;
+    bytes_free(&b);
+    follow_clock(L);
+    consume(L);
+    return npkts == before + 1 ? pkts[npkts - 1].ts : none;
+}
+
+static bool tv_is(struct timeval tv, long long sec, long usec) {
+    return (long long) tv.tv_sec == sec && (long) tv.tv_usec == usec;
+}
+
+static void test_clock(void) {
+    const int64_t T0 = 1795432137000000LL;  /* the wall clock at START */
+    bytes_t b = { 0 };
+    struct timeval tv, real;
+    long long start_us;
+    int r;
+
+    clock_read = fake_clock_read;
+    reset(MODE_WIFI);
+    L->channel = 6;
+    fk_boot_us = 1000 * 1000000LL;
+    fk_wall_us = T0;
+    fk_hold_us = 0;
+    r = start_on_pipe(&start_us);
+    check(r == 0 && start_us == T0,
+            "clock: START gives the board this machine's wall clock in microseconds (%lld)", start_us);
+    check(L->clock_known && L->start_wall_less_boot == T0 - fk_boot_us && L->shift_us == 0,
+            "clock: ... and the helper keeps that less the boot clock, from the same reading");
+
+    /* the clock is set 5 s ahead before the answer comes, as NTP can at boot: the
+     * board took the time before it */
+    fk_wall_us += 5000000;
+    put_answer(&b, mode_board_linktype(MODE_WIFI));
+    memcpy(L->buf, b.p, b.n);
+    L->buf_len = b.n;
+    bytes_free(&b);
+    tv = clock_rec(1795432137, 250000);
+    check(capturing(L) && tv_is(tv, 1795432142, 250000) && messages_with("clock was set +5.000 s") == 1,
+            "clock: a step between START and its answer moves the first packet too (%lld.%06ld)",
+            (long long) tv.tv_sec, (long) tv.tv_usec);
+
+    /* time going on, both clocks alike, as slewing moves them too */
+    fk_boot_us += 5000000;
+    fk_wall_us += 5000000;
+    tv = clock_rec(1795432142, 123456);
+    check(tv_is(tv, 1795432147, 123456) && L->shift_us == 5000000,
+            "clock: time going on moves nothing more (%lld.%06ld)", (long long) tv.tv_sec, (long) tv.tv_usec);
+
+    /* a change of 9 ms is not followed: the board's own spacing stays */
+    fk_wall_us += 9000;
+    tv = clock_rec(1795432143, 0);
+    check(tv_is(tv, 1795432148, 0) && L->shift_us == 5000000, "clock: a change of 9 ms is no step");
+
+    /* 50 ms in all is one (CLOCK_STEP_MIN_US is 10 ms), followed and said; 5 ms more is
+     * not.  Then back to where it was, for the steps below */
+    {
+        const int64_t keep_wall = fk_wall_us, keep_shift = L->shift_us;
+        nmessages = 0;
+        fk_wall_us += 41000;
+        tv = clock_rec(1795432143, 500000);
+        check(tv_is(tv, 1795432148, 550000) && L->shift_us == 5050000 &&
+                messages_with("test: this machine's clock was set +0.050 s; the board's packet times follow it") == 1,
+                "clock: a change of 50 ms is a step, followed and said (%lld.%06ld)", (long long) tv.tv_sec,
+                (long) tv.tv_usec);
+        fk_wall_us += 5000;
+        tv = clock_rec(1795432143, 600000);
+        check(tv_is(tv, 1795432148, 650000) && L->shift_us == 5050000 && nmessages == 1,
+                "clock: ... and 5 ms after it is none (%lld.%06ld)", (long long) tv.tv_sec, (long) tv.tv_usec);
+        fk_wall_us = keep_wall;
+        L->shift_us = keep_shift;
+    }
+
+    /* an hour ahead, from where it was at START: every packet from now on follows it */
+    nmessages = 0;
+    fk_wall_us += 3600 * 1000000LL - 9000;
+    tv = clock_rec(1795432144, 500000);
+    check(tv_is(tv, 1795432144 + 5 + 3600, 500000), "clock: a step of +3600 s moves the packet to %lld.%06ld",
+            (long long) tv.tv_sec, (long) tv.tv_usec);
+    check(messages_with("test: this machine's clock was set +3600.000 s; the board's packet times follow it") == 1 &&
+            nmessages == 1, "clock: ... and Kismet is told once (%s)", nmessages ? messages[0] : "");
+    tv = clock_rec(1795432145, 0);
+    check(tv_is(tv, 1795432145 + 3605, 0) && nmessages == 1, "clock: the next packet too, without telling again");
+
+    /* a reading held up between its reads, three times running, is not used */
+    fk_wall_us -= 7200 * 1000000LL;
+    fk_hold_us = 5000;
+    tv = clock_rec(1795432146, 0);
+    check(tv_is(tv, 1795432146 + 3605, 0), "clock: a reading held up 5 ms is not used");
+    fk_hold_us = 0;
+
+    /* ... and the next one is: two hours back, an hour behind the board */
+    tv = clock_rec(1795432147, 0);
+    check(tv_is(tv, 1795432147 + 5 - 3600, 0) && messages_with("clock was set -7200.000 s") == 1,
+            "clock: a step of -7200 s moves the packet back (%lld)", (long long) tv.tv_sec);
+
+    /* a suspend of 8 hours: the boot clock and the wall clock go on, and so did the
+     * board (the monotonic clock would have stopped) */
+    fk_boot_us += 8 * 3600 * 1000000LL;
+    fk_wall_us += 8 * 3600 * 1000000LL;
+    tv = clock_rec(1795432147 + 8 * 3600, 0);
+    check(tv_is(tv, 1795432147 + 8 * 3600 + 5 - 3600, 0) && nmessages == 2,
+            "clock: a suspend is no step (the boot clock, not the monotonic one)");
+
+    /* the microseconds carry and borrow; never before 1970 (the shift set by hand) */
+    L->clock_known = false;
+    L->shift_us = -1;
+    tv = clock_rec(100, 0);
+    check(tv_is(tv, 99, 999999), "clock: 100.000000 less 1 us is 99.999999");
+    L->shift_us = 1;
+    tv = clock_rec(100, 999999);
+    check(tv_is(tv, 101, 0), "clock: 100.999999 and 1 us is 101.000000");
+    L->shift_us = -200 * 1000000LL;
+    tv = clock_rec(100, 5);
+    check(tv_is(tv, 0, 0), "clock: never before 1970");
+
+    /* a new START starts again from the clock as it is: nothing is moved */
+    r = start_on_pipe(&start_us);
+    check(r == 0 && start_us == fk_wall_us && L->clock_known && L->shift_us == 0 &&
+            L->start_wall_less_boot == fk_wall_us - fk_boot_us,
+            "clock: a new START gives the clock as it is now, and moves nothing");
+
+    /* a START whose reading is held up every time: the wall clock as gettimeofday has
+     * it, and no step followed until the next START */
+    fk_hold_us = 5000;
+    gettimeofday(&real, NULL);
+    r = start_on_pipe(&start_us);
+    check(r == 0 && !L->clock_known &&
+            llabs(start_us - ((long long) real.tv_sec * 1000000 + real.tv_usec)) < 5000000,
+            "clock: a START whose reading is held up gives gettimeofday's time (%lld) ...", start_us);
+    fk_hold_us = 0;
+    put_answer(&b, mode_board_linktype(MODE_WIFI));
+    memcpy(L->buf, b.p, b.n);
+    L->buf_len = b.n;
+    L->synced = false;
+    L->kept = 0;
+    bytes_free(&b);
+    fk_wall_us += 60 * 1000000LL;
+    tv = clock_rec(1795460000, 7);
+    check(tv_is(tv, 1795460000, 7) && L->shift_us == 0, "clock: ... and moves no packet");
+
+    clock_read = clock_gettime;
+}
+
+/* The capture thread itself, over a pseudo-terminal, against a board that keeps time
+ * as the firmware does: START's time less its own clock when START came, then its own
+ * clock plus that (restart_stream and finish_record in esp32c5_sniffer.c).  The wall
+ * clock the helper reads is set an hour ahead while it captures. */
+static int64_t clock_step_s;
+
+static int stepped_clock_read(clockid_t id, struct timespec *ts) {
+    int r = clock_gettime(id, ts);
+    if (r == 0 && id == CLOCK_REALTIME)
+        ts->tv_sec += __atomic_load_n(&clock_step_s, __ATOMIC_SEQ_CST);
+    return r;
+}
+
+static int64_t clock_us(clockid_t id) {
+    struct timespec ts;
+    clock_gettime(id, &ts);
+    return timespec_us(&ts);
+}
+
+static void *run_capture_thread(void *arg) {
+    capture_thread((kis_capture_handler_t *) arg);
+    return NULL;
+}
+
+/* What the helper writes until a whole START line: its time and nonce.  False when
+ * none comes within 5 seconds. */
+static bool board_reads_start(int master, long long *start_us, char *nonce) {
+    char got[512];
+    size_t len = 0;
+    double until = now_s() + 5;
+
+    while (now_s() < until && len < sizeof(got) - 1) {
+        struct pollfd pfd = { .fd = master, .events = POLLIN };
+        if (poll(&pfd, 1, 100) <= 0)
+            continue;
+        ssize_t n = read(master, got + len, sizeof(got) - 1 - len);
+        if (n <= 0)
+            continue;
+        len += n;
+        got[len] = '\0';
+        char *s = strstr(got, "START ");
+        if (s != NULL && strchr(s, '\n') != NULL)
+            return sscanf(s, "START %lld %16s", start_us, nonce) == 2;
+    }
+    return false;
+}
+
+/* n records of 40 bytes stamped with the board's clock, written to the port, their
+ * times kept in times[] */
+static void board_sends(int master, bytes_t *b, int64_t offset_us, int64_t *times, int n) {
+    uint8_t payload[40] = { 0 };
+
+    for (int i = 0; i < n; i++) {
+        times[i] = clock_us(CLOCK_MONOTONIC) + offset_us;
+        put_hdr(b, times[i] / 1000000, times[i] % 1000000, sizeof(payload), sizeof(payload));
+        put(b, payload, sizeof(payload));
+    }
+    if (write(master, b->p, b->n) != (ssize_t) b->n)
+        printf("     the board's write was cut short\n");
+    bytes_free(b);
+}
+
+static bool packets_reach(size_t n) {
+    double until = now_s() + 5;
+    while (packets_now() < n && now_s() < until)
+        usleep(10000);
+    return packets_now() >= n;
+}
+
+static void test_clock_thread(void) {
+    kis_capture_handler_t *h = cf_handler_init("esp32c5");
+    local_esp32c5_t *l = new_local(h);
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    char err[STATUS_MAX], nonce[17] = "";
+    bytes_t b = { 0 };
+    int64_t before[5], after[5], wall_after = 0;
+    long long start_us = -1;
+    struct timespec until;
+    pthread_t thread;
+    bool started, answered = false, joined;
+
+    if (master < 0 || grantpt(master) < 0 || unlockpt(master) < 0) {
+        check(false, "clock thread: a pseudo-terminal to open");
+        return;
+    }
+    reset(MODE_WIFI);
+    l->name = (char *) "clk";
+    l->device = strdup(ptsname(master));
+    l->mode = MODE_WIFI;
+    l->dlt = mode_dlt(MODE_WIFI);
+    l->channel = 6;
+    l->on_radio = true;  /* START straight away, no MODE */
+    l->fd = serial_open(l->device, err, sizeof(err));
+    if (l->fd < 0) {
+        check(false, "clock thread: the pseudo-terminal opens (%s)", err);
+        close(master);
+        return;
+    }
+    __atomic_store_n(&clock_step_s, 0, __ATOMIC_SEQ_CST);
+    clock_read = stepped_clock_read;
+    started = pthread_create(&thread, NULL, run_capture_thread, h) == 0;
+
+    if (started && board_reads_start(master, &start_us, nonce)) {
+        /* the board takes START's time against its own clock, and answers */
+        int64_t offset_us = start_us - clock_us(CLOCK_MONOTONIC);
+        char marker[64];
+        snprintf(marker, sizeof(marker), "\n" START_MARKER " %s\n", nonce);
+        put_str(&b, marker);
+        put_global(&b, mode_board_linktype(MODE_WIFI));
+        board_sends(master, &b, offset_us, before, 5);
+        answered = packets_reach(5);
+        /* this machine's clock is set an hour ahead; the board knows nothing of it */
+        __atomic_store_n(&clock_step_s, 3600, __ATOMIC_SEQ_CST);
+        board_sends(master, &b, offset_us, after, 5);
+        wall_after = clock_us(CLOCK_REALTIME) + 3600 * 1000000LL;
+        packets_reach(10);
+    }
+    h->spindown = 1;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += 5;
+    joined = started && pthread_timedjoin_np(thread, NULL, &until) == 0;
+    clock_read = clock_gettime;
+    close(master);
+
+    int64_t real_start = clock_us(CLOCK_REALTIME);
+    check(started && joined, "clock thread: the capture thread runs, and ends when spun down");
+    check(start_us > 0 && llabs(start_us - real_start) < 5000000,
+            "clock thread: START gives the board this machine's time in microseconds (%lld, now %lld)",
+            start_us, (long long) real_start);
+    if (!joined)
+        return;
+    bool same = answered && npkts == 10, moved = npkts == 10, near = npkts == 10;
+    for (size_t i = 0; i < npkts && i < 10; i++) {
+        int64_t t = (int64_t) pkts[i].ts.tv_sec * 1000000 + pkts[i].ts.tv_usec;
+        if (i < 5)
+            same = same && t == before[i];
+        else
+            moved = moved && llabs(t - after[i - 5] - 3600 * 1000000LL) < 2000;
+        if (i >= 5)
+            near = near && llabs(t - wall_after) < 1000000;
+    }
+    check(same, "clock thread: before the step, the board's own times (%zu packets)", npkts);
+    check(moved, "clock thread: after it, the board's times an hour on");
+    check(near, "clock thread: ... which is this machine's clock as it is now");
+    double said = 0;
+    for (size_t i = 0; i < nmessages; i++) {
+        const char *s = strstr(messages[i], "clk: this machine's clock was set ");
+        if (s != NULL)
+            said = strtod(s + strlen("clk: this machine's clock was set "), NULL);
+    }
+    check(messages_with("clock was set") == 1 && fabs(said - 3600) < 0.01 &&
+            messages_with("clk capturing (wifi)") == 1,
+            "clock thread: the step is told to Kismet once (%.3f s)", said);
+    free(l->device);
+}
+
 int main(void) {
     char empty_tty[PATH_MAX];
 
@@ -2960,12 +4119,20 @@ int main(void) {
     test_injection();
     test_154();
     test_wifi_freq();
+    test_its();
+    test_ngv_option();
+    test_ngv_start_line();
+    test_ngv_marker();
+    test_ngv_records();
+    test_ngv_oldfw();
     test_btle();
+    test_clock();
     test_definitions();
     test_sysfs();
     test_probe();
     test_remote_busy();
     test_open();
+    test_clock_thread();
     test_exclusive();
     test_say_why();
     test_ping_watchdog();

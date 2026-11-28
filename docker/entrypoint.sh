@@ -22,18 +22,25 @@
 #
 # Environment:
 #   KISMET_SOURCES     source definitions separated by spaces (so none can contain one), e.g.
-#                        "esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee"
+#                        "esp32c5-ttyACM0:mode=wifi,type=esp32c5 esp32c5-ttyACM1:mode=zigbee,type=esp32c5"
 #                      or by the board's /dev/serial/by-id link, the same one as on the host
 #                      (its serial number is its MAC), which stays with it whatever ttyACM
 #                      number it gets:
-#                        "esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee"
+#                        "esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee,type=esp32c5"
 #                      kismet role: a source whose board is not there yet is added all the same;
-#                      Kismet shows the reason as its error and tries again every 5 s.
+#                      Kismet shows the reason as its error and tries again every 5 s. Add
+#                      type=esp32c5 to each, as the boards found by themselves get (see run_kismet).
 #                      Empty: every board found, each in the mode ESP32C5_MODE. Boards are found
 #                      by Espressif's USB ID (303a:1001), which the ESP32-C3, C6, H2, S3 and P4
 #                      share: with any of those plugged in too, list the sources instead, by
 #                      their by-id links, as a ttyACM number can go to another board after a replug.
-#   ESP32C5_MODE       wifi (the default), zigbee or btle, for boards found by themselves
+#   ESP32C5_MODE       wifi (the default), zigbee, btle or its (ITS-G5), for boards found by
+#                      themselves
+#   ESP32C5_NGV        off (the default, also when empty), on or all: the 802.11bd (NGV) detector
+#                      of the ITS-G5 boards found by themselves (ESP32C5_MODE its, v2x, itsg5 or
+#                      80211p, in any case) and of an ITS-G5 demo, added to their definitions as
+#                      ngv=. Not to KISMET_SOURCES, whose definitions take ngv= themselves.
+#                      Another value: the kismet and helper roles exit with status 2.
 #   ESP32C5_WAIT       for boards found by themselves (KISMET_SOURCES empty). kismet role: seconds
 #                      to wait at start for one to be plugged in (default 30), and once there are
 #                      some, until no more turn up (up to 10 s longer). helper role: only the
@@ -50,10 +57,10 @@
 #   KISMET_SERVER      helper: the Kismet to connect to, HOST:PORT (its web port, usually 2501)
 #   KISMET_APIKEY      helper: an API key with the datasource role, instead of the login (it wins
 #                      when both are set)
-#   ESP32C5_DEMO       demo image only: the fake board's radio (wifi, zigbee or btle; 802154 and
-#                      ble work too). The demo does not look for boards; sources in
-#                      KISMET_SOURCES are still added. Empty: no fake board, and the demo image
-#                      behaves like the Kismet image.
+#   ESP32C5_DEMO       demo image only: the fake board's radio (wifi, zigbee, btle or its; 802154,
+#                      ble, v2x, itsg5 and 80211p work too). The demo does not look for boards;
+#                      sources in KISMET_SOURCES are still added. Empty: no fake board, and the
+#                      demo image behaves like the Kismet image.
 #
 # The helper role hands the login to kismet_cap_esp32c5 as KISMET_CAP_APIKEY, or KISMET_CAP_USER
 # and KISMET_CAP_PASSWORD, in its environment: on its command line every account on the host could
@@ -289,6 +296,38 @@ find_boards() {
     done
 }
 
+is_its() {  # is_its MODE: one of ITS-G5's names, in any case (the helpers take ITS as its)
+    case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
+        its|v2x|itsg5|80211p) return 0 ;;
+    esac
+    return 1
+}
+
+# ESP32C5_NGV, checked once by the kismet and helper roles (check_ngv): off, on or all, in lower case
+NGV=off
+
+check_ngv() {
+    NGV=$(printf '%s' "${ESP32C5_NGV:-off}" | tr 'A-Z' 'a-z')
+    case "$NGV" in
+        off|on|all) ;;
+        *)
+            log "ESP32C5_NGV must be off, on or all"
+            exit 2
+            ;;
+    esac
+    [ "$NGV" = off ] && return 0
+    if [ -n "${KISMET_SOURCES:-}" ]; then
+        log "ESP32C5_NGV is not added to KISMET_SOURCES: give ngv=$NGV in the definitions there"
+    fi
+}
+
+# ",ngv=on" or ",ngv=all" for an ITS-G5 definition this script makes, when ESP32C5_NGV asks for it
+ngv_option() {  # ngv_option MODE
+    if [ "$NGV" != off ] && is_its "$1"; then
+        printf ',ngv=%s' "$NGV"
+    fi
+}
+
 sources() {
     if [ -n "${KISMET_SOURCES:-}" ]; then
         echo "$KISMET_SOURCES"
@@ -296,7 +335,7 @@ sources() {
     fi
     found=""
     for tty in $(find_boards); do
-        found="$found esp32c5-$tty:mode=${ESP32C5_MODE:-wifi}"
+        found="$found esp32c5-$tty:mode=${ESP32C5_MODE:-wifi}$(ngv_option "${ESP32C5_MODE:-wifi}")"
     done
     echo "$found"
 }
@@ -364,19 +403,25 @@ run_kismet() {  # run_kismet [KISMET-ARGS...]
             -v|--version|-h|--help) exec kismet "$@" ;;
         esac
     done
+    check_ngv
+    if [ "$NGV" != off ] && [ -z "${KISMET_SOURCES:-}" ] && ! is_its "${ESP32C5_MODE:-wifi}" &&
+            ! { [ -n "${ESP32C5_DEMO:-}" ] && is_its "$ESP32C5_DEMO"; }; then
+        log "ESP32C5_NGV is for ITS-G5 sources (ESP32C5_MODE or ESP32C5_DEMO its); no source here gets it"
+    fi
     set_login
     keep_devices_in_sync
     n=0
     if [ -n "${ESP32C5_DEMO:-}" ] && [ -f /opt/esp32c5/fake_board.py ]; then
-        case "$ESP32C5_DEMO" in
+        case "$(printf '%s' "$ESP32C5_DEMO" | tr 'A-Z' 'a-z')" in
             zigbee|802154) boot=802154 ;;
             btle|ble) boot=BLE ;;
+            its|v2x|itsg5|80211p) boot=ITS ;;
             *) boot=WIFI ;;
         esac
         python3 /opt/esp32c5/fake_board.py /tmp/esp32c5-demo "$boot" > /tmp/fake-board.log 2>&1 &
         sleep 1
         log "demo: a fake board on /tmp/esp32c5-demo"
-        set -- "$@" -c "esp32c5:device=/tmp/esp32c5-demo,mode=$ESP32C5_DEMO,name=demo"
+        set -- "$@" -c "esp32c5:device=/tmp/esp32c5-demo,mode=$ESP32C5_DEMO,name=demo$(ngv_option "$ESP32C5_DEMO"),type=esp32c5"
         n=$((n + 1))
     fi
     # The demo needs no hardware, and the compose demo service may not use any: with the fake board
@@ -405,6 +450,11 @@ run_kismet() {  # run_kismet [KISMET-ARGS...]
         settle
     fi
     for def in $defs; do
+        # A board found here is opened with the esp32c5 driver at once (type=), as the demo's is:
+        # without it, Kismet asks every capture helper whether the source is theirs, and when one
+        # says yes, it cancels the others' probes, which in this Kismet version can crash it
+        # (SIGSEGV) as it starts. The sources in KISMET_SOURCES are taken as they are.
+        [ -n "${KISMET_SOURCES:-}" ] || def="$def,type=esp32c5"
         log "source: $def"
         set -- "$@" -c "$def"
         n=$((n + 1))
@@ -426,6 +476,7 @@ run_kismet() {  # run_kismet [KISMET-ARGS...]
 
 run_helper() {
     : "${KISMET_SERVER:?KISMET_SERVER must be HOST:PORT of the Kismet to feed}"
+    check_ngv
     # The credentials reach kismet_cap_esp32c5 through its environment, not its command line,
     # where every account on the host could read them in the process list.
     if [ -n "${KISMET_APIKEY:-}" ]; then
