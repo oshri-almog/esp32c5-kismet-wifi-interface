@@ -75,7 +75,7 @@ jobs:
             echo "no ESP32-S3 configuration in this checkout: the app bundles the ESP32-C5 build alone"
           fi
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: firmware-builds
           path: |
@@ -133,7 +133,7 @@ jobs:
           done
           KR_NATIVE_TESTS=0 FIRMWARE_BUILDS="$builds" OUT="$PWD/dist" sh android/build-env/build.sh .
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-app
           path: dist/*.apk
@@ -149,7 +149,7 @@ jobs:
           tar -czf source/android-native-third-party.tar.gz --exclude=.git -C android/native third_party
           ls -l source
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-app-source
           path: source/*.tar.gz
