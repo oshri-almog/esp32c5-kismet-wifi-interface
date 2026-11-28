@@ -47,7 +47,9 @@ Not tested yet: ESP32-S3 boards on the phone, in capture and in the flasher (the
 
 ## Install
 
-The APK is built by the workflow `.github/workflows/android.yml` (the artifact `android-app` of each run), or by hand (see "Building the app"). Install it with `adb install kismet-remote-*.apk`, or copy it to the phone and open it there, allowing installs from that app when Android asks. The APK is signed with a debug key unless the build is given a keystore, so an APK from another build may need the old one uninstalled first.
+**Download:** each version's APK, `kismet-remote-<version>.apk`, is on the project's [Releases](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/releases) page, with its SHA-256 and the corresponding source of the GPL programs in it. Open the release on the phone, tap the APK, and allow installs from the browser when Android asks; or install it from a computer with `adb install kismet-remote-<version>.apk`. A release APK is signed with the project's release key, so a newer one installs over it and keeps its settings.
+
+Every push to `main` also builds the APK in the workflow `.github/workflows/android.yml` (the artifact `android-app` of each run; downloading it needs a GitHub login), and you can build it by hand (see "Building the app"). Those builds are signed with a debug key unless the build is given the release keystore (`KR_KEYSTORE`, `KR_KEYSTORE_PASSWORD`, `KR_KEY_ALIAS`, `KR_KEY_PASSWORD`), so to switch between a release APK and such a build, uninstall the app first.
 
 ## Set it up
 
