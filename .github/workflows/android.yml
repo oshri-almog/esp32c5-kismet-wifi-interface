@@ -84,6 +84,8 @@ jobs:
             firmware/build_*/bootloader/bootloader.bin
             firmware/build_*/partition_table/partition-table.bin
             firmware/build_*/esp32c5_sniffer.bin
+            firmware/build_*/esp32c5_sniffer.map
+            firmware/build_*/bootloader/bootloader.map
           if-no-files-found: error
 
   apk:
