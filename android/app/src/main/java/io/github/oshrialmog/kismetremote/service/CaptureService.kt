@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import io.github.oshrialmog.kismetremote.AppLog
 import io.github.oshrialmog.kismetremote.R
 import io.github.oshrialmog.kismetremote.Settings
+import io.github.oshrialmog.kismetremote.flash.Chip
 import io.github.oshrialmog.kismetremote.flash.Flasher
 import io.github.oshrialmog.kismetremote.gps.PhoneGps
 import io.github.oshrialmog.kismetremote.kismet.SourceRunner
@@ -273,7 +274,8 @@ class CaptureService : Service() {
                     CaptureState.put(SourceStatus(statusId(kind, id), id, kismet = "waiting for the flasher"))
                     return
                 }
-                val src = EspSource(this, id, cfg, s.nodeName, s.useGps)
+                // A board the flasher found to be an ESP32-S3 is never asked for the NGV detector
+                val src = EspSource(this, id, cfg, s.nodeName, s.useGps, knownS3 = flash.board == id && flash.chip == Chip.ESP32S3)
                 val runner = SourceRunner(src.name, { Settings.app.value.endpoint() }, src) { st ->
                     CaptureState.edit(src.id, src) { it.copy(kismet = st) }
                 }
@@ -292,7 +294,7 @@ class CaptureService : Service() {
                 running[key] = Running(runner) { why -> stopSource(runner, src.id, why) { src.shutdown() } }
                 CaptureState.hold(src.id)
                 runner.start()
-                AppLog.i("${src.name}: dongle $id on ${cfg.frequency}, ${cfg.gainDb?.let { "gain $it dB" } ?: "automatic gain"}, uuid ${src.uuid}")
+                AppLog.i("${src.name}: dongle $id, ${cfg.rtlMode.label}, on ${cfg.frequency}, ${cfg.gainDb?.let { "gain $it dB" } ?: "automatic gain"}, uuid ${src.uuid}")
             }
         }
     }

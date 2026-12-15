@@ -236,6 +236,31 @@ def ble_inject(ch, seq, old_firmware=False):
     return ble_record(b"\x5a\xe5\xc5\x00\x00\x99", data, seq, old_firmware)
 
 
+# --remote-id: a drone's Open Drone ID (ASTM F3411-22a), as fixed test bytes, at the neutral test position
+# 0.5, 0.5, 120 m (100 m above take-off), heading 90, 5 m/s: a Basic ID message (serial number
+# ESP32C5FAKERID000001, a multirotor) and a Location message, 25 bytes each. On Wi-Fi channel 6 a
+# beacon from 02:e5:c5:00:00:d1 carries both in a message pack, in the vendor element ASTM gives
+# (OUI FA:0B:BC, type 0x0D); in BTLE d1:00:00:c5:e5:5a (sent least significant byte first)
+# advertises them in turn, one message per legacy advertisement, as service data of UUID 0xFFFA
+# (app code 0x0D). Constants, not a generator.
+RID_BASIC = bytes.fromhex("02124553503332433546414b45524944303030303031000000")
+RID_LOCATION = bytes.fromhex("12205a1400404b4c00404b4c00c008c00898083a3270170100")
+RID_BSSID = bytes.fromhex("02e5c50000d1")
+RID_ADVA = bytes.fromhex("5ae5c50000d1")
+
+
+def rid_wifi_frame(ch, seq):
+    pack = bytes([0xF2, 25, 2]) + RID_BASIC + RID_LOCATION
+    vendor = bytes.fromhex("fa0bbc0d") + bytes([seq & 0xFF]) + pack
+    return beacon(ch, seq, b"ESP32C5-FAKE-RID", RID_BSSID, bytes([221, len(vendor)]) + vendor)
+
+
+def rid_ble_frame(ch, seq, old_firmware=False):
+    msg = RID_LOCATION if seq % 4 >= 2 else RID_BASIC
+    data = bytes([3 + 2 + len(msg), 0x16, 0xFA, 0xFF, 0x0D, seq & 0xFF]) + msg
+    return ble_record(RID_ADVA, data, seq, old_firmware)
+
+
 # ITS-G5: 802.11 OCB data frames without FCS, as the firmware hands them over, from the station to
 # the broadcast address with the wildcard BSSID, then LLC/SNAP and GeoNetworking (ethertype 0x8947).
 # The first three are the frames the ITS-G5 parser of the ESP32-C5 ITS receiver (esp32-c5-its,
@@ -535,11 +560,12 @@ NONCE_RE = re.compile(r"[0-9A-Za-z]{1,16}")
 class FakeBoard:
     def __init__(self, path, mode, garble_every=0, inject_every=0, restart_every=0,
                  vanish=False, old_firmware=False, lacks=None, silent=False, lacks_ngv=False,
-                 firmware_clock=False):
+                 firmware_clock=False, remote_id=False):
         self.lacks_ngv = lacks_ngv
         # The firmware's clock: its own (monotonic, from 0 at boot) plus what the last START with a time made of
         # it; without firmware_clock, the wall clock
         self.firmware_clock = firmware_clock
+        self.remote_id = remote_id
         self.boot_us = time.monotonic_ns() // 1000
         self.clock_offset_us = 0
         # The NGV detector of this stream, its counters, buckets, cycle and stats timer (ngv_*)
@@ -761,6 +787,8 @@ class FakeBoard:
     def record(self):
         ch = self.current_channel()
         frame = FRAMES[self.mode](ch, self.seq)
+        if self.remote_id and self.seq % 2 and ((self.mode == "wifi" and ch == 6) or self.mode == "ble"):
+            frame = (rid_wifi_frame if self.mode == "wifi" else rid_ble_frame)(ch, self.seq)
         self.seq += 1
         if frame is None:
             if self.mode == "its":
@@ -866,6 +894,10 @@ def main():
                     help="stamp records as the firmware does, by its own clock from boot plus what "
                          "the last START with a time made of it (taken when the line was read), "
                          "instead of by the wall clock")
+    ap.add_argument("--remote-id", action="store_true",
+                    help="also be a drone sending Open Drone ID: every other record on Wi-Fi channel "
+                         "6 is its beacon, and every other in BTLE its advertisement (fixed test "
+                         "bytes at 0.5, 0.5)")
     ap.add_argument("--silent", action="store_true",
                     help="say nothing at all and ignore every command, as a board with other "
                          "firmware or in download mode does")
@@ -880,7 +912,7 @@ def main():
     try:
         FakeBoard(args.path, mode, args.garble, args.inject, args.restart_every, args.vanish,
                   args.old_firmware, lacks, args.silent, lacks_ngv="NGV" in args.lacks,
-                  firmware_clock=args.firmware_clock).run()
+                  firmware_clock=args.firmware_clock, remote_id=args.remote_id).run()
     except KeyboardInterrupt:
         pass
 

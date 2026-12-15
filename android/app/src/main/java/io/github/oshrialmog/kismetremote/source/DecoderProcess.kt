@@ -32,6 +32,8 @@ class DecoderProcess(
     private val workDir: File? = null,
     private val restartDelayMs: Long = 3000,
     private val log: (String) -> Unit = {},
+    /** Set in the program's environment at each start (iridium-sniffer: HOME, where it keeps its FFTW plans) */
+    private val env: Map<String, String> = emptyMap(),
     private val onLine: (String) -> Unit,
 ) {
     /** A program whose command is the same at every start */
@@ -43,7 +45,7 @@ class DecoderProcess(
         restartDelayMs: Long = 3000,
         log: (String) -> Unit = {},
         onLine: (String) -> Unit,
-    ) : this(name, { command }, feed, workDir, restartDelayMs, log, onLine)
+    ) : this(name, { command }, feed, workDir, restartDelayMs, log, onLine = onLine)
 
     @Volatile private var process: Process? = null
     @Volatile private var stopped = false
@@ -72,6 +74,7 @@ class DecoderProcess(
         val cmd = command()
         val pb = ProcessBuilder(cmd)
         workDir?.let { pb.directory(it) }
+        pb.environment().putAll(env)
         val p = feed.start(pb)
         killedFor = null
         // this run's stderr alone says why it ends: not the last run's lines (an "out of memory"
@@ -94,7 +97,16 @@ class DecoderProcess(
     private fun readLines(p: Process) {
         try {
             p.inputStream.bufferedReader().forEachLine { line ->
-                if (process === p) onLine(line)
+                if (process !== p) return@forEachLine
+                // a line the adapter fails on is that line's loss: not this thread's end, which
+                // would leave the program blocked on a full pipe (or, uncaught, end the app).
+                // Exception, not RuntimeException: Android's org.json.JSONException is a checked one
+                try {
+                    onLine(line)
+                } catch (e: Exception) {
+                    // not the line itself: a decoder's line may hold message text, which the app keeps nowhere
+                    log("$name: a line its handler failed on, left out (${e.javaClass.simpleName}: ${e.message?.take(80)})")
+                }
             }
         } catch (_: IOException) {
         }

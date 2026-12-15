@@ -1,7 +1,8 @@
 # libkrnative.so: libusb and librtlsdr, linked statically, and the JNI side of the app's RTL-SDR
 # support: an rtl_tcp server on a dongle the app opened through Android's USB host API
-# (krnative.c), the ADS-B demodulator (adsb.c), the UAT decoder (uat.c, with dump978) and the
-# I/Q writer that feeds decoders running as programs of their own (iqsrc.c).
+# (krnative.c), the ADS-B demodulator (adsb.c), the UAT decoder (uat.c, with dump978), the
+# FLARM-band decoder (flarm.c: ADS-L, OGN, the FLARM clear header) and the I/Q writer that feeds
+# decoders running as programs of their own (iqsrc.c).
 # build-native.sh builds it with the NDK's toolchain file, once per ABI; rtl_433 and the
 # programs in programs/ are built on their own.
 #
@@ -53,7 +54,7 @@ add_library(dump978 STATIC
 target_include_directories(dump978 PUBLIC ${TP}/dump978 ${TP}/dump978/fec)
 target_compile_options(dump978 PRIVATE -O2 -fvisibility=hidden -w)
 
-add_library(krnative SHARED krnative.c adsb.c uat.c iqsrc.c)
+add_library(krnative SHARED krnative.c adsb.c uat.c flarm.c iqsrc.c)
 target_compile_options(krnative PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(krnative PRIVATE rtlsdr dump978 log m)
 # 16 KB pages, which newer Android devices use

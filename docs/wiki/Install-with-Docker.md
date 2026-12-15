@@ -651,11 +651,13 @@ The build gets two names, so that both ways of running it use the result: `docke
 
 ### Another Kismet commit
 
-The image builds Kismet at commit `cfe427074`, the one the source was developed against. To try another, set `KISMET_REF`. This example builds Kismet's newest code, on its `master` branch; put a commit hash or a tag in place of `master` to build that one:
+The image builds Kismet at `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`), the one the source was developed against. To try another, set `KISMET_REF`. This example builds Kismet's newest code, on its `master` branch; put a commit hash or a tag in place of `master` to build that one:
 
 ```bash
-sudo docker build -f docker/Dockerfile --build-arg KISMET_REF=master -t esp32c5-kismet .
+sudo docker build -f docker/Dockerfile --build-arg KISMET_REF=master --build-arg KISMET_PATCHES= -t esp32c5-kismet .
 ```
+
+`KISMET_PATCHES=` (empty) leaves out the upstream fixes in `kismet/patches/`: they are made against `kismet-2026-10-R1` and may not apply to another commit, and a newer one may have them already.
 
 A later build with the same `KISMET_REF` takes Kismet from Docker's cache, even after `master` has moved on; add `--no-cache` to fetch it again.
 
@@ -747,7 +749,7 @@ These come from Kismet itself, or from the libwebsockets library, not from this 
 
 | Line | Why |
 |---|---|
-| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Kismet at this commit logs it at every start. Harmless; do not treat "ERROR" lines alone as a failure. |
+| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Kismet at `cfe427074`, which the image built before R1, logged it at every start; R1 does not. Harmless; do not treat "ERROR" lines alone as a failure. |
 | `ALERT: ROOTUSER Kismet is running as root` | Kismet runs as root inside the container. |
 | `INFO: (HTTPD) Could not read session data file, skipping loading saved sessions.` | A new, empty `kismet-home` volume. |
 | `Launching remote capture server on 127.0.0.1 3501` | Kismet's legacy TCP remote capture port, kept on the container's loopback, where nothing outside can reach it. |

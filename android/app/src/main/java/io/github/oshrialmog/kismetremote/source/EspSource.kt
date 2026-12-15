@@ -6,6 +6,7 @@ import io.github.oshrialmog.kismetremote.BuildConfig
 import io.github.oshrialmog.kismetremote.EspConfig
 import io.github.oshrialmog.kismetremote.esp.BoardLink
 import io.github.oshrialmog.kismetremote.esp.Channels
+import io.github.oshrialmog.kismetremote.esp.NgvMode
 import io.github.oshrialmog.kismetremote.esp.PcapRecord
 import io.github.oshrialmog.kismetremote.esp.Radio
 import io.github.oshrialmog.kismetremote.esp.Records
@@ -20,6 +21,9 @@ import kotlin.math.max
  * helper's Connection (remote.py), with the same answers to Kismet and the same messages, and the
  * same uuid for the same board and radio (E5C5000M-0000-0000-0000-<MAC>), so a board moved from a
  * Pi to the phone is the source Kismet already knows.
+ *
+ * [knownS3]: the flasher found the board to be an ESP32-S3, which has no V2X: its START never asks
+ * for the NGV detector.
  */
 class EspSource(
     private val context: Context,
@@ -27,8 +31,11 @@ class EspSource(
     config: EspConfig,
     nodeName: String,
     private val useGps: Boolean,
+    knownS3: Boolean = false,
 ) : SourceProtocol {
     val radio: Radio = config.radio
+    /** The NGV (802.11bd) detector the board's START asks for: the board's setting on V2X, else OFF */
+    val ngv: NgvMode = NgvMode.forBoard(radio, config.ngv, knownS3)
     private val macHex = mac.replace(":", "").uppercase()
     val id = "esp:$mac"
     val name: String = config.name.ifBlank { "$nodeName-${macHex.takeLast(4).lowercase()}" }
@@ -47,6 +54,8 @@ class EspSource(
         append("esp32c5${radio.nameWord}-$macHex:name=$name,mode=${radio.kismetMode}")
         // A list in double quotes, or Kismet keeps only its first item
         if (channelList.isNotEmpty()) append(",channels=\"$channelList\"")
+        // The helpers' option, for Kismet's list of sources: the app itself sends it with START
+        if (ngv != NgvMode.OFF) append(",ngv=${ngv.key}")
     }
 
     private val channels: List<String> = Channels.offered(radio, namedChannels).map { it.toString() }
@@ -94,13 +103,13 @@ class EspSource(
                 this.session = session
                 stopBoard()  // a second OPENREQ replaces the first
                 channel = radio.initialChannel.toString()
-                BoardLink(context, mac, radio, listOf(radio.initialChannel), 250, name, ::onPacket, ::onStatus).also {
+                BoardLink(context, mac, radio, listOf(radio.initialChannel), 250, name, ::onPacket, ::onStatus, ngv).also {
                     link = it
                     it.start()
                 }
             }
         } ?: return
-        AppLog.i("$name: opening board $mac for ${radio.kismetMode}")
+        AppLog.i("$name: opening board $mac for ${radio.kismetMode}" + if (ngv != NgvMode.OFF) ", NGV detector ${ngv.key}" else "")
         // The answer says whether the board could be opened, as the C helper's open callback does
         l.awaitFirstAttempt(FIRST_OPEN_WAIT_MS)
         l.openError?.let { e ->
@@ -321,10 +330,22 @@ class EspSource(
     /**
      * The board's status, to the log and to Kismet's messages without flooding them: opened,
      * capturing and lost sync once per change between them; the same error at most once every
-     * [STATUS_REPEAT_MS], with how often it came meanwhile.
+     * [STATUS_REPEAT_MS], with how often it came meanwhile. The NGV detector's go as the board's
+     * link gives them, as remote.py passes them on: "ngv" (said once per link) as an error, on the
+     * card's warning line, and "ngv-stats" (which the link paces itself) as a message.
      */
     private fun onStatus(text: String, kind: String) {
-        status { it.copy(device = text.removePrefix("$name: ").removePrefix(name).trim()) }
+        val short = text.removePrefix("$name: ").removePrefix(name).trim()
+        if (kind == "ngv") {
+            status { it.copy(warning = short) }
+            say(text, KismetV3.MSG_ERROR)
+            return
+        }
+        status { it.copy(device = short) }
+        if (kind == "ngv-stats") {
+            say(text)
+            return
+        }
         val now = System.currentTimeMillis()
         var told = text
         synchronized(errors) {

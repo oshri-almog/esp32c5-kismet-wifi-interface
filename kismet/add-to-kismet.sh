@@ -21,15 +21,16 @@
 #   - copies the ITS-G5 phy (phy_itsg5.h, phy_itsg5.cc and its decoder, its_decode.h and
 #     its_decode.c) and its web UI module (http_data/js/kismet.ui.itsg5.js) into the tree,
 #     the same way, registers the phy in kismet_server.cc after Kismet's last one, and adds its
-#     two objects to Makefile.in, after that phy's. A board in its "its" mode hears V2X
+#     two objects to Makefile.in, after the radiation phy's. A board in its "its" mode hears V2X
 #     (IEEE 802.11p at 5.9 GHz: CAM, DENM, SPATEM, MAPEM...), which reaches Kismet as 802.11
 #     radiotap; dot11 makes a bare "Wi-Fi Client" of each station, and this phy decodes the
 #     GeoNetworking and CAM/DENM content into a V2X device of its own (phy_itsg5.h says more)
 #   - copies the ADS-B phy's extension (phy_adsb_ext.h, phy_adsb_ext.cc, adsb_ext_records.h) and
 #     its web UI module (http_data/js/kismet.ui.adsb_ext.js), adds its object to Makefile.in and
 #     hooks it into phy_adsb: an include and a member in phy_adsb.h, its construction in
-#     phy_adsb.cc. It turns JSON records of aircraft heard other ways than 1090 MHz ("uat978",
-#     UAT 978 MHz from the Android app, so far) into the same ADS-B devices, and tags each device
+#     phy_adsb.cc. It turns JSON records of aircraft heard other ways than 1090 MHz (the Android
+#     app's "uat978", "vdl2", "acars", "hfdl", "hfdl_gs", "adsl", "ogn", "flarm" and "satcom")
+#     into the same ADS-B devices, and tags each device
 #     with the links it was heard on. It also fixes phy_adsb's parsed-JSON path, which refused an
 #     ICAO address given as a string and threw on one given as a number (an upstream bug; skipped,
 #     with a note, where that code has changed)
@@ -37,6 +38,11 @@
 #     its web UI module (http_data/js/kismet.ui.radiosonde.js), registers the phy after the ITS-G5
 #     one and adds its object to Makefile.in: a device for each radiosonde whose "RADIOSONDE" JSON
 #     records the Android app sends over an rtl433 source
+#   - copies the IRIDIUM phy (phy_iridium.h, phy_iridium.cc; its records are read by
+#     adsb_ext_records.h) and its web UI module (http_data/js/kismet.ui.iridium.js), registers the
+#     phy after the RADIOSONDE one and adds its object to Makefile.in: a device for each Iridium
+#     satellite and each receiving source's Iridium activity, from the Android app's
+#     "iridium_sat" and "iridium_activity" records
 #   - regenerates configure, when configure.ac has changed since it was made
 #   - fixes seven bugs in Kismet's capture framework that every capture helper has. They are
 #     upstream bug fixes, not part of the esp32c5 source, and each goes to Kismet as a change
@@ -55,7 +61,8 @@
 #         call any thread may make, and the loop asks for the write itself
 #         (LWS_CALLBACK_EVENT_WAIT_CANCELLED). cf_handler_spindown wakes it too, so that a
 #         helper whose capture ended after its last frame was sent disconnects instead of
-#         staying connected with nothing to send.
+#         staying connected with nothing to send. A Kismet with upstream's own fix for the
+#         bursts (2026-10-R1 and later) gets only that last part.
 #       - a websocket that closes while the service loop is about to wait (the close
 #         handshake timing out, say) left the loop asleep with shutdown set: the capture
 #         process kept its port and the framework never reconnected. The close now wakes it.
@@ -236,20 +243,75 @@ edit(".gitignore", after_line(
     "capture_esp32c5/kismet_cap_esp32c5\n",
     "capture_esp32c5/kismet_cap_esp32c5"))
 
-# The ITS-G5 phy goes in after Kismet's last phy, the radiation one: its dissector runs after
-# dot11's whatever the order, by its priority, but a new phy id at the end keeps the ids of
-# Kismet's own phys what they were. Its two objects join the kismet binary's list, which goes on
-# after that line (a C object: the decoder is C99, like mpack.c in that list).
+# The ITS-G5 phy is registered after Kismet's last phy, whichever that is (the radiation one at
+# cfe427074; the cellular, Meshtastic, MeshCore and ANT ones come after it since): its dissector
+# runs after dot11's whatever the order, by its priority, but a new phy id at the end keeps the
+# ids of Kismet's own phys what they were. Its two objects join the kismet binary's list, on a
+# line of their own after the one that holds the radiation phy's object, which the list goes on
+# after (a C object: the decoder is C99, like mpack.c in that list).
+def after_last_line(anchor, addition, marker):
+    """Inserts addition after the last (whole) line containing anchor, unless marker is
+    already there."""
+    def change(text):
+        if marker in text:
+            return text
+        at = text.rfind(anchor)
+        if at < 0:
+            sys.exit("anchor not found, Kismet has changed: %r" % anchor)
+        # The line has to be one of main's own registrations: indented as the addition is, in
+        # the same function as the first one, and under no preprocessor conditional (a phy
+        # registered in a helper or in an #ifdef block would take the addition with it)
+        start = text.rfind("\n", 0, at) + 1
+        indent = addition[:len(addition) - len(addition.lstrip(" \t"))]
+        if text[start:at] != indent:
+            sys.exit("anchor not found, Kismet has changed: the last %r is not indented as "
+                     "main's" % anchor)
+        first = text.find(anchor)
+        if re.search(r"^\}", text[first:at], re.M):
+            sys.exit("anchor not found, Kismet has changed: the last %r is in another "
+                     "function than the first" % anchor)
+        depth = 0
+        for line in text[:at].splitlines():
+            directive = line.strip()
+            if re.match(r"#\s*if", directive):
+                depth += 1
+            elif re.match(r"#\s*endif", directive):
+                depth -= 1
+        if depth != 0:
+            sys.exit("anchor not found, Kismet has changed: the last %r is under a "
+                     "preprocessor conditional" % anchor)
+        end = text.index("\n", at) + 1
+        return text[:end] + addition + text[end:]
+    return change
+
+
+def in_object_list(anchor, addition, marker):
+    """Inserts addition, a line of objects that ends in a backslash, after the line of a
+    Makefile object list that holds anchor, unless marker is already there. The list has to
+    go on after that line, which is to say that it ends in a backslash too."""
+    def change(text):
+        if marker in text:
+            return text
+        at = text.find(anchor)
+        if at < 0:
+            sys.exit("anchor not found, Kismet has changed: %r" % anchor)
+        end = text.index("\n", at)
+        if not text[:end].rstrip(" \t").endswith("\\"):
+            sys.exit("anchor not found, Kismet has changed: %r ends its list" % anchor)
+        return text[:end + 1] + addition + text[end + 1:]
+    return change
+
+
 edit("kismet_server.cc", after_line(
     '#include "phy_radiation.h"',
     '#include "phy_itsg5.h"\n',
     '"phy_itsg5.h"'))
-edit("kismet_server.cc", after_line(
-    "new kis_radiation_phy()",
+edit("kismet_server.cc", after_last_line(
+    "devicetracker->register_phy_handler(",
     "    devicetracker->register_phy_handler(dynamic_cast<kis_phy_handler *>(new kis_itsg5_phy()));\n",
     "new kis_itsg5_phy()"))
-edit("Makefile.in", after_line(
-    "phy_80211_ssidtracker.cc.o phy_radiation.cc.o \\",
+edit("Makefile.in", in_object_list(
+    "phy_radiation.cc.o",
     "\tits_decode.c.o phy_itsg5.cc.o \\\n",
     "phy_itsg5.cc.o"))
 
@@ -403,6 +465,73 @@ def ws_wake_service(text):
 
 
 edit("capture_framework.c", ws_wake_service)
+
+
+# The same fix's second half, for a Kismet that has upstream's own (2026-10-R1 and later,
+# 6cb56fd1a): its sending threads wake the loop with lws_cancel_service and the loop asks for the
+# write in LWS_CALLBACK_EVENT_WAIT_CANCELLED, which the edit above leaves alone. But
+# cf_handler_spindown only wakes the TCP and IPC loop, the websocket loop asks for a write only
+# when a frame waits, and a write with nothing to send only skips: a helper whose capture ended
+# after its last frame had gone out stayed connected with nothing to do. cf_handler_spindown wakes
+# the websocket loop too now, the loop asks for the write when spinning down, and that write ends
+# the connection.
+SPINDOWN_UPSTREAM_OLD = """    pthread_mutex_lock(&(caph->handler_lock));
+    caph->spindown = 1;
+    pthread_mutex_unlock(&(caph->handler_lock));
+
+    cf_handler_wake_loop(caph);
+}
+"""
+SPINDOWN_UPSTREAM_NEW = """    pthread_mutex_lock(&(caph->handler_lock));
+    caph->spindown = 1;
+    pthread_mutex_unlock(&(caph->handler_lock));
+
+    cf_handler_wake_loop(caph);
+
+#ifdef HAVE_LIBWEBSOCKETS
+    /* The websocket loop sleeps until something wakes it; it finishes sending and
+     * disconnects once it sees spindown */
+    if (caph->use_ws && caph->lwscontext != NULL)
+        lws_cancel_service(caph->lwscontext);
+#endif
+}
+"""
+CANCELLED_UPSTREAM_OLD = """            pthread_mutex_lock(&caph->out_ringbuf_lock);
+            caph->lwswake = 0;
+            if (caph->lwsring != NULL && caph->lwsclientwsi != NULL &&
+                    lws_ring_get_element(caph->lwsring, &caph->lwstail) != NULL)
+                lws_callback_on_writable(caph->lwsclientwsi);
+"""
+CANCELLED_UPSTREAM_NEW = """            /* spindown is written under handler_lock: read it there first, so the
+             * two locks are never nested and out_ringbuf_lock is held once, throughout */
+            pthread_mutex_lock(&caph->handler_lock);
+            int ws_spinning_down = caph->spindown;
+            pthread_mutex_unlock(&caph->handler_lock);
+            pthread_mutex_lock(&caph->out_ringbuf_lock);
+            caph->lwswake = 0;
+            /* and when spinning down with nothing left to send: that write finishes */
+            if (caph->lwsring != NULL && caph->lwsclientwsi != NULL &&
+                    (ws_spinning_down ||
+                     lws_ring_get_element(caph->lwsring, &caph->lwstail) != NULL))
+                lws_callback_on_writable(caph->lwsclientwsi);
+"""
+
+def ws_spindown_wakes(text):
+    if "static void cf_ws_wake(" not in text:
+        return text  # not upstream's wake-up: the edit above made, or said, all of it
+    if "and when spinning down with nothing left to send" in text:
+        return text  # fixed already, here
+    if (text.count(WS_EMPTY_OLD) != 1 or text.count(CANCELLED_UPSTREAM_OLD) != 1 or
+            text.count(SPINDOWN_UPSTREAM_OLD) != 1):
+        print("  capture_framework.c: the websocket send path has changed, a spindown after "
+              "the last frame still leaves the helper connected")
+        return text
+    text = text.replace(WS_EMPTY_OLD, WS_EMPTY_NEW)
+    text = text.replace(CANCELLED_UPSTREAM_OLD, CANCELLED_UPSTREAM_NEW)
+    return text.replace(SPINDOWN_UPSTREAM_OLD, SPINDOWN_UPSTREAM_NEW)
+
+
+edit("capture_framework.c", ws_spindown_wakes)
 
 
 # Upstream fix: LWS_CALLBACK_CLIENT_CLOSED sets shutdown, which the service loop only reads
@@ -797,6 +926,15 @@ CONNECTION_ERROR_NEW = r"""        case LWS_CALLBACK_CLIENT_CONNECTION_ERROR: {
             break;
         }
 """
+# Since 2026-10-R1 (83914aa2c) the connection error says why, with the reason lws passes in
+# 'in'; a redirect still gets the message above, and any other error keeps that reason
+CONNECTION_ERROR_MESSAGE = r"""fprintf(stderr, "FATAL: Datasource could not connect websocket client\n");"""
+CONNECTION_ERROR_MESSAGE_IN = r"""fprintf(stderr, "FATAL: Datasource could not connect websocket client: %s\n",
+{indent}        in != NULL ? (const char *) in : "unknown error");"""
+CONNECTION_ERROR_OLD_IN = CONNECTION_ERROR_OLD.replace(
+    CONNECTION_ERROR_MESSAGE, CONNECTION_ERROR_MESSAGE_IN.format(indent=" " * 12))
+CONNECTION_ERROR_NEW_IN = CONNECTION_ERROR_NEW.replace(
+    CONNECTION_ERROR_MESSAGE, CONNECTION_ERROR_MESSAGE_IN.format(indent=" " * 16))
 
 
 def redirect_not_followed(text):
@@ -804,15 +942,18 @@ def redirect_not_followed(text):
         return text  # fixed already, here or upstream
     if "lwshandshakes" not in text:
         return text  # the login fix is not there, and has said why
+    error_old, error_new = CONNECTION_ERROR_OLD, CONNECTION_ERROR_NEW
+    if text.count(CONNECTION_ERROR_OLD_IN) == 1:
+        error_old, error_new = CONNECTION_ERROR_OLD_IN, CONNECTION_ERROR_NEW_IN
     if (text.count(HANDSHAKE_CASE) != 1 or text.count(NO_FOLLOW_OLD) != 1 or
-            text.count(CONNECTION_ERROR_OLD) != 1):
+            text.count(error_old) != 1):
         print("  capture_framework.c: the websocket's connection has changed, where a redirect "
               "points still connected to")
         return text
     text = text.replace(HANDSHAKE_CASE, HANDSHAKE_CASE.replace(HANDSHAKE_NOTE,
                                                                HANDSHAKE_NOTE_BEFORE_4))
     text = text.replace(NO_FOLLOW_OLD, NO_FOLLOW_NEW)
-    return text.replace(CONNECTION_ERROR_OLD, CONNECTION_ERROR_NEW)
+    return text.replace(error_old, error_new)
 
 
 edit("capture_framework.c", redirect_not_followed)
@@ -935,18 +1076,31 @@ HOST_CONNECT_NEW = """    /* host:port, unless the port is the scheme's own (cf_
 """
 
 
+# Since 2026-10-R1 (db79427bf) lws connects to the address of the host that answered, which the
+# framework looks for itself, and is given the host's name apart from it
+HOST_CONNECT_OLD_NAMED = ("    caph->lwsci.host = caph->remote_host;\n"
+                          "    caph->lwsci.origin  = caph->remote_host;\n")
+HOST_CONNECT_NEW_NAMED = """    /* host:port, unless the port is the scheme's own (cf_handler_parse_opts) */
+    caph->lwsci.host = caph->lwshost != NULL ? caph->lwshost : caph->remote_host;
+    caph->lwsci.origin = caph->lwsci.host;
+"""
+
+
 def host_with_port(texts):
     c, h = texts["capture_framework.c"], texts["capture_framework.h"]
     if "lwshost" in c:
         return texts  # fixed already, here
+    connect_old, connect_new = HOST_CONNECT_OLD, HOST_CONNECT_NEW
+    if c.count(HOST_CONNECT_OLD_NAMED) == 1:
+        connect_old, connect_new = HOST_CONNECT_OLD_NAMED, HOST_CONNECT_NEW_NAMED
     if (c.count(HOST_INIT_OLD) != 1 or c.count(HOST_BUILD_OLD) != 1 or
-            c.count(HOST_CONNECT_OLD) != 1 or
+            c.count(connect_old) != 1 or
             ("lwshost" not in h and h.count(HOST_FIELD_OLD) != 1)):
         print("  capture_framework.c: the websocket's Host header has changed, its port not added")
         return texts
     c = c.replace(HOST_INIT_OLD, HOST_INIT_NEW)
     c = c.replace(HOST_BUILD_OLD, HOST_BUILD_NEW)
-    texts["capture_framework.c"] = c.replace(HOST_CONNECT_OLD, HOST_CONNECT_NEW)
+    texts["capture_framework.c"] = c.replace(connect_old, connect_new)
     if "lwshost" not in h:
         texts["capture_framework.h"] = h.replace(HOST_FIELD_OLD, HOST_FIELD_NEW)
     return texts
@@ -1125,6 +1279,60 @@ edit("Makefile.in", after_line(
     "phy_radiosonde.cc.o"))
 RADIOSONDE_EOF
 # ---- RADIOSONDE phy (end) ----
+
+# ---- IRIDIUM phy (begin) ----
+# The IRIDIUM phy (phy_iridium.h says what it does): its files, its object in the kismet binary's
+# list (after the RADIOSONDE phy's line), and its registration in kismet_server.cc right after the
+# RADIOSONDE phy: a new phy id at the end, so every other phy keeps its id. Its records are read
+# by adsb_ext_records.h, which the ADS-B extension's section above copies.
+copy_if_changed phy_iridium.h
+copy_if_changed phy_iridium.cc
+copy_if_changed http_data/js/kismet.ui.iridium.js
+
+python3 - "$KISMET" <<'IRIDIUM_EOF'
+import sys
+
+tree = sys.argv[1]
+
+
+def edit(name, change):
+    path = "%s/%s" % (tree, name)
+    with open(path) as f:
+        text = f.read()
+    new = change(text)
+    if new != text:
+        with open(path, "w") as f:
+            f.write(new)
+        print("  edited %s" % name)
+
+
+def after_line(anchor, addition, marker):
+    """Inserts addition after the (whole) line containing anchor, unless marker is already there."""
+    def change(text):
+        if marker in text:
+            return text
+        at = text.find(anchor)
+        if at < 0:
+            sys.exit("anchor not found, Kismet has changed: %r" % anchor)
+        end = text.index("\n", at) + 1
+        return text[:end] + addition + text[end:]
+    return change
+
+
+edit("kismet_server.cc", after_line(
+    '#include "phy_radiosonde.h"',
+    '#include "phy_iridium.h"\n',
+    '"phy_iridium.h"'))
+edit("kismet_server.cc", after_line(
+    "new kis_radiosonde_phy()",
+    "    devicetracker->register_phy_handler(dynamic_cast<kis_phy_handler *>(new kis_iridium_phy()));\n",
+    "new kis_iridium_phy()"))
+edit("Makefile.in", after_line(
+    "\tphy_radiosonde.cc.o \\",
+    "\tphy_iridium.cc.o \\\n",
+    "phy_iridium.cc.o"))
+IRIDIUM_EOF
+# ---- IRIDIUM phy (end) ----
 
 # configure.ac pulls pkg-config's macros and its own m4/ in through aclocal, so
 # autoconf on its own fails with "possibly undefined macro: AC_DEFINE". Only when configure.ac

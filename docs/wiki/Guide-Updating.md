@@ -149,7 +149,7 @@ The C helper is built as part of Kismet's source tree. An update of this project
 
 ### A newer Kismet
 
-This project was developed and tested against Kismet commit `cfe427074`. A newer commit may work, but has not been tried. To try one, return the tree to Kismet's own files, move to the new commit, and add the source again:
+This project was developed and checked at Kismet `cfe427074`; it now builds `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`). A newer commit may work, but has not been tried. To try one, return the tree to Kismet's own files, move to the new commit, and add the source again:
 
 ```bash
 git -C ~/src/kismet checkout -- .
@@ -161,13 +161,26 @@ sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
 
 Change `<commit>` to the one you want. `git checkout -- .` undoes the script's edits, and `git clean -xfd` removes the files it added and everything the build produced, which a new commit has to rebuild anyway. [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support#trying-a-newer-kismet) has the same steps.
 
+To move from the earlier `cfe427074` to `kismet-2026-10-R1`, the release the project now builds, use `kismet-2026-10-R1` as `<commit>`, and apply the project's upstream Kismet fixes, `kismet/patches/`, after the `checkout` and before `add-to-kismet.sh` (get the new version of the project first, step 1 of "Same Kismet, newer helper", so that it has them). The one `git apply` applies all of them or, if any does not apply, none:
+
+```bash
+git -C ~/src/kismet checkout -- .
+git -C ~/src/kismet clean -xfd
+git -C ~/src/kismet fetch --tags
+git -C ~/src/kismet checkout kismet-2026-10-R1
+git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
+sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
+```
+
+The patches are made against `kismet-2026-10-R1` and may not apply to any other commit: leave them out for another one.
+
 Then `./configure` with your options, `make` and `make install` as for the first build. Kismet itself is recompiled: about 78 minutes on a Raspberry Pi 4 (8 GB).
 
 What the script may say on a newer Kismet:
 
 | Message | Meaning |
 |---|---|
-| `anchor not found, Kismet has changed: ...` | The script stops. Kismet moved the lines it edits (those of the CatSniffer Zigbee helper, which it uses as anchors). Go back to `cfe427074`, and report the commit |
+| `anchor not found, Kismet has changed: ...` | The script stops. Kismet moved the lines it edits (those of the CatSniffer Zigbee helper, which it uses as anchors). Go back to `kismet-2026-10-R1`, and report the commit |
 | `capture_framework.c: cf_commit_packet has changed, its metadata leak not fixed` | The script carries on. Kismet changed the function that leaks; check whether the new Kismet fixed the leak itself |
 | `capture_framework.c: cf_commit_packet not found, its metadata leak not fixed` | The script carries on. Kismet renamed or removed the function; the same check applies |
 | Another `capture_framework.c: ... has changed, ...` line, such as `capture_framework.c: the websocket login has changed, it still goes in the URI` or `capture_framework.c: the websocket's Host header has changed, its port not added` | The script carries on without that one of its seven fixes to Kismet's capture framework. [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support) lists them all, with each note |
@@ -231,9 +244,11 @@ The image compiles Kismet in one layer and the helper in a later one, so what a 
 |---|---|---|
 | Only `kismet/capture_esp32c5/capture_esp32c5.c`, the C helper | The helper and the layers after it; Kismet stays cached | About a minute |
 | Only the ITSG5 phy: `kismet/phy_itsg5.*`, `kismet/its_decode.*` or `kismet/http_data/js/kismet.ui.itsg5.js` | Those files, `kismet_server.cc` and the link, and the layers after them; the rest of Kismet stays cached | Not timed on a Pi; about 1 to 1.5 minutes on a Windows PC |
+| Only the ADS-B extension or the RADIOSONDE or IRIDIUM phy: `kismet/adsb_ext_records.h`, `kismet/phy_adsb_ext.*`, `kismet/radiosonde_records.h`, `kismet/phy_radiosonde.*`, `kismet/phy_iridium.*` or their `kismet/http_data/js/` files | Those files and what includes their headers (`kismet_server.cc`; `phy_adsb.cc` and `datasource_rtladsb.cc` for the ADS-B extension's), the link, and the layers after them; the rest of Kismet stays cached | Not timed on a Pi; about 2.5 minutes on a Windows PC for `phy_adsb_ext.cc` |
 | `docker/entrypoint.sh` or `docker/kismet_site.conf` | Only the last layers | Seconds to a minute (not timed) |
 | `kismet/datasource_esp32c5.h`, `kismet/add-to-kismet.sh` or `kismet/capture_esp32c5/Makefile.in` | Kismet, from the start | About 80 minutes |
-| A build argument (`JOBS`, `KISMET_REF`, `KISMET_REPO`, `DEBIAN`) | Everything | About 80 minutes |
+| `kismet/patches/*.patch`, the upstream fixes applied to Kismet's source | Kismet, from its clone on | About 80 minutes |
+| A build argument (`JOBS`, `KISMET_REF`, `KISMET_REPO`, `KISMET_PATCHES`, `DEBIAN`) | Everything | About 80 minutes |
 
 Keep build arguments the same from one build to the next. In particular, leave `JOBS` unset, or give it the same value every time: a different value misses Docker's cache and compiles Kismet again. On a Pi, run a long build so that it survives the SSH session ending; [Install with Docker](Install-with-Docker) shows how.
 

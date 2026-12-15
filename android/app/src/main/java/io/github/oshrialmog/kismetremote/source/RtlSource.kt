@@ -16,6 +16,7 @@ import io.github.oshrialmog.kismetremote.rtl.RtlMode
 import io.github.oshrialmog.kismetremote.rtl.RtlNative
 import io.github.oshrialmog.kismetremote.rtl.RtlPresets
 import io.github.oshrialmog.kismetremote.rtl.UatReceiver
+import io.github.oshrialmog.kismetremote.rtl.FlarmReceiver
 import io.github.oshrialmog.kismetremote.usb.DeviceKind
 import io.github.oshrialmog.kismetremote.usb.UsbDevices
 import org.json.JSONException
@@ -42,18 +43,52 @@ import kotlin.math.sqrt
  *   into aircraft.
  * - **UAT 978** (978 MHz, US only): an rtladsb source too, its records of type "uat978" from the
  *   app's UAT decoder (UatReceiver: dump978 in the native library), downlink only. Kismet shows
- *   them once its ADS-B phy is extended for them.
+ *   them with this project's ADS-B extension.
+ * - **FLARM band** (868 MHz in Europe, or 916.2 MHz in the 902-928 MHz band): an rtladsb source
+ *   too, its records of the types "adsl", "ogn" and "flarm" from the app's FLARM-band decoder
+ *   (FlarmReceiver: native/flarm.c), up to four channels from one dongle; FlarmAdapter checks each
+ *   against the contract; the card counts what the decoder kept back. Kismet shows them with this
+ *   project's ADS-B extension.
  * - **Radiosondes** (400-406 MHz, in windows): an rtl433 source whose records are of type
  *   "RADIOSONDE": the dongle's samples (IqReader, at 2.4 MS/s) feed kr-sonde (libkrsonde.so), a
  *   program of its own through the decoder-process framework (DecoderProcess), which finds the
  *   sondes and runs rs1729's decoders; SondeAdapter turns its lines into records, and its requests
  *   for the next window into retunes. Kismet shows them once it has the RADIOSONDE phy; meanwhile
  *   the card's RFSENSOR option sends each also as an rtl_433 record.
+ * - **VDL Mode 2** (136.650-136.975 MHz) and **VHF ACARS** (129-132 MHz): rtladsb sources whose
+ *   records are of type "vdl2" and "acars": the dongle's samples (IqReader, at 1.05 MS/s and
+ *   960 kS/s, on a centre between the card's channels) feed dumpvdl2 (libdumpvdl2.so) or acarsdec
+ *   (libacarsdec.so), programs of their own through the decoder-process framework; Vdl2Adapter and
+ *   AcarsAdapter make records of their JSON lines, with identifiers, the channel, levels and the
+ *   positions the aircraft gave only, never a message's text. Kismet shows them with this project's
+ *   ADS-B extension, on the same aircraft as their ADS-B.
+ * - **HFDL** (aircraft's HF data link, a window of 250 kHz in 2.8-22.2 MHz): an rtladsb source
+ *   whose records are of types "hfdl" (aircraft) and "hfdl_gs" (ground stations): the dongle's
+ *   samples (IqReader, at 250 kS/s) feed dumphfdl (libdumphfdl.so), a program of its own through
+ *   the decoder-process framework, on every HFDL channel of the system table in the window at
+ *   once; HfdlAdapter makes its JSON lines into records, with no message content. Kismet shows
+ *   them with this project's ADS-B extension. HF: a Blog V4 (R828D) or V4 Lite (an R820T) is
+ *   upconverted by librtlsdr; on any other R820T, IqReader's native side (iqsrc.c) samples below
+ *   24 MHz directly on the Q branch (a Blog V3; a generic R820T without that input hears nothing
+ *   on HF).
+ * - **Iridium** (1625.5 MHz +-1.2 MHz): an rtladsb source whose records are of types "satcom" (an
+ *   aircraft's ACARS over Iridium), "iridium_sat" (a satellite and its beam) and
+ *   "iridium_activity" (bursts heard, by direction): the dongle's samples (IqReader, 2.4 MS/s) feed
+ *   iridium-sniffer (libiridium_sniffer.so, GPL-3.0-or-later) through the same framework
+ *   (IridiumRunner), and IridiumAdapter keeps of its lines the contract's identifiers, positions
+ *   and levels alone: never a message's text, voice, pages, SBD payloads or a handset's TMSI.
+ *   Kismet shows them with this project's ADS-B extension and IRIDIUM phy.
+ * - **Inmarsat Aero** (1545 MHz): an rtladsb source whose records are of type "satcom": the
+ *   dongle's samples (IqReader, at 1.536 MS/s) feed kr-aero (libkraero.so), a program of its own
+ *   through the decoder-process framework (AeroRunner), which runs JAERO's demodulators on every
+ *   channel of the satellite's plan; AeroAdapter turns its lines into records, identifiers only,
+ *   never a message's text. Kismet shows them with this project's ADS-B extension.
  *
  * A debug build can play a recording of 8-bit I/Q in place of the dongle (RtlConfig.playback),
  * for every mode: rtl_433 reads it itself (-r), the in-process decoders get it at the mode's
- * sample rate (FilePump), and kr-sonde through the native I/Q writer, at the sample rate, by the
- * same ring, pipe and drop counts as a dongle's samples. The dongle is then not opened.
+ * sample rate (FilePump), and kr-sonde, dumpvdl2, acarsdec, dumphfdl, iridium-sniffer and kr-aero
+ * through the native I/Q writer, at the sample rate, by the same ring, pipe and drop counts as a
+ * dongle's samples. The dongle is then not opened.
  *
  * The uuid is the one Kismet's helper of the source's type makes for the same dongle, from its USB
  * strings, so Kismet sees the same source wherever the dongle is plugged in.
@@ -79,11 +114,56 @@ class RtlSource(
     } else {
         emptyList()
     }
-    private val freqHz: Long = windows.firstOrNull() ?: parseHz(config.frequency) ?: throw IllegalArgumentException(
-        "'${config.frequency}' is not a frequency: use 433.92M, 315000000 or 868.3MHz",
-    )
+    /** VDL2 and ACARS: the channels the decoder listens to, all within reach of the dongle's centre */
+    private val channels: List<Long> = if (mode.airband) {
+        RtlPresets.channels(mode, config.frequency) ?: throw IllegalArgumentException(
+            "'${config.frequency}' are not ${mode.label} channels: up to ${RtlPresets.MAX_CHANNELS} frequencies in " +
+                "118-137 MHz on the 5 kHz grid, at most ${RtlPresets.mhz(2 * RtlPresets.reach(mode))} MHz apart",
+        )
+    } else {
+        emptyList()
+    }
+    /** The FLARM band: the channels decoded, and where the dongle is tuned for them */
+    private val flarmChannels: List<Long> = if (mode == RtlMode.FLARM) {
+        RtlPresets.flarmChannels(config.frequency) ?: throw IllegalArgumentException(
+            "'${config.frequency}' are not FLARM-band channels: use ${RtlPresets.FLARM_EUROPE} or ${RtlPresets.FLARM_916} " +
+                "(at most ${RtlPresets.FLARM_MAX_CHANNELS}, whole kHz, 0.2-1.6 MHz apart)",
+        )
+    } else {
+        emptyList()
+    }
+    private val flarmCentre: Long = if (mode == RtlMode.FLARM) {
+        RtlPresets.flarmCentre(flarmChannels) ?: throw IllegalArgumentException(
+            "'${config.frequency}': no tuning of the dongle has every channel 250-800 kHz from it",
+        )
+    } else {
+        0L
+    }
+    private val freqHz: Long = windows.firstOrNull() ?: (if (mode.airband) RtlPresets.centre(mode, channels) else null)
+        ?: flarmChannels.firstOrNull() ?: if (mode == RtlMode.HFDL) {
+            RtlPresets.hfdlCentre(config.frequency) ?: throw IllegalArgumentException(
+                "'${config.frequency}' is not an HFDL window's centre (2.8-22.2 MHz): use ${RtlPresets.HFDL_FREQUENCY}",
+            )
+        } else {
+            parseHz(config.frequency) ?: throw IllegalArgumentException(
+                "'${config.frequency}' is not a frequency: use 433.92M, 315000000 or 868.3MHz",
+            )
+        }
+
+    init {
+        if (mode == RtlMode.IRIDIUM && freqHz !in RtlPresets.IRIDIUM_CENTRES) {
+            throw IllegalArgumentException("'${config.frequency}' is not in the Iridium band: use ${RtlPresets.IRIDIUM_FREQUENCY}")
+        }
+        if (mode == RtlMode.AERO && freqHz !in RtlPresets.AERO_CENTRES) {
+            throw IllegalArgumentException(
+                "${RtlPresets.mhz(freqHz)} MHz is no Inmarsat Aero centre: use ${RtlPresets.AERO_FREQUENCY} (Alphasat), or one in 1525-1559 MHz",
+            )
+        }
+    }
     /** ADS-B instead of rtl_433: the dongle is on 1090 MHz */
     val adsb: Boolean = mode == RtlMode.ADSB
+    /** Decoded in the app's own process (ADS-B, UAT, the FLARM band), its records polled */
+    private val inProcess: Boolean = mode.inProcess
     private val kind = mode.sourceType
     val name: String = sourceName(config, nodeName, serial)
     // What Kismet's helpers report as the channel: "1090MHz" for ADS-B, "%4.6fMHz" for rtl_433
@@ -111,6 +191,25 @@ class RtlSource(
     @Volatile private var receiver: InProcessDecoder? = null
     @Volatile private var feed: IqFeed? = null
     @Volatile private var sondes: SondeRunner? = null
+    /** VDL2 and ACARS: dumpvdl2 or acarsdec on the dongle's samples */
+    @Volatile private var airband: DecoderProcess? = null
+    /** VDL2 and ACARS: frames with nothing for Kismet (between ground stations), since the open */
+    @Volatile private var skipped = 0L
+    /** VDL2, ACARS, HFDL, Iridium and Aero: the decoder's runs that ended soon after their start, in a row */
+    private val quickExits = QuickExits()
+    /**
+     * Why a decoder program stopped the source for good ([decoderEnded]: its options, or
+     * [QuickExits.LIMIT] quick ends in a row): no reconnect opens it again, and its quick-exit
+     * count is not started afresh by one. New settings or a new capture make a new source.
+     */
+    @Volatile override var stoppedFor: String? = null
+        private set
+    /** HFDL: dumphfdl, under the decoder-process framework */
+    @Volatile private var hfdl: DecoderProcess? = null
+    /** HFDL: why dumphfdl last ended, for the card's warning until it has run a while again */
+    @Volatile private var hfdlProblem: String? = null
+    @Volatile private var iridium: IridiumRunner? = null
+    @Volatile private var aero: AeroRunner? = null
     @Volatile private var pump: FilePump? = null
     @Volatile private var usb: UsbDeviceConnection? = null
     @Volatile private var process: Process? = null
@@ -121,9 +220,9 @@ class RtlSource(
     @Volatile private var openedName: String? = null
     private var presenceAt = 0L
     @Volatile private var tunerName = ""
-    /** Radiosondes: what kr-sonde says it does, and its last error while recent */
+    /** Radiosondes, Iridium and Aero: what the decoder program says it does, and its last error while recent */
     private val sondeCard = SondeCard()
-    /** Radiosondes: why kr-sonde last ended, for the card's warning until it has run a while again */
+    /** Radiosondes, Iridium and Aero: why the decoder program last ended, for the card's warning until it has run a while again */
     @Volatile private var sondeProblem: String? = null
     /** kr-sonde's last error sent to Kismet, and when: the same one is not sent again within a minute */
     @Volatile private var lastProblem = ""
@@ -146,6 +245,12 @@ class RtlSource(
             RtlMode.ADSB -> "ADS-B, aircraft"
             RtlMode.UAT978 -> "UAT, aircraft"
             RtlMode.RADIOSONDE -> "radiosondes"
+            RtlMode.VDL2 -> "VDL2, aircraft"
+            RtlMode.ACARS -> "ACARS, aircraft"
+            RtlMode.FLARM -> "FLARM/OGN/ADS-L, aircraft"
+            RtlMode.HFDL -> "HFDL, aircraft"
+            RtlMode.IRIDIUM -> "Iridium, satellites and ACARS"
+            RtlMode.AERO -> "Inmarsat Aero, aircraft"
         }
         CaptureState.put(SourceStatus(id, "$name · $what · $channelName" + (if (playback != null) " · playback" else ""), owner = this))
     }
@@ -156,6 +261,13 @@ class RtlSource(
     override fun onOpen(session: KismetSession, seqno: Long, definition: String) {
         if (session.isClosed || dead) return
         this.session = session
+        stoppedFor?.let { why ->
+            // SourceRunner does not connect again once this is set; an OPENREQ on the connection
+            // the source failed on, if one still came, is refused with the same reason
+            session.send(KismetV3.openreport(seqno, false, why, 0, EspSource.VERSION))
+            session.close(why)
+            return
+        }
         val error: String? = try {
             // The permission dialog, if it comes, is waited for outside the lock. A recording
             // played in its place leaves the dongle alone.
@@ -173,11 +285,15 @@ class RtlSource(
                             if (conn != null) openDongle(conn)
                             startRtl433()
                         }
-                        RtlMode.ADSB, RtlMode.UAT978 -> openInProcess(conn)
+                        RtlMode.ADSB, RtlMode.UAT978, RtlMode.FLARM -> openInProcess(conn)
                         RtlMode.RADIOSONDE -> openSondes(conn)
+                        RtlMode.VDL2, RtlMode.ACARS -> openAirband(conn)
+                        RtlMode.HFDL -> openHfdl(conn)
+                        RtlMode.IRIDIUM -> openIridium(conn)
+                        RtlMode.AERO -> openAero(conn)
                     }
                     opened = true
-                    if (mode == RtlMode.ADSB || mode == RtlMode.UAT978) startPoller()
+                    if (inProcess) startPoller()
                     null
                 } catch (e: Throwable) {
                     stopAll()
@@ -283,7 +399,7 @@ class RtlSource(
         return if (f.isAbsolute) f else File(context.getExternalFilesDir(null) ?: context.filesDir, p)
     }
 
-    /** ADS-B or UAT, decoded in the app: from the dongle, or from a recording. Under [life]. */
+    /** ADS-B, UAT or the FLARM band, decoded in the app: from the dongle, or from a recording. Under [life]. */
     private fun openInProcess(conn: UsbDeviceConnection?) {
         // -p and -g as the app reads them, or refused before the dongle opens (the card and
         // Kismet's open report say why), not a 0 ppm or an automatic gain the card does not show
@@ -291,15 +407,33 @@ class RtlSource(
         opts.problem?.let { throw IOException(it) }
         val gain = gainTenths()
         val ppm = opts.ppm
+        val channels = flarmChannels.toLongArray()
         val r: InProcessDecoder = if (conn != null) {
             usb = conn
-            if (mode == RtlMode.ADSB) AdsbReceiver.open(conn.fileDescriptor, gain, ppm) else UatReceiver.open(conn.fileDescriptor, gain, ppm)
+            when (mode) {
+                RtlMode.ADSB -> AdsbReceiver.open(conn.fileDescriptor, gain, ppm)
+                RtlMode.FLARM -> FlarmReceiver.open(conn.fileDescriptor, flarmCentre, channels, gain, ppm)
+                else -> UatReceiver.open(conn.fileDescriptor, gain, ppm)
+            }
         } else {
-            if (mode == RtlMode.ADSB) AdsbReceiver.openPlayback() else UatReceiver.openPlayback()
+            when (mode) {
+                RtlMode.ADSB -> AdsbReceiver.openPlayback()
+                RtlMode.FLARM -> FlarmReceiver.openPlayback(flarmCentre, channels)
+                else -> UatReceiver.openPlayback()
+            }
         }
         receiver = r
-        val what = if (mode == RtlMode.ADSB) "ADS-B on 1090 MHz at 2 MS/s" else "UAT on 978 MHz at 2.083334 MS/s"
-        val band = if (mode == RtlMode.ADSB) "1090 MHz" else "978 MHz"
+        val flarmBand = flarmChannels.joinToString(", ") { RtlPresets.mhz(it) } + " MHz"
+        val what = when (mode) {
+            RtlMode.ADSB -> "ADS-B on 1090 MHz at 2 MS/s"
+            RtlMode.FLARM -> "the FLARM band on $flarmBand (tuned to ${RtlPresets.mhz(flarmCentre)} MHz) at 2 MS/s"
+            else -> "UAT on 978 MHz at 2.083334 MS/s"
+        }
+        val band = when (mode) {
+            RtlMode.ADSB -> "1090 MHz"
+            RtlMode.FLARM -> flarmBand
+            else -> "978 MHz"
+        }
         if (conn == null) {
             val file = playback!!
             tunerName = "playback"
@@ -313,7 +447,7 @@ class RtlSource(
         }
         // UAT and ADS-B take -p and -g alone: any other option is named, in the log and on the card
         if (opts.unused.isNotEmpty()) {
-            val note = "extra options ${opts.unused.joinToString(" ")}: not used for ${if (mode == RtlMode.ADSB) "ADS-B" else "UAT"}, " +
+            val note = "extra options ${opts.unused.joinToString(" ")}: not used for ${decoderName(mode)}, " +
                 "which takes -p <ppm> and -g <dB|auto> only; left out"
             AppLog.w("$name: $note")
             sondeCard.take(SondeAdapter.Problem(note), System.currentTimeMillis())
@@ -372,6 +506,94 @@ class RtlSource(
         status { it.copy(device = if (conn != null) "$tunerName tuner, $gainText, radiosondes" else "playing back ${playback?.name} (debug)") }
     }
 
+    /**
+     * HFDL: the dongle's samples at 250 kS/s, or a recording, to dumphfdl, on every HFDL frequency
+     * of the system table within the window (HfdlSystemTable.channels). The system table is the
+     * APK's (assets/hfdl/systable.conf), copied where dumphfdl can read it. Under [life].
+     */
+    private fun openHfdl(conn: UsbDeviceConnection?) {
+        usb = conn  // the source's from here on, whatever fails below: stopAll closes it
+        val lib = context.applicationInfo.nativeLibraryDir
+        val exe = File(lib, HfdlProgram.PROGRAM)
+        if (!exe.isFile || !exe.canExecute()) throw IOException("the HFDL decoder ${HfdlProgram.PROGRAM} is missing from the app ($lib)")
+        val opts = dongleOptions(splitArgs(config.extraArgs), sonde = false)
+        opts.problem?.let { throw IOException(it) }
+        val tableFile = HfdlProgram.systemTable(context)
+        val table = HfdlSystemTable.read(tableFile)
+        val channels = table.channels(freqHz, mode.sampleRate)
+        if (channels.isEmpty()) {
+            throw IOException("no HFDL frequency within ${mode.sampleRate / 2000 - 10} kHz of ${HfdlSystemTable.khz(freqHz)} kHz: try ${RtlPresets.HFDL_FREQUENCY}")
+        }
+        val cmd = HfdlProgram.command(exe.path, freqHz, mode.sampleRate, tableFile.path, channels)
+        // dumphfdl's own word on the command, before the dongle: a program that cannot run here,
+        // or a table or channel it refuses, is named on the card and in Kismet's open report, once
+        HfdlProgram.check(cmd)?.let {
+            if (it.rejected) throw IOException("dumphfdl does not take the HFDL command: ${it.why}")
+            AppLog.w("$name: dumphfdl's command could not be checked: ${it.why}; starting it anyway")
+        }
+        val f: IqFeed = if (conn != null) {
+            val r = IqReader.open(conn.fileDescriptor, freqHz, mode.sampleRate, gainTenths(), opts.ppm, false)
+            tunerName = r.tunerName
+            DongleFeed(r) { AppLog.w("$name: $it") }
+        } else {
+            tunerName = "playback"
+            val file = playback!!
+            DongleFeed(IqReader.openFile(file.path, mode.sampleRate), "the recording ${file.name}") { AppLog.w("$name: $it") }
+        }
+        feed = f
+        val adapter = HfdlAdapter(table)
+        val d = DecoderProcess("$name dumphfdl", cmd, f, context.filesDir, log = { AppLog.d(it) }) { line -> onHfdlOut(adapter.adapt(line), adapter) }
+        AppLog.i(
+            "$name: dumphfdl on ${channels.size} HFDL frequencies, ${channels.first()}-${channels.last()} kHz, around ${HfdlSystemTable.khz(freqHz)} kHz " +
+                "(system table ${table.version}), on ${f.description}, ${if (conn != null) "$tunerName tuner, $gainText, ${opts.ppm} ppm" else "debug"}",
+        )
+        // The card afresh before anything is taken: the note below stays on its warning line
+        sondeCard.reset("")
+        if (opts.unused.isNotEmpty()) {
+            val note = "extra options ${opts.unused.joinToString(" ")}: not used for HFDL, which takes -p <ppm> and -g <dB|auto> only; left out"
+            AppLog.w("$name: $note")
+            sondeCard.take(SondeAdapter.Problem(note), System.currentTimeMillis())
+        }
+        d.start()
+        hfdl = d
+        hfdlProblem = null
+        quickExits.reset()
+        status { it.copy(device = if (conn != null) "$tunerName tuner, $gainText, HFDL ${channels.size} channels" else "playing back ${playback?.name} (debug)") }
+    }
+
+    /** What dumphfdl's line made: records to Kismet; a problem (a record outside the contract) to the card and Kismet */
+    private fun onHfdlOut(outs: List<SondeAdapter.Out>, adapter: HfdlAdapter) {
+        for (out in outs) {
+            when (out) {
+                is SondeAdapter.Record -> {
+                    val s = session ?: return
+                    val now = System.currentTimeMillis()
+                    s.send(KismetV3.jsonreport(s.nextSeqno(), out.jsonType, now / 1000, (now % 1000) * 1000, out.json, if (useGps) PhoneGps.current() else null))
+                    lines++
+                    adapter.lastAircraft?.let { lastDecode = it }
+                    if (now - lastUi > 1000) {
+                        lastUi = now
+                        val count = lines
+                        status { it.copy(packets = count, lastPacketAt = now) }
+                    }
+                }
+                // never a decoder line itself: the adapter's words only
+                is SondeAdapter.Log -> AppLog.d("$name: ${out.text}")
+                is SondeAdapter.Problem -> {
+                    val now = System.currentTimeMillis()
+                    sondeCard.take(out, now)
+                    if (out.text != lastProblem || now - lastProblemAt > 60_000) {
+                        lastProblem = out.text
+                        lastProblemAt = now
+                        AppLog.w("$name: ${out.text}")
+                        session?.message("$name: ${out.text}", KismetV3.MSG_ERROR)
+                    }
+                }
+                else -> {}
+            }
+        }
+    }
+
     /** What kr-sonde's line said: records to Kismet, the rest to the card (SondeRunner retuned the dongle). */
     private fun onSondeOut(out: SondeAdapter.Out, adapter: SondeAdapter) {
         when (out) {
@@ -408,8 +630,244 @@ class RtlSource(
         }
     }
 
-    /** UAT records the contract does not allow, which the poller kept from Kismet: on the card and to Kismet */
-    private val refusals = Refusals(sondeCard)
+    /**
+     * VDL2 or ACARS: the dongle's samples, or a recording, to dumpvdl2 or acarsdec (a
+     * [DecoderProcess]), the dongle on [freqHz], a centre between the channels that keeps each off
+     * its DC spike and within the decoder's reach. The program prints a JSON line a frame, which
+     * [onAirbandLine] makes a record of. The dongle takes -p and -g of the extra options, and -T
+     * (its bias-T, for an LNA); the decoder's options are the app's own. Under [life].
+     */
+    private fun openAirband(conn: UsbDeviceConnection?) {
+        usb = conn  // the source's from here on, whatever fails below: stopAll closes it
+        val lib = context.applicationInfo.nativeLibraryDir
+        val program = airbandProgram(mode)
+        val exe = File(lib, program)
+        if (!exe.isFile || !exe.canExecute()) throw IOException("the ${mode.label} decoder $program is missing from the app ($lib)")
+        val args = splitArgs(config.extraArgs)
+        val opts = dongleOptions(args, sonde = false)
+        opts.problem?.let { throw IOException(it) }
+        val bias = "-T" in args
+        val f: IqFeed = if (conn != null) {
+            val r = IqReader.open(conn.fileDescriptor, freqHz, mode.sampleRate, gainTenths(), opts.ppm, bias)
+            tunerName = r.tunerName
+            DongleFeed(r) { AppLog.w("$name: $it") }
+        } else {
+            tunerName = "playback"
+            val file = playback!!
+            DongleFeed(IqReader.openFile(file.path, mode.sampleRate), "the recording ${file.name}") { AppLog.w("$name: $it") }
+        }
+        feed = f
+        val cmd = airbandCommand(mode, exe.path, freqHz, channels)
+        val tool = program.removePrefix("lib").removeSuffix(".so")
+        val d = DecoderProcess("$name $tool", cmd, f, context.filesDir, log = { AppLog.d(it) }) { onAirbandLine(it) }
+        AppLog.i("$name: " + cmd.joinToString(" ") { if (it == exe.path) tool else it } + " on ${f.description}, " +
+            (if (conn != null) "$tunerName tuner, $gainText, ${opts.ppm} ppm" else "debug"))
+        val unused = opts.unused.filter { it != "-T" }
+        if (unused.isNotEmpty()) {
+            val note = "extra options ${unused.joinToString(" ")}: not used for ${mode.label}, which takes -p <ppm>, " +
+                "-g <dB|auto> and -T (the bias-T) only; left out"
+            AppLog.w("$name: $note")
+            sondeCard.take(SondeAdapter.Problem(note), System.currentTimeMillis())
+        }
+        skipped = 0
+        quickExits.reset()
+        d.start()
+        airband = d
+        sondeProblem = null
+        val band = channels.joinToString(", ") { RtlPresets.mhz(it) } + " MHz"
+        status { it.copy(device = if (conn != null) "$tunerName tuner, $gainText, $band" else "playing back ${playback?.name} (debug)") }
+    }
+
+    /**
+     * A line of dumpvdl2 or acarsdec: a record to Kismet; a frame with nothing for Kismet counted;
+     * a line the adapter refused (outside the contract) on the card, and to Kismet once a minute.
+     */
+    private fun onAirbandLine(line: String) {
+        val now = System.currentTimeMillis()
+        // an adapter that fails on a line refuses it: that line is lost, not the decoder's reader.
+        // Exception, not RuntimeException: Android's org.json.JSONException is a checked one
+        val adapted = try {
+            adaptAirband(mode, line, now)
+        } catch (e: Exception) {
+            Datalink.Refused("a ${decoderName(mode)} line the app could not read (${e.javaClass.simpleName})")
+        }
+        when (val out = adapted) {
+            is Datalink.Record -> {
+                val s = session ?: return
+                s.send(KismetV3.jsonreport(s.nextSeqno(), out.jsonType, now / 1000, (now % 1000) * 1000, out.json, if (useGps) PhoneGps.current() else null))
+                lines++
+                lastDecode = out.summary
+                if (now - lastUi > 1000) {
+                    lastUi = now
+                    val count = lines
+                    status { it.copy(packets = count, lastPacketAt = now) }
+                }
+            }
+            is Datalink.Skipped -> skipped++
+            is Datalink.Refused -> {
+                val text = out.why
+                sondeCard.take(SondeAdapter.Problem(text), now)
+                if (text != lastProblem || now - lastProblemAt > 60_000) {
+                    lastProblem = text
+                    lastProblemAt = now
+                    AppLog.w("$name: $text")
+                    session?.message("$name: $text", KismetV3.MSG_ERROR)
+                }
+            }
+        }
+    }
+
+    /**
+     * Iridium: the dongle's samples, or a recording, to iridium-sniffer (IridiumRunner), whose
+     * lines IridiumAdapter turns into the contract's records. Under [life].
+     */
+    private fun openIridium(conn: UsbDeviceConnection?) {
+        usb = conn  // the source's from here on, whatever fails below: stopAll closes it
+        val lib = context.applicationInfo.nativeLibraryDir
+        if (IridiumRunner.missing(File(lib))) throw IOException("the Iridium decoder ${IridiumRunner.PROGRAM} is missing from the app ($lib)")
+        val exe = File(lib, IridiumRunner.PROGRAM)
+        val args = splitArgs(config.extraArgs)
+        val opts = dongleOptions(args, sonde = true)
+        opts.problem?.let { throw IOException(it) }
+        // iridium-sniffer's own options, or the ones refused, before the dongle: named on the card
+        // and in Kismet's open report, not an iridium-sniffer that exits at every start
+        val own = IridiumRunner.options(args)
+        own.problem?.let { throw IOException(it) }
+        val bias = "-T" in args
+        val f: IqFeed = if (conn != null) {
+            val r = IqReader.open(conn.fileDescriptor, freqHz, mode.sampleRate, gainTenths(), opts.ppm, bias)
+            tunerName = r.tunerName
+            DongleFeed(r) { AppLog.w("$name: $it") }
+        } else {
+            tunerName = "playback"
+            val file = playback!!
+            DongleFeed(IqReader.openFile(file.path, mode.sampleRate), "the recording ${file.name}") { AppLog.w("$name: $it") }
+        }
+        feed = f
+        val adapter = IridiumAdapter()
+        val r = IridiumRunner(
+            name, exe.path, freqHz, mode.sampleRate, own.own, f, adapter, context.filesDir, log = { AppLog.d(it) },
+        ) { onIridiumOut(it, adapter) }
+        AppLog.i("$name: " + r.command().joinToString(" ") { if (it == exe.path) "iridium-sniffer" else it } + " on ${f.description}, ${if (conn != null) "$tunerName tuner, $gainText" else "debug"}")
+        r.start()
+        iridium = r
+        quickExits.reset()
+        sondeCard.reset("listening at ${RtlPresets.mhz(freqHz)} MHz")
+        sondeProblem = null
+        status { it.copy(device = if (conn != null) "$tunerName tuner, $gainText, Iridium" else "playing back ${playback?.name} (debug)") }
+    }
+
+    /** What iridium-sniffer's line came to: records to Kismet, the rest to the card and the log. */
+    private fun onIridiumOut(out: SondeAdapter.Out, adapter: IridiumAdapter) {
+        when (out) {
+            is SondeAdapter.Record -> {
+                val s = session ?: return
+                val now = System.currentTimeMillis()
+                s.send(KismetV3.jsonreport(s.nextSeqno(), out.jsonType, now / 1000, (now % 1000) * 1000, out.json, if (useGps) PhoneGps.current() else null))
+                if (out.jsonType != IridiumAdapter.ACTIVITY_TYPE) {
+                    lines++
+                    adapter.last?.let { lastDecode = it }
+                    if (now - lastUi > 1000) {
+                        lastUi = now
+                        val count = lines
+                        status { it.copy(packets = count, lastPacketAt = now) }
+                    }
+                }
+            }
+            is SondeAdapter.Status -> sondeCard.take(out, System.currentTimeMillis())
+            is SondeAdapter.Log -> AppLog.d("$name: ${out.text}")
+            is SondeAdapter.Problem -> {
+                // records outside the contract, not sent: the card's warning line while recent,
+                // and Kismet's messages, once a minute at most
+                val now = System.currentTimeMillis()
+                sondeCard.take(out, now)
+                if (out.text != lastProblem || now - lastProblemAt > 60_000) {
+                    lastProblem = out.text
+                    lastProblemAt = now
+                    AppLog.w("$name: ${out.text}")
+                    session?.message("$name: ${out.text}", KismetV3.MSG_ERROR)
+                }
+            }
+            is SondeAdapter.Tune -> {}  // iridium-sniffer does not move the dongle
+        }
+    }
+
+    /**
+     * Inmarsat Aero: the dongle's samples, or a recording, to kr-aero (AeroRunner), at 1.536 MS/s
+     * on the card's centre, the bias-T on with -T (an active L-band antenna's LNA). A recording
+     * plays through the native I/Q writer as a dongle's samples do. Under [life].
+     */
+    private fun openAero(conn: UsbDeviceConnection?) {
+        usb = conn  // the source's from here on, whatever fails below: stopAll closes it
+        val lib = context.applicationInfo.nativeLibraryDir
+        val exe = File(lib, AeroRunner.PROGRAM)
+        if (!exe.let { it.isFile && it.canExecute() }) throw IOException("the Inmarsat Aero program ${AeroRunner.PROGRAM} is missing from the app ($lib)")
+        val args = splitArgs(config.extraArgs)
+        val opts = dongleOptions(args, sonde = true)  // the other options are kr-aero's, which it checks
+        opts.problem?.let { throw IOException(it) }
+        val bias = "-T" in args
+        val own = AeroRunner.aeroOptions(args)
+        AeroRunner.leftOut(args).takeIf { it.isNotEmpty() }?.let {
+            AppLog.w("$name: ${it.joinToString(" ")}: the app sets the rate and centre itself (the centre is the frequency field), and --audio is a test mode; left out")
+        }
+        // kr-aero's own word on its options, before the dongle: a refusal fails the open with it; a
+        // check that could not be made (no answer in time on a busy phone, killed) is only logged
+        AeroRunner.openFailure(AeroRunner.check(AeroRunner.command(exe.path, mode.sampleRate, freqHz, own))) { AppLog.w("$name: $it") }
+            ?.let { throw IOException(it) }
+        val f: IqFeed = if (conn != null) {
+            val r = IqReader.open(conn.fileDescriptor, freqHz, mode.sampleRate, gainTenths(), opts.ppm, bias)
+            tunerName = r.tunerName
+            DongleFeed(r) { AppLog.w("$name: $it") }
+        } else {
+            tunerName = "playback"
+            val file = playback!!
+            DongleFeed(IqReader.openFile(file.path, mode.sampleRate), "the recording ${file.name}") { AppLog.w("$name: $it") }
+        }
+        feed = f
+        val adapter = AeroAdapter()
+        val r = AeroRunner(name, exe.path, mode.sampleRate, freqHz, own, f, adapter, context.filesDir, log = { AppLog.d(it) }) { onAeroOut(it, adapter) }
+        AppLog.i("$name: " + r.command().joinToString(" ") { if (it == exe.path) "kr-aero" else it } + " on ${f.description}, ${if (conn != null) "$tunerName tuner, $gainText" + (if (bias) ", bias-T on" else "") else "debug"}")
+        r.start()
+        aero = r
+        quickExits.reset()
+        sondeCard.reset("listening on ${RtlPresets.mhz(freqHz)} MHz")
+        sondeProblem = null
+        status { it.copy(device = if (conn != null) "$tunerName tuner, $gainText, Inmarsat Aero" else "playing back ${playback?.name} (debug)") }
+    }
+
+    /** What kr-aero's line said: records to Kismet, the rest to the card. */
+    private fun onAeroOut(out: AeroAdapter.Out, adapter: AeroAdapter) {
+        val now = System.currentTimeMillis()
+        when (out) {
+            is AeroAdapter.Record -> {
+                val s = session ?: return
+                s.send(KismetV3.jsonreport(s.nextSeqno(), AeroAdapter.JSON_TYPE, now / 1000, (now % 1000) * 1000, out.json, if (useGps) PhoneGps.current() else null))
+                lines++
+                adapter.last?.let { lastDecode = it }
+                if (now - lastUi > 1000) {
+                    lastUi = now
+                    val count = lines
+                    status { it.copy(packets = count, lastPacketAt = now) }
+                }
+            }
+            is AeroAdapter.Status -> sondeCard.take(SondeAdapter.Status(out.text), now)
+            is AeroAdapter.Log -> AppLog.d("$name: ${out.text}")
+            is AeroAdapter.Problem -> {
+                // kr-aero's error, or a message outside the contract, not sent: the card's
+                // warning line while recent, and Kismet's messages, once a minute at most
+                sondeCard.take(SondeAdapter.Problem(out.text), now)
+                if (out.text != lastProblem || now - lastProblemAt > 60_000) {
+                    lastProblem = out.text
+                    lastProblemAt = now
+                    AppLog.w("$name: ${out.text}")
+                    session?.message("$name: ${out.text}", KismetV3.MSG_ERROR)
+                }
+            }
+        }
+    }
+
+    /** UAT or FLARM-band records the contract does not allow, which the poller kept from Kismet: on the card and to Kismet */
+    private val refusals = Refusals(sondeCard, decoderName(mode), contractName(mode))
 
     /** Hands the in-process decoder's records to Kismet, ten times a second. Under [life]. */
     private fun startPoller() {
@@ -439,7 +897,7 @@ class RtlSource(
                         // capture_sdr_rtladsb_v2.c's record, byte for byte
                         s.send(KismetV3.jsonreport(s.nextSeqno(), "adsb", now / 1000, (now % 1000) * 1000, "{\"adsb\": \"$f\"}", gps))
                     } else {
-                        s.send(KismetV3.jsonreport(s.nextSeqno(), UatAdapter.JSON_TYPE, now / 1000, (now % 1000) * 1000, f, gps))
+                        s.send(KismetV3.jsonreport(s.nextSeqno(), jsonType(mode, f), now / 1000, (now % 1000) * 1000, f, gps))
                     }
                 }
                 // the card's "last:" and its time: of what Kismet got, not of a record kept from it
@@ -576,21 +1034,29 @@ class RtlSource(
         // 8-bit I and Q: two bytes a sample
         val ksps = delivered / 2.0 / ((now - statsAt) / 1000.0) / 1000.0
         val level = level(bytes, st[4] - statsLast[4], st[5] - statsLast[5])
-        val behind = if (fed) dropWarning(bytes, st[2] - statsLast[2]) else null
+        val behind = if (fed) dropWarning(bytes, st[2] - statsLast[2], mode) else null
         val decoded = when {
             mode == RtlMode.RADIOSONDE -> listOf(sondeCard.state, lastDecode).filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { "scanning" }
+            mode == RtlMode.IRIDIUM -> listOf(sondeCard.state, lastDecode).filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { "nothing heard yet" }
+            mode == RtlMode.AERO -> listOf(sondeCard.state, lastDecode).filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { "listening" }
             lastDecode.isNotEmpty() -> lastDecode
-            mode == RtlMode.ADSB || mode == RtlMode.UAT978 -> "no aircraft heard yet"
+            mode.airband && skipped > 0 -> "$skipped ground station frames, no aircraft yet"
+            inProcess || mode.airband || mode == RtlMode.HFDL -> "no aircraft heard yet"
             else -> "nothing decoded yet"
         }
         val gain = if (playback != null) "debug" else gainText
-        val rate = if (fed) "%.0f kS/s to kr-sonde" else "%.0f kS/s"
-        val text = String.format(Locale.US, "%s tuner, %s, $rate%s, %s", tunerName, gain, ksps, level?.text ?: "", decoded)
-        // why kr-sonde last ended, until it has run 10 s again
-        sondes?.process?.let { d ->
+        val rate = if (fed) "%.0f kS/s to ${decoderName(mode)}" else "%.0f kS/s"
+        // the FLARM band: what the decoder kept back, so far (the bench reads it off the card)
+        val kept = if (mode == RtlMode.FLARM) flarmKeptBack(st)?.let { "; $it" } ?: "" else ""
+        val text = String.format(Locale.US, "%s tuner, %s, $rate%s, %s", tunerName, gain, ksps, level?.text ?: "", decoded) + kept
+        // why the decoder program (kr-sonde, dumpvdl2, acarsdec, iridium-sniffer, kr-aero) last ended, until it has run 10 s again
+        (sondes?.process ?: airband ?: iridium?.process ?: aero?.process)?.let { d ->
             if (sondeProblem != null && d.alive && System.nanoTime() - d.startedAt > 10_000_000_000L) sondeProblem = null
         }
-        val warning = cardWarning(sondeProblem, sondeCard.error(now), behind, level, playback != null)
+        hfdl?.let { d ->
+            if (hfdlProblem != null && d.alive && System.nanoTime() - d.startedAt > 10_000_000_000L) hfdlProblem = null
+        }
+        val warning = cardWarning(sondeProblem ?: hfdlProblem, sondeCard.error(now), behind, level, playback != null)
         status { it.copy(device = text, warning = warning) }
         statsAt = now
         statsLast = st
@@ -606,6 +1072,7 @@ class RtlSource(
             // no dongle in use; but a playback that stopped (its recording cut short, removed or
             // unreadable) says so, rather than a card at 0 kS/s and nothing heard
             val why = playbackStopped(playback, pump?.error, feed?.stats()?.get(3) ?: 0L) ?: return false
+            iridium?.flush()  // Iridium's partial counts, while the connection is open
             session.fail("$name: $why")
             return true
         }
@@ -617,6 +1084,7 @@ class RtlSource(
             gone = UsbDevices.find(context, DeviceKind.RTL, serial)?.deviceName != openedName
         }
         if (err == 0L && !gone) return false
+        iridium?.flush()  // Iridium's partial counts, while the connection is open
         session.fail(
             "$name: the dongle stopped delivering samples" + (if (err != 0L) " (librtlsdr error $err)" else "") +
                 "; is it still plugged in?",
@@ -627,7 +1095,7 @@ class RtlSource(
     override fun onWatchdog(session: KismetSession) {
         if (!opened) return
         updateRate()
-        if (lost(session) || mode == RtlMode.ADSB || mode == RtlMode.UAT978) return
+        if (lost(session) || inProcess) return
         if (mode == RtlMode.RADIOSONDE) {
             val d = sondes ?: return
             try {
@@ -645,6 +1113,61 @@ class RtlSource(
                 }
             } catch (e: IOException) {
                 session.fail("$name: cannot start kr-sonde again: ${e.message}")
+            }
+            return
+        }
+        if (mode.airband) {
+            val d = airband ?: return
+            val tool = decoderName(mode)
+            try {
+                val why = synchronized(life) { if (opened && !dead && !session.isClosed) d.watchdog() else null } ?: return
+                if (decoderEnded(session, d, tool, why, fatal = false)) {
+                    sondeProblem = why
+                    status { it.copy(device = "$tool exited, restarting", warning = why) }
+                }
+            } catch (e: IOException) {
+                session.fail("$name: cannot start $tool again: ${e.message}")
+            }
+            return
+        }
+        if (mode == RtlMode.HFDL) {
+            val d = hfdl ?: return
+            try {
+                val why = synchronized(life) { if (opened && !dead && !session.isClosed) d.watchdog() else null } ?: return
+                if (decoderEnded(session, d, "dumphfdl", why, fatal = false)) {
+                    hfdlProblem = why
+                    status { it.copy(device = "dumphfdl exited, restarting", warning = why) }
+                }
+            } catch (e: IOException) {
+                session.fail("$name: cannot start dumphfdl again: ${e.message}")
+            }
+            return
+        }
+        if (mode == RtlMode.IRIDIUM) {
+            val d = iridium ?: return
+            try {
+                val end = synchronized(life) { if (opened && !dead && !session.isClosed) d.watchdog() else null } ?: return
+                if (decoderEnded(session, d.process, "iridium-sniffer", end.why, end.fatal)) {
+                    sondeProblem = end.why
+                    sondeCard.state = "iridium-sniffer exited, restarting"
+                    status { it.copy(device = "iridium-sniffer exited, restarting", warning = end.why) }
+                }
+            } catch (e: IOException) {
+                session.fail("$name: cannot start iridium-sniffer again: ${e.message}")
+            }
+            return
+        }
+        if (mode == RtlMode.AERO) {
+            val d = aero ?: return
+            try {
+                val end = synchronized(life) { if (opened && !dead && !session.isClosed) d.watchdog() else null } ?: return
+                if (decoderEnded(session, d.process, "kr-aero", end.why, end.fatal)) {
+                    sondeProblem = end.why
+                    sondeCard.state = "kr-aero exited, restarting"
+                    status { it.copy(device = "kr-aero exited, restarting", warning = end.why) }
+                }
+            } catch (e: IOException) {
+                session.fail("$name: cannot start kr-aero again: ${e.message}")
             }
             return
         }
@@ -688,6 +1211,60 @@ class RtlSource(
         }
     }
 
+    /**
+     * A decoder program ([d], [tool]) ended, for [why] ([fatal]: its options, which no restart
+     * cures): the source fails; the end of a debug playback's recording is only logged, and the
+     * program plays it again; [QuickExits.LIMIT] quick ends in a row fail the source (a program
+     * that cannot run on the phone, which a restart every 3 s, each with a Kismet error, would
+     * only repeat). Either failure stops the source for good ([stoppedFor]): SourceRunner does
+     * not connect it again, so a reopen cannot start the same program afresh with its count at 0.
+     * True when it is started again after an end Kismet and the card are told of.
+     */
+    private fun decoderEnded(session: KismetSession, d: DecoderProcess, tool: String, why: String, fatal: Boolean): Boolean =
+        when (endAction(fatal, playback != null, (System.nanoTime() - d.startedAt) / 1_000_000, quickExits)) {
+            EndAction.FAIL -> {
+                d.stop()
+                stopFor(session, "$name: $why")
+                false
+            }
+            EndAction.QUICK_FAIL -> {
+                d.stop()
+                stopFor(session, "$name: $tool ended ${quickExits.inARow} times in a row, each within " +
+                    "${QuickExits.QUICK_MS / 1000} s of its start; the last: $why")
+                false
+            }
+            EndAction.PLAYBACK -> {
+                AppLog.d("$why (the end of the recording?)")
+                false
+            }
+            EndAction.RESTART -> {
+                AppLog.w(why)
+                session.message("$why; starting it again", KismetV3.MSG_ERROR)
+                true
+            }
+        }
+
+    /**
+     * Stopped from the phone, the connection still open: iridium-sniffer stops here, so that its
+     * pending frames and the partial interval's iridium_activity reach Kismet before the
+     * SHUTDOWN (stopAll, after the connection has closed, could no longer send them).
+     */
+    override fun onStopping(session: KismetSession) {
+        synchronized(life) {
+            iridium?.let {
+                iridium = null
+                it.stop()
+            }
+        }
+    }
+
+    /** The source stops for good, for [why]: set before the session fails, so that SourceRunner sees it when the connection ends */
+    private fun stopFor(session: KismetSession, why: String) {
+        stoppedFor = why
+        status { it.copy(warning = why) }
+        session.fail(why)
+    }
+
     override fun onClosed(session: KismetSession) {
         synchronized(life) {
             stopAll()
@@ -711,6 +1288,14 @@ class RtlSource(
         process = null
         sondes?.stop()  // SIGTERM: kr-sonde stops its decoders
         sondes = null
+        airband?.stop()
+        airband = null
+        hfdl?.stop()
+        hfdl = null
+        iridium?.stop()  // SIGTERM: iridium-sniffer ends cleanly, and keeps its FFTW plans
+        iridium = null
+        aero?.stop()
+        aero = null
         pump?.stop()
         pump = null
         feed?.close()
@@ -767,11 +1352,17 @@ class RtlSource(
     }
 
     /**
-     * Records of the in-process UAT decoder that UatAdapter refused (outside the uat978 contract),
-     * as the radiosondes' Problem is told: each on [card]'s warning line while recent, with the
-     * count so far; and, at most once every [everyMs], the text for the log and Kismet.
+     * Records of an in-process decoder that its adapter refused (UAT: outside the uat978 contract,
+     * the FLARM band: outside its contract), as the radiosondes' Problem is told: each on [card]'s
+     * warning line while recent, with the count so far; and, at most once every [everyMs], the
+     * text for the log and Kismet. [what] names the records ("UAT"), [contract] the contract.
      */
-    class Refusals(private val card: SondeCard, private val everyMs: Long = 60_000) {
+    class Refusals(
+        private val card: SondeCard,
+        private val what: String = "UAT",
+        private val contract: String = "the uat978 contract",
+        private val everyMs: Long = 60_000,
+    ) {
         @Volatile var count = 0L
             private set
         private var saidAt: Long? = null
@@ -779,7 +1370,7 @@ class RtlSource(
         /** A record refused for [why] at [now]: the text to tell the log and Kismet, or null within [everyMs] of the last. */
         fun refuse(why: String, now: Long): String? {
             count++
-            val text = "$count UAT record${if (count == 1L) "" else "s"} not sent (outside the uat978 contract): $why"
+            val text = "$count $what record${if (count == 1L) "" else "s"} not sent (outside $contract): $why"
             card.take(SondeAdapter.Problem(text), now)
             saidAt?.let { if (now - it < everyMs) return null }
             saidAt = now
@@ -805,8 +1396,46 @@ class RtlSource(
             }
     }
 
+    /**
+     * A decoder's runs that ended within [QUICK_MS] of their start, in a row: [LIMIT] of them
+     * and the source fails (a program that cannot run on the phone, or a configuration it
+     * refuses, which a restart every 3 s would only repeat, with a Kismet message each time).
+     * A run that lasted longer starts the count again.
+     */
+    class QuickExits {
+        @Volatile var inARow = 0; private set
+
+        fun reset() { inARow = 0 }
+
+        /** A run that lasted [ranMs] ended: true when it makes [LIMIT] quick ones in a row */
+        fun ended(ranMs: Long): Boolean {
+            inARow = if (ranMs < QUICK_MS) inARow + 1 else 0
+            return inARow >= LIMIT
+        }
+
+        companion object {
+            const val QUICK_MS = 10_000L
+            const val LIMIT = 5
+        }
+    }
+
+    /** What the watchdog does about a decoder program's end ([endAction]) */
+    enum class EndAction { FAIL, QUICK_FAIL, PLAYBACK, RESTART }
+
     companion object {
         const val ADSB_FREQ_HZ = 1_090_000_000L
+
+        /**
+         * A decoder program's run of [ranMs] ended: [fatal] (its options) fails the source; in a
+         * debug [playback] it is the end of the recording, played again, and not counted; else
+         * [quick] counts it, and the [QuickExits.LIMIT]th quick end in a row fails the source.
+         */
+        fun endAction(fatal: Boolean, playback: Boolean, ranMs: Long, quick: QuickExits): EndAction = when {
+            fatal -> EndAction.FAIL
+            playback -> EndAction.PLAYBACK
+            quick.ended(ranMs) -> EndAction.QUICK_FAIL
+            else -> EndAction.RESTART
+        }
 
         /** The source's name in Kismet: the card's, or <node>-<mode's tag>-<serial> */
         fun sourceName(config: RtlConfig, nodeName: String, serial: String): String =
@@ -857,19 +1486,49 @@ class RtlSource(
         }
 
         /**
-         * Of the in-process decoder's records ([frames], ADS-B or UAT), those Kismet is sent: for
-         * UAT, those the uat978 contract allows; each other one is told to [refuse] with why.
+         * Of the in-process decoder's records ([frames], ADS-B, UAT or the FLARM band), those
+         * Kismet is sent: for UAT and the FLARM band, those their contract allows; each other one
+         * is told to [refuse] with why.
          */
         fun sendable(mode: RtlMode, frames: List<String>, refuse: (String, String) -> Unit): List<String> {
             if (mode == RtlMode.ADSB) return frames
-            return frames.filter { f -> UatAdapter.problem(f)?.let { refuse(f, it); false } ?: true }
+            val problem: (String) -> String? = if (mode == RtlMode.FLARM) FlarmAdapter::problem else UatAdapter::problem
+            return frames.filter { f -> problem(f)?.let { refuse(f, it); false } ?: true }
         }
+
+        /** The JSON type Kismet gets an in-process decoder's record as: the FLARM band's, the record's "protocol" */
+        fun jsonType(mode: RtlMode, record: String): String =
+            if (mode == RtlMode.FLARM) FlarmAdapter.jsonType(record) ?: mode.jsonType else mode.jsonType
 
         /** The card's "last:" line for the records sent in one poll: of the last one sent. */
         fun lastSummary(mode: RtlMode, sent: List<String>): String? {
             val last = sent.lastOrNull() ?: return null
-            return if (mode == RtlMode.ADSB) adsbSummary(last) else UatAdapter.summary(last)
+            return when (mode) {
+                RtlMode.ADSB -> adsbSummary(last)
+                RtlMode.FLARM -> FlarmAdapter.summary(last)
+                else -> UatAdapter.summary(last)
+            }
         }
+
+        /**
+         * The decoder's name, for the card and the log: the in-process decoder's (ADS-B, UAT, the
+         * FLARM band), or the program a decoder-process mode runs
+         */
+        fun decoderName(mode: RtlMode): String = when (mode) {
+            RtlMode.RTL433 -> "rtl_433"
+            RtlMode.ADSB -> "ADS-B"
+            RtlMode.UAT978 -> "UAT"
+            RtlMode.FLARM -> "FLARM-band"
+            RtlMode.RADIOSONDE -> "kr-sonde"
+            RtlMode.VDL2 -> "dumpvdl2"
+            RtlMode.ACARS -> "acarsdec"
+            RtlMode.HFDL -> "dumphfdl"
+            RtlMode.IRIDIUM -> "iridium-sniffer"
+            RtlMode.AERO -> "kr-aero"
+        }
+
+        private fun contractName(mode: RtlMode): String =
+            if (mode == RtlMode.FLARM) "the FLARM-band contract" else "the uat978 contract"
 
         /**
          * The card's warning line: why kr-sonde last ended, its last error while recent, samples
@@ -878,6 +1537,36 @@ class RtlSource(
          */
         fun cardWarning(ended: String?, error: String?, behind: String?, level: Level?, playback: Boolean): String =
             listOfNotNull(ended, error, behind, if (playback) null else level?.warning).joinToString("; ")
+
+        /** VDL2's and ACARS's program in the app's native library directory */
+        fun airbandProgram(mode: RtlMode): String = "lib${decoderName(mode)}.so"
+
+        /**
+         * The command line of dumpvdl2 (VDL2) or acarsdec (ACARS) at [exe]: the dongle's 8-bit I/Q
+         * on stdin at the mode's sample rate, centred on [centreHz]; [channels] the frequencies;
+         * a JSON line a frame on stdout. dumpvdl2's 1.05 MS/s is 10 times its 105 kS/s; acarsdec
+         * opens its input by a path, so it is given its stdin's as /proc/self/fd/0 (Android need
+         * not have /dev/stdin; the app opens its pipes for the decoders the same way, IqFeed), and
+         * needs -T to stamp each frame with the time.
+         */
+        fun airbandCommand(mode: RtlMode, exe: String, centreHz: Long, channels: List<Long>): List<String> {
+            fun mhz(hz: Long) = String.format(Locale.US, "%.6f", hz / 1e6)
+            return when (mode) {
+                RtlMode.VDL2 -> listOf(
+                    exe, "--iq-file", "-", "--sample-format", "U8", "--oversample", "10",
+                    "--centerfreq", centreHz.toString(), "--output", "decoded:json:file:path=-",
+                ) + channels.map { it.toString() }
+                RtlMode.ACARS -> listOf(
+                    exe, "-T", "--output", "json:file:path=-",
+                    "--iqfile", "file=/proc/self/fd/0,sr=${mode.sampleRate},format=U8", "-c", mhz(centreHz),
+                ) + channels.map { mhz(it) }
+                else -> throw IllegalArgumentException("$mode has no airband decoder")
+            }
+        }
+
+        /** What a line of [mode]'s decoder gives Kismet: a record, a frame with nothing for it, or why not */
+        fun adaptAirband(mode: RtlMode, line: String, now: Long): Datalink.Out =
+            if (mode == RtlMode.VDL2) Vdl2Adapter.adapt(line) else AcarsAdapter.adapt(line, now)
 
         /** The source definition offered to Kismet, as its own helpers write it */
         fun definition(mode: RtlMode, serial: String, name: String): String = "${mode.sourceType}-$serial:name=$name"
@@ -1030,15 +1719,18 @@ class RtlSource(
          * (the I/Q ring was full: the phone too slow for it), of [bytesIn] from the dongle; null for
          * none worth saying. Samples thrown away on purpose (a retune) are not counted in [dropped].
          */
-        fun dropWarning(bytesIn: Long, dropped: Long): String? {
+        fun dropWarning(bytesIn: Long, dropped: Long, mode: RtlMode = RtlMode.RADIOSONDE): String? {
             if (bytesIn <= 0 || dropped <= 0) return null
             val percent = 100.0 * dropped / bytesIn
             if (percent < 0.1) return null
-            return String.format(
-                Locale.US,
-                "kr-sonde falls behind: %.1f%% of the samples dropped; fewer channels at once (--max-channels 2) or a faster phone",
-                percent,
-            )
+            val cure = when (mode) {
+                RtlMode.RADIOSONDE -> "fewer channels at once (--max-channels 2) or a faster phone"
+                RtlMode.VDL2, RtlMode.ACARS -> "fewer channels or a faster phone"
+                RtlMode.IRIDIUM -> "a higher threshold (-d 20) or a faster phone"
+                RtlMode.AERO -> "fewer channels (--no-10500, or a shorter --channels) or a faster phone"
+                else -> "a faster phone"
+            }
+            return String.format(Locale.US, "%s falls behind: %.1f%% of the samples dropped; %s", decoderName(mode), percent, cure)
         }
 
         /** The level from the bytes, the clipped bytes and the sum of squares of a while; null without samples. */
@@ -1118,6 +1810,22 @@ class RtlSource(
             val df = (hex.substring(0, 2).toIntOrNull(16) ?: return null) shr 3
             if (df != 11 && df != 17 && df != 18) return null
             return "last: DF$df ICAO ${hex.substring(2, 8).uppercase()}"
+        }
+
+        /**
+         * What the FLARM-band decoder kept from Kismet since the dongle opened, from its stats
+         * (FlarmReceiver.stats: 6 packets withheld, 7 OGN packets unverified, 8 CRC or FEC
+         * failures), for the card: "kept back: 90 withheld (NoTrack, encrypted, other kinds), 150 OGN
+         * unverified, 3 failed CRC"; null while there is none.
+         */
+        fun flarmKeptBack(stats: LongArray): String? {
+            if (stats.size < FlarmReceiver.STATS) return null
+            val parts = listOfNotNull(
+                stats[6].takeIf { it > 0 }?.let { "$it withheld (NoTrack, encrypted, other kinds)" },
+                stats[7].takeIf { it > 0 }?.let { "$it OGN unverified (not sent)" },
+                stats[8].takeIf { it > 0 }?.let { "$it failed CRC" },
+            )
+            return if (parts.isEmpty()) null else "kept back: " + parts.joinToString(", ")
         }
     }
 }

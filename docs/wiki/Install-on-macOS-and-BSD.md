@@ -133,7 +133,8 @@ Kismet runs on macOS and documents a Homebrew install and a source build ([Kisme
 
    ```bash
    git clone https://github.com/kismetwireless/kismet.git ~/src/kismet
-   git -C ~/src/kismet checkout cfe427074
+   git -C ~/src/kismet checkout kismet-2026-10-R1
+   git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
    sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
    ```
 

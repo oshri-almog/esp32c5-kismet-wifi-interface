@@ -49,6 +49,7 @@
 - [Kismet configuration](Kismet-Configuration)
 - [Docker reference](Docker-Reference)
 - [Firmware protocol](Firmware-Protocol)
+- [JSON contracts](JSON-Contracts)
 - [Troubleshooting](Troubleshooting)
 
 **Development**

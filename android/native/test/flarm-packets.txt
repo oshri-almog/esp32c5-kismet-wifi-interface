@@ -1,0 +1,69 @@
+# FLARM-band packet fixtures (flarm_test -p): TEST identities, positions near 0N 0E.
+# <kind> <hex> <name>; the expected output is flarm-packets.expected (with OGN's LDPC
+# table) and flarm-packets.noldpc.expected (as the app is built).
+# ADS-L traffic, ICAO address (AMT 5), M-band
+adsl 1801cfc6052169908104ed7189dbbba3d033766e6aa7b9eeac adsl_icao
+# ADS-L traffic, FLARM address (AMT 6)
+adsl 18010beaa66f5104773b5ef7bf23e1a97a562cd040e5f44765 adsl_flarm
+# ADS-L traffic, random address (AMT 0), relayed
+adsl 18018c72bed94ff338809523f65dc3afa05aba235f4c56fbb2 adsl_random_relayed
+# ADS-L traffic, OGN address, no position (the invalid codes): no position group
+adsl 18018094ff822ac588ddd1be77a5b2ff01870f10add3a44bf7 adsl_nofix
+# ADS-L traffic, key index 3 (unscrambled)
+adsl 1861024501003c8c24341200be0c005c340303200055a52fd9 adsl_key3
+# ADS-L traffic at 0 m/s: no track
+adsl 180191deb166c9f167553fef1ad55ab3f60b5b97e18fdfc37c adsl_stopped
+# ADS-L traffic, manufacturer AMT 12
+adsl 1801a7785c4464727b8ea45be0ec51a6e37b90c089bf7e69a4 adsl_manufacturer
+# ADS-L payload type 5 (not Traffic): withheld
+adsl 1801756241b5deda3db053613d02525cb0d2289d874d8496fe adsl_payload5
+# ADS-L key index 1 (reserved): withheld
+adsl 1821020502003c8c24341200be0c005c340303200055d84748 adsl_key1
+# ADS-L protocol version 2: withheld
+adsl 180292ff425bbc16e0ddcbaef142dac4b4d044f066fbb2dd38 adsl_version2
+# ADS-L with the ECM bit (Reed-Solomon): not a CRC packet
+adsl 1881c98e172e44c2ff2274b75beaadc4dfbecd4a51fd86cda6 adsl_ecm
+# ADS-L with one bit flipped: the CRC refuses it
+adsl 1801cfc6052169908104e57189dbbba3d033766e6aa7b9eeac adsl_badcrc
+# ADS-L cut short
+adsl 1801cfc6052169908104ed7189dbbba3d033766e adsl_short
+# ADS-L O-band LDR, ICAO address
+adsl-ldr 0000000018710179fe6561a8d22d3480abc2b9eb5ab4e7af81ee1974c54f56 ldr_icao
+# ADS-L LDR with a wrong CRC-8
+adsl-ldr 000000001871016e16f668b410f37eadf0e5f21c585eba1b9f3762682b6889 ldr_badcrc8
+# FLARM Air V7 clear header: identity only
+flarm 0200ee22000000003e411beb1043c6952ff04d880302afe76dd3 famp_v7
+# FLARM V7 with the stealth bit
+flarm 0300ee2200004000986c2d79021cc574b3067826be583831c2f8 famp_stealth
+# FLARM V7 with an ICAO address
+flarm 0300f012000000005c350685445b1791a562193349b4416f5a4b famp_icao
+# FLARM V7 with a random address
+flarm 013b3b02000000007d93452eb148dbba13116903ae2583454ff9 famp_random
+# FLARM NoTrack: withheld
+flarm 0400ee220000800037f77f88e7d74f0e94716d8d346524a725a3 famp_notrack
+# FLARM V6 (type 0): withheld
+flarm 0500ee200000000085d833ffcf7b0224911c49c22e539a41d2e6 famp_v6
+# FLARM type 1: withheld
+flarm 0600ee210000000096bf8f59d55c3d1a1b0995fc563fd3d481bd famp_type1
+# FLARM with one bit flipped: the CRC refuses it
+flarm 0200ee2200010000a7a49bf14d728652377bcc67a0bab76fa2b0 famp_badcrc
+# OGN position, OGN address
+ogn 01000e037b9c77e141d44338b4d5457f0cd86a7af01103300855 ogn_glider
+# OGN position, ICAO address, no turn rate or climb
+ogn 0200f0017b9c77e141d4433878166ec816d9ecd5a4f3df1b07fd ogn_icao
+# OGN with stealth: no position group
+ogn 03000e0b7b9c77e141d44338953439ce33fa73b384dcfc579192 ogn_stealth
+# OGN random address, relayed once, 2D fix: no altitude MSL
+ogn 013a3a18781cfaaf389d52dbb4d5457f0cd86a7a05bb592d2102 ogn_random_relayed
+# OGN with the Encrypted bit: withheld
+ogn 04000e43af2aaebfb3e4d89c0286b4262d8185ba1f9ef366677b ogn_encrypted
+# OGN non-position packet: withheld
+ogn 05000e077b9c77e141d44338b4d5457f0cd86a7a3a19cd330070 ogn_other
+# OGN with one data bit flipped: the LDPC corrects it
+ogn 01000e037b9c77e141d44338b4d1457f0cd86a7af01103300855 ogn_onebit
+# OGN with the header parity wrong
+ogn 00000e037b9c77e141d44338b4d5457f0cd86a7af01103300855 ogn_badparity
+# OGN with seven bits flipped: beyond the correction
+ogn 01000e037a9c76e140d44238b5d5447f0dd86a7af01103300855 ogn_sevenbits
+# OGN with every variable-resolution field at its top code: the contract's maxima
+ogn 06000e0b8c337a3575b861eb31d01c8bb78f35318478a0dbb391 ogn_topcodes

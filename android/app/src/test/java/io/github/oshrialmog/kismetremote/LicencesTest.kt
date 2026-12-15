@@ -22,7 +22,8 @@ class LicencesTest {
         // every native library and program in the APK: the build's, and AndroidX's own
         val libs = mutableSetOf(
             "libkrnative.so", "librtl_433.so", "libkrsonde.so", "libdft_detect.so", "librs41mod.so", "libdfm09mod.so",
-            "libm10m20mod.so", "libimet4iq.so", "libimet54mod.so", "libmts01mod.so", "libandroidx.graphics.path.so",
+            "libm10m20mod.so", "libimet4iq.so", "libimet54mod.so", "libmts01mod.so", "libdumpvdl2.so", "libacarsdec.so",
+            "libdumphfdl.so", "libiridium_sniffer.so", "libkraero.so", "libandroidx.graphics.path.so",
         )
         File(native, "out/jniLibs/arm64-v8a").listFiles()?.forEach { libs += it.name }
         for (l in libs) assertTrue("COPYING.md does not name $l", notice.contains(l))
@@ -38,10 +39,28 @@ class LicencesTest {
         for (k in listOf("MIT", "Apache-2.0", "GPL-2.0-or-later", "GPL-2.0-only", "GPL-3.0", "LGPL-2.1", "MPL-2.0", "ESP-IDF", "assets/firmware", Licences.FIRMWARE_NOTICES)) {
             assertTrue("COPYING.md does not say $k", notice.contains(k))
         }
+        // the HFDL decoder's parts, and its system table
+        for (k in listOf("dumphfdl", "libacars", "liquid-dsp", "FFTW", "libconfig", "hfdl/glib/", "assets/hfdl/systable.conf", "MIT-libacars.txt", "MIT-liquid-dsp.txt", "BSD-libcsdr.txt", "BSD-asn1c.txt")) {
+            assertTrue("COPYING.md does not say $k", notice.contains(k))
+        }
         // GPL-2.0-only code never in the library the Apache-2.0 code shares its process with
         assertTrue(notice.contains("GPL-2.0-only code never goes into it"))
         // the third-party code rtl_433 compiles in, and the notice jsmn's MIT licence asks for
         for (k in listOf("mongoose", "jsmn", "Copyright (c) 2010 Serge A. Zaitsev", "The above copyright notice and this permission notice shall be included")) {
+            assertTrue("COPYING.md does not say $k", notice.contains(k))
+        }
+        // the airband decoders: GPL-3.0 and GPL-2.0-only apart, and the notices of what they compile in
+        assertTrue(notice.contains("GPL-3.0 and GPL-2.0-only code never go into one program"))
+        for (k in listOf("libacars", "Copyright (c) 2018-2023 Tomasz Lemiech", "cJSON", "Copyright (c) 2009-2017 Dave Gamble", "Lev Walkin", "glibshim")) {
+            assertTrue("COPYING.md does not say $k", notice.contains(k))
+        }
+        // iridium-sniffer: FFTW linked in, the MIT notices of what it compiles in, and never its AGPL voice codec
+        for (k in listOf("GPL-3.0-or-later", "FFTW", "Copyright (c) 2009-2017 Dave Gamble", "Copyright (c) 2020 Felipe Kersting", "AGPL code is never built", "-DENABLE_VOICE=OFF")) {
+            assertTrue("COPYING.md does not say $k", notice.contains(k))
+        }
+        // kr-aero's: JAERO's MIT notice and libcorrect's BSD-3-Clause one, whose binary form must carry it
+        for (k in listOf("Copyright (c) 2015-2019 Jonathan Olds", "Copyright (c) 2016, Brian Armstrong", "BSD-3-Clause",
+            "Redistributions in binary form must reproduce the above copyright notice", "hilbert_usb.h")) {
             assertTrue("COPYING.md does not say $k", notice.contains(k))
         }
     }
@@ -53,7 +72,7 @@ class LicencesTest {
      */
     @Test fun theScreensSummaryAgreesWithTheNotice() {
         val s = Licences.SUMMARY
-        for (k in listOf("No one licence covers the app", "MIT", "Apache-2.0", "MPL-2.0", "GPL-2.0-or-later", "kr-sonde", "rtl_433 GPL-2.0-only", "GPL-3.0", "firmware", "source")) {
+        for (k in listOf("No one licence covers the app", "MIT", "Apache-2.0", "MPL-2.0", "GPL-2.0-or-later", "kr-sonde", "rtl_433 GPL-2.0-only", "GPL-3.0", "dumpvdl2", "acarsdec", "libacars", "HFDL decoder", "iridium-sniffer", "FFTW", "kr-aero", "BSD-3-Clause", "firmware", "source")) {
             assertTrue("the summary does not say $k", s.contains(k))
         }
         assertTrue(notice.contains("no one licence covers the APK as a whole"))
@@ -107,20 +126,39 @@ class LicencesTest {
         assertTrue(File(built, "GPL-2.0.txt").readText().contains("Version 2, June 1991"))
         assertTrue(File(built, "GPL-3.0.txt").readText().contains("Version 3, 29 June 2007"))
         assertTrue(File(built, "LGPL-2.1.txt").readText().contains("Version 2.1, February 1999"))
+        assertTrue(File(built, "MIT-libacars.txt").readText().contains("Tomasz Lemiech"))
+        assertTrue(File(built, "MIT-liquid-dsp.txt").readText().contains("Joseph Gaeddert"))
+        // the BSD notices libdumphfdl.so's binary must carry: libcsdr's and asn1c's, conditions and all
+        val libcsdr = File(built, "BSD-libcsdr.txt").readText()
+        assertTrue(libcsdr.contains("Copyright (c) 2014, Andras Retzler"))
+        assertTrue(libcsdr.contains("Redistributions in binary form must reproduce the above copyright"))
+        assertTrue(libcsdr.contains("EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."))
+        val asn1c = File(built, "BSD-asn1c.txt").readText()
+        assertTrue(asn1c.contains("asn1c, Copyright (c) 2003-2017 Lev Walkin"))
+        assertTrue(asn1c.contains("X/IO Labs"))
+        assertTrue(asn1c.contains("Redistributions in binary form must reproduce the above copyright"))
+        assertTrue(asn1c.contains("SUCH DAMAGE."))
         assertEquals(notice, File(built, "COPYING.md").readText())
         // every upstream source at the version sources.env pins
         val sources = File(built, "SOURCES.txt").readText()
         val pins = Regex("""^[A-Z0-9]+_(REPO|REF)=(\S+)$""", RegexOption.MULTILINE).findAll(File(native, "sources.env").readText())
             .map { it.groupValues[2] }.toList()
-        assertTrue(pins.size >= 10)
+        assertTrue(pins.size >= 12)
         for (p in pins) assertTrue("SOURCES.txt lacks $p", sources.contains(p))
+        // FFTW, a release tarball: by its URL and SHA-256
+        for (p in Regex("""^FFTW_(URL|SHA256)=(\S+)$""", RegexOption.MULTILINE).findAll(File(native, "sources.env").readText()).map { it.groupValues[2] }) {
+            assertTrue("SOURCES.txt lacks $p", sources.contains(p))
+        }
         assertTrue(sources.contains("commit"))
+        // and the tarball sources.env pins by its hash
+        val fftw = Regex("""^FFTW_SHA256=(\S+)$""", RegexOption.MULTILINE).find(File(native, "sources.env").readText())!!.groupValues[1]
+        assertTrue("SOURCES.txt lacks FFTW's SHA-256", sources.contains(fftw))
     }
 
     @Test fun theyAreShownInOrder() {
         assertEquals(
-            listOf("COPYING.md", "SOURCES.txt", "GPL-2.0.txt", "GPL-3.0.txt", "LGPL-2.1.txt", "Apache-2.0.txt", "MIT.txt", "MPL-2.0.txt", "FIRMWARE-THIRD-PARTY.txt", "other.txt"),
-            Licences.ordered(listOf("other.txt", "MPL-2.0.txt", "FIRMWARE-THIRD-PARTY.txt", "MIT.txt", "GPL-3.0.txt", "SOURCES.txt", "Apache-2.0.txt", "LGPL-2.1.txt", "COPYING.md", "GPL-2.0.txt")),
+            listOf("COPYING.md", "SOURCES.txt", "GPL-2.0.txt", "GPL-3.0.txt", "LGPL-2.1.txt", "Apache-2.0.txt", "MIT.txt", "MPL-2.0.txt", "MIT-libacars.txt", "MIT-liquid-dsp.txt", "BSD-libcsdr.txt", "BSD-asn1c.txt", "FIRMWARE-THIRD-PARTY.txt", "other.txt"),
+            Licences.ordered(listOf("other.txt", "BSD-asn1c.txt", "MIT-liquid-dsp.txt", "BSD-libcsdr.txt", "MIT-libacars.txt", "MPL-2.0.txt", "FIRMWARE-THIRD-PARTY.txt", "MIT.txt", "GPL-3.0.txt", "SOURCES.txt", "Apache-2.0.txt", "LGPL-2.1.txt", "COPYING.md", "GPL-2.0.txt")),
         )
         assertEquals("What is in the app", Licences.title("COPYING.md"))
         assertEquals("GPL-3.0", Licences.title("GPL-3.0.txt"))

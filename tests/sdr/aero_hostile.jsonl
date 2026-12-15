@@ -1,0 +1,98 @@
+# Hostile and malformed Inmarsat Aero satcom records, for the Kismet side of the satcom contract
+# (link "aero", contract.md) and the app's own check (AeroAdapter.problem, which must refuse every
+# one of them before it reaches Kismet). Each line: {"type", "tag", "json"}, made from ex01 or
+# ex05 of the examples. Before each a line says what a consumer must make of it
+# (contract-hostile.md has the reasons):
+#     # expect STATUS -- why
+# STATUS is reject (no device, nothing kept: the whole record, not a field of it) or
+# ignore (a type the consumer does not take). All identities are test identities.
+
+# expect reject -- the ACARS message text, which the contract never carries
+{"type": "satcom", "tag": "h01", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0,"text":"TEST TEXT NEVER SENT"}}
+
+# expect reject -- a position (lat, lon): Aero uplinks carry none, and these are not even the reserved datalink fields (report_lat, report_lon), which aero never sends
+{"type": "satcom", "tag": "h02", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0,"lat":0.5,"lon":0.5}}
+
+# expect reject -- CPDLC content, a field the contract does not have
+{"type": "satcom", "tag": "h03", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0,"cpdlc":"CLIMB TO FL350"}}
+
+# expect reject -- C-channel voice: 8400 bps, which kr-aero never decodes
+{"type": "satcom", "tag": "h04", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":8400,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- a voice payload field
+{"type": "satcom", "tag": "h05", "json": {"link":"aero","kind":"data","direction":"ground_to_air","address":"f00005","icao":true,"ges":126,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0,"voice":"AAAA"}}
+
+# expect reject -- direction air_to_ground: the L-band forward channels carry ground-to-air only
+{"type": "satcom", "tag": "h06", "json": {"link":"aero","kind":"acars","direction":"air_to_ground","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- direction absent
+{"type": "satcom", "tag": "h07", "json": {"link":"aero","kind":"acars","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- address in upper case: one aircraft must be one key
+{"type": "satcom", "tag": "h08", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"F00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- address 000000: not an aircraft
+{"type": "satcom", "tag": "h09", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"000000","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- address of 5 hex digits
+{"type": "satcom", "tag": "h10", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f0001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- address absent: the record's key
+{"type": "satcom", "tag": "h11", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- icao false: an AES ID is always an ICAO 24-bit address
+{"type": "satcom", "tag": "h12", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":false,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- freq_khz 1626000, in the Iridium band, not the Inmarsat L-band forward links
+{"type": "satcom", "tag": "h13", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1626000,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- freq_khz not a whole number
+{"type": "satcom", "tag": "h14", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124.5,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- freq_khz a string
+{"type": "satcom", "tag": "h15", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":"1545124","bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- ges 300, outside 0-255
+{"type": "satcom", "tag": "h16", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":300,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- a registration of characters outside A-Z0-9- (markup)
+{"type": "satcom", "tag": "h17", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"<b>T1","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- a registration longer than ACARS's 7 characters
+{"type": "satcom", "tag": "h18", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST0001","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- a label of 3 characters
+{"type": "satcom", "tag": "h19", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1X","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- a block id with a quote
+{"type": "satcom", "tag": "h20", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"\"","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- an ACARS record without has_text
+{"type": "satcom", "tag": "h21", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- has_text a string
+{"type": "satcom", "tag": "h22", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":"yes","freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- a label in a data record: only ACARS has one
+{"type": "satcom", "tag": "h23", "json": {"link":"aero","kind":"data","direction":"ground_to_air","address":"f00005","icao":true,"ges":126,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0,"label":"H1"}}
+
+# expect reject -- kind other than acars or data
+{"type": "satcom", "tag": "h24", "json": {"link":"aero","kind":"voice","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- a flight: an uplink to the aircraft carries none
+{"type": "satcom", "tag": "h25", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0,"flight":"TST001"}}
+
+# expect reject -- snr_db a string
+{"type": "satcom", "tag": "h26", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":"high","ebno_db":11.0}}
+
+# expect reject -- ebno_db 1e300, outside -50..100
+{"type": "satcom", "tag": "h27", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":1e+300}}
+
+# expect reject -- link other than aero for these fields (an Iridium record has none of address, icao, ges)
+{"type": "satcom", "tag": "h28", "json": {"link":"iridium","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect ignore -- a type the contract does not have
+{"type": "aero", "tag": "h29", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# expect reject -- the satcom contract's reserved datalink position (report_lat, report_lon, report_time_s, report_source), which aero never sends: a consumer of contract version 1 refuses it on an aero record
+{"type": "satcom", "tag": "h30", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0,"report_lat":0.5,"report_lon":0.5,"report_time_s":1700000000,"report_source":"adsc"}}

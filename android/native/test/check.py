@@ -8,7 +8,8 @@
 #   check.py uat-craft OUT           frames made for the fields dump978's uat_decode.c reads
 #                                    wrongly or by DO-282A alone (the mode-status flags of MOPS
 #                                    version 2, a ground target's size and speed, ADS-R's site ID,
-#                                    a squawk that is not one), as dump978 prints frames
+#                                    a squawk that is not one), as dump978 prints frames: frame
+#                                    bytes for the frame decoder (uat_test -t), not a signal
 #   check.py uat-crafted FILE        the app's records of those frames: each as DO-282B gives it
 #   check.py sonde REF KR [TYPE [F]] [--superset]
 #                                    kr-sonde's frames (KR) against the decoder's own (REF): the
@@ -31,6 +32,23 @@
 #                                    times, the samples it had read by each, at least S s apart:
 #                                    a decoder that prints fast does not stop its input)
 #   check.py cutwav IN OUT SECONDS   the first SECONDS of a WAV file
+#   check.py aero-json KR MIN [ACARS_MIN]
+#                                    kr-aero's lines: each one JSON object of its kinds (start,
+#                                    offset, msg, stats; never error), a message with kr-aero's
+#                                    fields only, in their types and ranges (an AES ID of 6 hex
+#                                    digits, never 000000; a channel in the L band; a registration,
+#                                    label, block ID and mode of the characters they may hold), and
+#                                    no text: nothing longer than a registration in any string. At
+#                                    least MIN messages, ACARS_MIN of them ACARS
+#   check.py aero-same A B FRACTION  B's messages (AES ID, kind, registration, label, block ID) are
+#                                    A's, at least FRACTION of A's count and none that A lacks
+#   check.py aero-offset KR HZ       kr-aero found the dongle's error, and every error it gave is
+#                                    within HZ of 0 (a recording made without one): not a channel
+#                                    spacing (some 5 kHz) away
+#   check.py aero-manifest MANIFEST KR
+#                                    (local only) kr-aero's messages against the manifest of a
+#                                    synthetic recording: every message sent, decoded, and none
+#                                    that was not sent
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 import collections
@@ -318,7 +336,7 @@ def uat_crafted_cases():
 
 
 def uat_craft(out):
-    """The crafted frames, as dump978 prints them, for uat_synth"""
+    """The crafted frames, as dump978 prints them, for the app's frame decoder (uat_test -t)"""
     with open(out, "w") as f:
         for _, frame, _, _ in uat_crafted_cases():
             f.write("-%s;\n" % frame.hex())
@@ -483,6 +501,128 @@ def scan(path, checks):
           % (len(tunes), [t["freq_hz"] for t in tunes][:6], sorted(peaks), sorted(detects), nframes, unreadable))
 
 
+AERO_MSG = {
+    "kr": str, "kind": str, "freq_hz": int, "bps": int, "aes": str, "ges": int, "reg": str, "label": str, "bi": str,
+    "mode": str, "text": bool, "snr_db": float, "ebno_db": float,
+}
+AERO_KINDS = {"start", "offset", "msg", "stats"}
+AERO_PLAIN = set(chr(c) for c in range(0x21, 0x7F)) - {'"', "\\"}
+
+
+def aero_lines(path):
+    out = []
+    for n, line in enumerate(open(path, encoding="utf-8", errors="strict"), 1):
+        line = line.rstrip("\n")
+        try:
+            o = json.loads(line)
+        except ValueError:
+            fail("%s:%d: not JSON: %.80s" % (path, n, line))
+        if not isinstance(o, dict) or o.get("kr") not in AERO_KINDS:
+            fail("%s:%d: not a kr-aero line: %.80s" % (path, n, line))
+        out.append((n, o))
+    return out
+
+
+def aero_msg_problem(o):
+    for k, v in o.items():
+        t = AERO_MSG.get(k)
+        if t is None:
+            return "field " + k
+        if t is float and isinstance(v, int) and not isinstance(v, bool):
+            v = float(v)
+        if not isinstance(v, t) or (t is int and isinstance(v, bool)):
+            return "%s is a %s" % (k, type(v).__name__)
+        if isinstance(v, str) and len(v) > 12:
+            return "%s: a long string (text?)" % k
+    for k in ("kind", "freq_hz", "bps", "aes", "ges"):
+        if k not in o:
+            return "no " + k
+    if o["kind"] not in ("acars", "data"):
+        return "kind " + o["kind"]
+    if not (len(o["aes"]) == 6 and all(c in "0123456789abcdef" for c in o["aes"]) and o["aes"] != "000000"):
+        return "aes " + o["aes"]
+    if o["freq_hz"] != 0 and not 1525000000 <= o["freq_hz"] <= 1559000000:
+        return "freq_hz %d" % o["freq_hz"]
+    if o["bps"] not in (600, 1200, 10500):
+        return "bps %d" % o["bps"]
+    if not 0 <= o["ges"] <= 255:
+        return "ges %d" % o["ges"]
+    if o["kind"] == "data" and any(k in o for k in ("reg", "label", "bi", "mode", "text")):
+        return "ACARS fields on a data message"
+    if o["kind"] == "acars" and "text" not in o:
+        return "an ACARS message without text true/false"
+    if "reg" in o and not (1 <= len(o["reg"]) <= 7 and all(c.isascii() and (c.isupper() or c.isdigit() or c == "-") for c in o["reg"])):
+        return "reg " + o["reg"]
+    if "label" in o and not (len(o["label"]) == 2 and set(o["label"]) <= AERO_PLAIN):
+        return "label " + o["label"]
+    for k in ("bi", "mode"):
+        if k in o and not (len(o[k]) == 1 and o[k] in AERO_PLAIN):
+            return k + " " + o[k]
+    for k in ("snr_db", "ebno_db"):
+        if k in o and not -50 <= o[k] <= 100:
+            return "%s %s" % (k, o[k])
+    return None
+
+
+def aero_json(path, least, acars_least=0):
+    msgs = []
+    for n, o in aero_lines(path):
+        if o["kr"] != "msg":
+            continue
+        p = aero_msg_problem(o)
+        if p:
+            fail("%s:%d: %s" % (path, n, p))
+        msgs.append(o)
+    acars = sum(1 for o in msgs if o["kind"] == "acars")
+    if len(msgs) < least or acars < acars_least:
+        fail("%d messages (%d ACARS), not at least %d (%d)" % (len(msgs), acars, least, acars_least))
+    print("ok: %d kr-aero messages, %d ACARS, %d aircraft" % (len(msgs), acars, len({o["aes"] for o in msgs})))
+
+
+def aero_key(o):
+    return (o["aes"], o["kind"], o.get("reg"), o.get("label"), o.get("bi"))
+
+
+def aero_same(a_path, b_path, fraction):
+    a = collections.Counter(aero_key(o) for _, o in aero_lines(a_path) if o["kr"] == "msg")
+    b = collections.Counter(aero_key(o) for _, o in aero_lines(b_path) if o["kr"] == "msg")
+    extra = b - a
+    if extra:
+        fail("%d messages that %s lacks, such as %s" % (sum(extra.values()), a_path, next(iter(extra))))
+    if sum(b.values()) < fraction * sum(a.values()):
+        fail("%d messages, not at least %.0f %% of %d" % (sum(b.values()), 100 * fraction, sum(a.values())))
+    print("ok: %d of %d messages" % (sum(b.values()), sum(a.values())))
+
+
+def aero_offset(path, limit):
+    offsets = [o["offset_hz"] for _, o in aero_lines(path) if o["kr"] == "offset"]
+    if not offsets:
+        fail("%s: no offset found" % path)
+    if any(abs(f) > limit for f in offsets):
+        fail("%s: offsets %s, not all within %d Hz of 0" % (path, offsets, limit))
+    print("ok: offsets %s Hz" % offsets)
+
+
+def aero_manifest(manifest_path, kr_path):
+    m = json.load(open(manifest_path))
+    sent = collections.Counter()
+    for s in m["sent"]:
+        if s["kind"] in ("acars", "data"):
+            sent[(s["freq_hz"], s["bps"]) + aero_key(s)] += 1
+    got = collections.Counter()
+    for _, o in aero_lines(kr_path):
+        if o["kr"] == "msg":
+            p = aero_msg_problem(o)
+            if p:
+                fail(p)
+            got[(o["freq_hz"], o["bps"]) + aero_key(o)] += 1
+    if got - sent:
+        fail("%d messages not sent, such as %s" % (sum((got - sent).values()), next(iter(got - sent))))
+    if sent - got:
+        fail("%d of %d messages sent not decoded" % (sum((sent - got).values()), sum(sent.values())))
+    print("ok: all %d messages sent, decoded" % sum(sent.values()))
+
+
 def cutwav(src, dst, seconds):
     with wave.open(src, "rb") as w:
         params = w.getparams()
@@ -509,5 +649,13 @@ if __name__ == "__main__":
         scan(sys.argv[2], sys.argv[3:])
     elif cmd == "cutwav":
         cutwav(sys.argv[2], sys.argv[3], float(sys.argv[4]))
+    elif cmd == "aero-json":
+        aero_json(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) > 4 else 0)
+    elif cmd == "aero-same":
+        aero_same(sys.argv[2], sys.argv[3], float(sys.argv[4]))
+    elif cmd == "aero-offset":
+        aero_offset(sys.argv[2], float(sys.argv[3]))
+    elif cmd == "aero-manifest":
+        aero_manifest(sys.argv[2], sys.argv[3])
     else:
         fail("unknown check " + cmd)

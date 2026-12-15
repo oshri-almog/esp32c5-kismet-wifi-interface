@@ -93,7 +93,7 @@ Every Espressif chip on its native USB port has the USB ID `303a:1001`, so anoth
 
 ## Step 3: Build Kismet with the ESP32-C5 source
 
-No Kismet release contains this source yet, so Kismet is built from source at the commit it was tested against, with the project's `add-to-kismet.sh` applied. [Install on Raspberry Pi](Install-on-Raspberry-Pi) explains each command; this is the sequence the test Pi ran.
+No Kismet release contains this source yet, so Kismet is built from source, at `kismet-2026-10-R1` with the upstream fixes in `kismet/patches/` and the project's `add-to-kismet.sh` applied. [Install on Raspberry Pi](Install-on-Raspberry-Pi) explains each command. This sequence was checked at `cfe427074`, on the test Pi; the project now builds R1.
 
 1. Install the build packages:
 
@@ -111,13 +111,19 @@ No Kismet release contains this source yet, so Kismet is built from source at th
 
    ```bash
    git clone https://github.com/kismetwireless/kismet.git ~/src/kismet
-   git -C ~/src/kismet checkout cfe427074
+   git -C ~/src/kismet checkout kismet-2026-10-R1
    ```
 
    Only if this machine has no copy of the project yet, because step 1 ran on another machine or you skipped it, get the project too:
 
    ```bash
    git clone https://github.com/oshri-almog/esp32c5-kismet-wifi-interface.git ~/esp32c5-kismet-wifi-interface
+   ```
+
+   Then apply the project's upstream Kismet fixes, `kismet/patches/`, to the Kismet tree. The one command applies all of them or, if any does not apply, none:
+
+   ```bash
+   git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
    ```
 
 3. Add the ESP32-C5 source and configure:
@@ -148,7 +154,7 @@ No Kismet release contains this source yet, so Kismet is built from source at th
    ~/kismet-install/bin/kismet --version
    ```
 
-   The version line reads like `Kismet 2026.09.0-cfe427074`, and the command exits with status 1. That is normal for Kismet.
+   The version line reads like `Kismet 2026.10.R1-9ea2ca0e9` on R1 (a build of the earlier commit `cfe427074` printed `Kismet 2026.09.0-cfe427074`), and the command exits with status 1. That is normal for Kismet.
 
 ## Step 4: Set the web login
 
@@ -186,10 +192,10 @@ INFO: c5-wifi capturing (wifi)
 
 `capturing` means the board is streaming to Kismet. On the test Pi that came 1 to 1.5 s after launch for a board already on Wi-Fi, and about 1.5 s for a board that had last used another radio. The helper always sends the radio first and waits 0.8 s before it starts the stream, so even a board already on Wi-Fi takes about a second.
 
-Two lines look alarming and are not:
+Lines that look alarming and are not:
 
-- `ERROR: Tried to re-register duplicate alert FLIPPERZERO` appears at every start of this Kismet version.
 - `ALERT: ROOTUSER` appears only if you started Kismet as root, which you do not need to.
+- `ERROR: Tried to re-register duplicate alert FLIPPERZERO` appeared at every start of Kismet at `cfe427074`, the commit the project built before; R1 does not log it.
 
 ## Step 6: Open the web UI
 
@@ -238,9 +244,9 @@ The capture stays in `~/kismet-logs`, in a file named like `Kismet-20260928-14-0
 | `cannot open /dev/ttyACM0: Permission denied` | Add yourself to `dialout` (step 2), then log out and in |
 | `/dev/ttyACM0 is already in use by another capture (an esp32c5 source or another program holds it); a board captures with one radio at a time` | Another program holds the port: another Kismet or esp32c5 source, the Python remote helper, the C helper in remote mode, esptool, or a serial terminal such as picocom, pyserial's miniterm or screen. Close it. screen can leave a detached session holding the port after its window is gone: `screen -ls` lists it. minicom takes no lock, so it does not cause this message: the capture opens the board anyway, and the capture breaks. Close any terminal on the board |
 | `cannot open /dev/ttyACM0: No such file or directory`, retried every 5 s | The board is not on that port. Check `ls /dev/serial/by-id/` and use the right name |
-| `Unable to find driver for '...'` | Either the definition is wrong in itself (a typo in the name, a bad `mode=` or `channel=`), or this Kismet cannot run the ESP32-C5 source. Add `type=esp32c5` to the definition: Kismet then shows the helper's real reason. If Kismet then stops at start with the `kis_external` exception below, the helper is missing (the definition is fine); if it says `Unable to find datasource for 'esp32c5'`, this Kismet has no ESP32-C5 source |
+| `Unable to find driver for '...'` | Either the definition is wrong in itself (a typo in the name, a bad `mode=` or `channel=`), or this Kismet cannot run the ESP32-C5 source. Add `type=esp32c5` to the definition: Kismet then shows the helper's real reason. If Kismet then says `Capture tool not installed` (below), the helper is missing (the definition is fine); if it says `Unable to find datasource for 'esp32c5'`, this Kismet has no ESP32-C5 source |
 | `Unable to find datasource for 'esp32c5'` | This Kismet has no ESP32-C5 source type: it was built without `add-to-kismet.sh`, or you started another Kismet, such as a distribution package's. Start `~/kismet-install/bin/kismet`, and check that the configure summary in step 3 showed `ESP32-C5: yes` |
-| Kismet stops at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace | A source with `type=esp32c5` while the C helper is missing: this Kismet version crashes instead of saying so. Check for `kismet_cap_esp32c5` in `~/kismet-install/bin`, and run `make install` from step 3 again |
+| `ERROR: Data source '<definition>' failed to launch: Capture tool not installed` | A source with `type=esp32c5` while the C helper is missing; Kismet keeps running without that source. (At `cfe427074`, Kismet stopped at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace instead.) Check for `kismet_cap_esp32c5` in `~/kismet-install/bin`, and run `make install` from step 3 again |
 | `c5-wifi: no capture from the board on /dev/ttyACM0 for 15 seconds; is it flashed with the esp32c5 sniffer firmware, and is nothing else holding the port?` in Kismet's log, and Kismet tries again 5 s later. Kismet records only `IPC connection closed` as the source's error, so look for the reason in the log | Replug the board (it may be stuck in download mode), or flash it again (step 1) |
 | Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashes this Kismet version as it starts. Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
 | `Unable to open KismetDB log at ...` and Kismet exits | Start Kismet in a directory you can write to, as in step 5 |

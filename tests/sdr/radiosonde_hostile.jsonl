@@ -135,9 +135,13 @@
 {"type":"RADIOSONDE","json":{"serial":"BAD030","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":"32.0","lon":-122.0}}
 # expect ok dropped=1 missing=lat -- a position of 0, 0: no fix
 {"type":"RADIOSONDE","json":{"serial":"BAD031","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":0,"lon":0.0}}
-# expect ok -- alt_m below -1000: taken, any finite altitude is (radiosonde.md, 2026-11-24)
+# expect ok -- alt_m -1000, the lowest taken
+{"type":"RADIOSONDE","json":{"serial":"BAD032L","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":0.5,"lon":0.5,"alt_m":-1000}}
+# expect ok dropped=1 missing=alt_m -- alt_m below -1000: dropped, the altitude unknown
 {"type":"RADIOSONDE","json":{"serial":"BAD032","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":37.0,"lon":-122.0,"alt_m":-1000.1}}
-# expect ok -- alt_m above 60000: taken, any finite altitude is (radiosonde.md, 2026-11-24)
+# expect ok -- alt_m 60000, the highest taken
+{"type":"RADIOSONDE","json":{"serial":"BAD033H","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":0.5,"lon":0.5,"alt_m":60000}}
+# expect ok dropped=1 missing=alt_m -- alt_m above 60000: dropped, the altitude unknown
 {"type":"RADIOSONDE","json":{"serial":"BAD033","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"lat":37.0,"lon":-122.0,"alt_m":60000.1}}
 # expect ok dropped=1 missing=alt_m -- alt_m a string
 {"type":"RADIOSONDE","json":{"serial":"BAD034","type":"RS41","decoder":"rs41mod","freq_hz":405300000,"snr_db":20.0,"alt_m":"100"}}

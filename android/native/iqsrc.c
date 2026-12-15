@@ -75,6 +75,8 @@ enum { NONE = 0, PIPE, APP };
 typedef struct {
     rtlsdr_dev_t *dev;
     int tuner_type;
+    int blog_v4;            /* an RTL-SDR Blog V4 or V4 Lite: librtlsdr converts HF up itself */
+    int gain;               /* as nativeIqOpen was given it: tenths of a dB, or AUTO_GAIN */
     pthread_t reader, writer;
     int reader_started, writer_started;
     atomic_int stopping;
@@ -138,6 +140,46 @@ static void set_error(const char *fmt, ...) {
  * be tuned less 2^32 Hz without a word (4404.85 MHz to 109.88 MHz) */
 static int tunable(jlong freq) {
     return freq > 0 && freq <= (jlong)UINT32_MAX;
+}
+
+/*
+ * An RTL-SDR Blog V4 or V4 Lite, by the USB strings librtlsdr itself goes by (rtlsdr_open_impl
+ * reads them; its rtlsdr_check_dongle_model compares "RTLSDRBlog" and "Blog V4" or "Blog V4L"):
+ * librtlsdr 2.0.3 converts HF up by 28.8 MHz through the tuner on both. The V4 has an R828D, but
+ * the V4 Lite reports an R820T.
+ */
+static int is_blog_v4(rtlsdr_dev_t *dev) {
+    char manufact[256], product[256];  /* librtlsdr clears and fills 256 bytes of each */
+    if (rtlsdr_get_usb_strings(dev, manufact, product, NULL) != 0) return 0;
+    manufact[255] = product[255] = '\0';
+    return strcmp(manufact, "RTLSDRBlog") == 0 && strncmp(product, "Blog V4", 7) == 0;
+}
+
+/*
+ * HF (below 24 MHz) on an R820T tuner: the tuner cannot tune it (its PLL does not lock, and
+ * librtlsdr still says the frequency was set), but an RTL-SDR Blog V3 samples HF directly on the
+ * RTL2832U's Q branch, librtlsdr's direct sampling 2, from the same antenna input. A Blog V4
+ * (R828D) and a Blog V4 Lite (an R820T, by its USB strings) are left alone: librtlsdr 2.0.3
+ * converts HF up on them by itself, and direct sampling would put the tuner, and with it that
+ * path, in standby. Set before each tune; the mode it chose.
+ *
+ * Direct sampling off again re-initialises the tuner in librtlsdr (tuner->init: every register
+ * back to its default, the gain to automatic, the IF filter to DVB-T's), while librtlsdr's own
+ * copy of the settings stays: what nativeIqOpen set on the tuner is set again here.
+ */
+#define HF_DIRECT_BELOW 24000000
+static void set_gain(rtlsdr_dev_t *dev, int gain);
+static int hf_direct(iqsrc_t *s, jlong freq) {
+    int want = (s->tuner_type == RTLSDR_TUNER_R820T && !s->blog_v4 && freq < HF_DIRECT_BELOW) ? 2 : 0;
+    int had = rtlsdr_get_direct_sampling(s->dev);
+    if (had != want) {
+        rtlsdr_set_direct_sampling(s->dev, want);
+        if (had != 0 && want == 0) {
+            set_gain(s->dev, s->gain);
+            rtlsdr_set_tuner_bandwidth(s->dev, 0);  /* 0: the sample rate's, as rtlsdr_set_sample_rate sets it */
+        }
+    }
+    return want;
 }
 
 static void on_samples(unsigned char *buf, uint32_t len, void *ctx) {
@@ -401,6 +443,16 @@ static int nearest_gain(rtlsdr_dev_t *dev, int target) {
     return nearest;
 }
 
+/* gain in tenths of a dB, or AUTO_GAIN: the tuner's own automatic gain */
+static void set_gain(rtlsdr_dev_t *dev, int gain) {
+    if (gain == AUTO_GAIN) {
+        rtlsdr_set_tuner_gain_mode(dev, 0);
+    } else {
+        rtlsdr_set_tuner_gain_mode(dev, 1);
+        rtlsdr_set_tuner_gain(dev, nearest_gain(dev, gain));
+    }
+}
+
 static void free_iq(iqsrc_t *s) {
     if (s->dev) {
         if (s->bias) rtlsdr_set_bias_tee(s->dev, 0);  /* rtlsdr_close leaves it on */
@@ -485,16 +537,14 @@ Java_io_github_oshrialmog_kismetremote_rtl_RtlNative_nativeIqOpen(JNIEnv *env, j
         return 0;
     }
     s->tuner_type = (int)rtlsdr_get_tuner_type(s->dev);
-    if (gain == AUTO_GAIN) {
-        rtlsdr_set_tuner_gain_mode(s->dev, 0);
-    } else {
-        rtlsdr_set_tuner_gain_mode(s->dev, 1);
-        rtlsdr_set_tuner_gain(s->dev, nearest_gain(s->dev, gain));
-    }
+    s->blog_v4 = is_blog_v4(s->dev);
+    s->gain = gain;
+    set_gain(s->dev, gain);
     if (ppm != 0) rtlsdr_set_freq_correction(s->dev, ppm);
     /* Always set, off too: an earlier session may have left it on */
     rtlsdr_set_bias_tee(s->dev, bias ? 1 : 0);
     s->bias = bias ? 1 : 0;
+    int direct = hf_direct(s, freq);
     if (rtlsdr_set_sample_rate(s->dev, (uint32_t)rate) < 0 || rtlsdr_set_center_freq(s->dev, (uint32_t)freq) < 0) {
         set_error("the dongle cannot tune to %.3f MHz at %d S/s", freq / 1e6, rate);
         free_iq(s);
@@ -502,8 +552,8 @@ Java_io_github_oshrialmog_kismetremote_rtl_RtlNative_nativeIqOpen(JNIEnv *env, j
     }
     jlong h = start_threads(s, reader);
     if (h != 0) {
-        LOGI("I/Q on %.3f MHz at %d S/s, tuner type %d, gain %s", freq / 1e6, rate, s->tuner_type,
-             gain == AUTO_GAIN ? "auto" : "manual");
+        LOGI("I/Q on %.3f MHz at %d S/s, tuner type %d, gain %s%s", freq / 1e6, rate, s->tuner_type,
+             gain == AUTO_GAIN ? "auto" : "manual", direct ? ", HF by direct sampling (Q branch)" : "");
     }
     return h;
 }
@@ -645,6 +695,7 @@ Java_io_github_oshrialmog_kismetremote_rtl_RtlNative_nativeIqTune(JNIEnv *env, j
         set_error("the dongle cannot tune to %.3f MHz", freq / 1e6);
         return JNI_FALSE;  /* left where it is, its samples kept */
     }
+    hf_direct(s, freq);
     int r = rtlsdr_set_center_freq(s->dev, (uint32_t)freq);
     empty_ring(s);
     atomic_fetch_add(&s->tunes, 1);

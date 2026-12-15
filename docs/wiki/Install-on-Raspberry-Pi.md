@@ -9,7 +9,7 @@ If you have not flashed your boards yet, do that first. The quickest way is the 
 | Pi | Raspberry Pi 4, 8 GB |
 | OS | Raspberry Pi OS (64-bit), based on Debian 13 "trixie", arm64 |
 | Boards | Four ESP32-C5 boards on a powered USB hub, seen as `/dev/ttyACM0` to `/dev/ttyACM3` |
-| Native build | Kismet built on the Pi from source at commit `cfe427074`, installed into the home directory without sudo |
+| Native build | Kismet built on the Pi from source at `cfe427074`, the commit the project built before it moved to `kismet-2026-10-R1` (an R1 build has not been tested on the Pi yet), installed into the home directory without sudo |
 | Seen in Kismet | Wi-Fi on 2.4 and 5 GHz, Zigbee/Thread (802.15.4) and Bluetooth LE advertising, from real boards |
 | Last native runs | 2026-10-02, with the boards on firmware image `01a50bd6` (the start of the merged image's SHA-256): the helper rebuilt and installed without sudo, the project's C, Python and end-to-end tests, four sources at once, four Wi-Fi boards splitting the channels, and 30 minutes of Kismet logging from a Wi-Fi and a BLE board. Later that day, with the code as of `v0.1.0`: `add-to-kismet.sh` brought the patched tree up to date in place, the helper was rebuilt and installed without sudo, the tests passed again, and that day's changes to remote capture ran with the boards, as did four sources at once |
 | Docker | 2026-10-02, the image as of `v0.1.0`: built on the Pi with Compose (78.5 minutes), then run there with the four boards: all 12 checks passed, with Wi-Fi, 802.15.4 and BLE sources, boards named by their by-id links, the helper role with an API key and with logins, and the demo |
@@ -100,11 +100,12 @@ git clone https://github.com/oshri-almog/esp32c5-kismet-wifi-interface.git ~/esp
 
 ### 3. Get Kismet at the tested commit
 
-No Kismet release contains the ESP32-C5 source yet, so Kismet is built from source, at the commit the source was developed and tested against:
+No Kismet release contains the ESP32-C5 source yet, so Kismet is built from source, at the release the project builds, `kismet-2026-10-R1` (the source was developed and tested at `cfe427074`; see [How It Works](How-It-Works)):
 
 ```bash
 git clone https://github.com/kismetwireless/kismet.git ~/src/kismet
-git -C ~/src/kismet checkout cfe427074
+git -C ~/src/kismet checkout kismet-2026-10-R1
+git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
 ```
 
 Git says the tree is in "detached HEAD" state. That is expected: you are on a fixed commit, not a branch.
@@ -233,7 +234,7 @@ Without it, the source fails with `cannot open /dev/ttyACM0: Permission denied`.
 ~/kismet-install/bin/kismet_cap_esp32c5 --list 2>&1
 ```
 
-The first prints the version and exits with status 1, which is normal for Kismet:
+The first prints the version and exits with status 1, which is normal for Kismet. The test Pi's build of the earlier commit `cfe427074` printed this (every R1 build prints `Kismet 2026.10.R1-9ea2ca0e9`: R1's `version.c` names that commit, the one before the release's version bump):
 
 ```text
 Kismet 2026.09.0-cfe427074
@@ -292,7 +293,7 @@ INFO: c5-wifi capturing (wifi)
 
 On the test Pi, a board already on Wi-Fi was capturing about 1 to 1.5 s after launch, and one that had to switch radios about 1.5 s, because a radio switch reboots the board. When the board also dropped off USB and came back during the switch, it took 2.5 to 3 s.
 
-Kismet also logs `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every start. It is an upstream quirk and harmless.
+Kismet at `cfe427074`, the commit the project built before, also logged `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every start, an upstream quirk and harmless; R1 does not log it.
 
 Now open the web UI from another computer: `http://192.168.1.50:2501`, with your Pi's address in place of `192.168.1.50` (`hostname -I` on the Pi prints it). Log in with the user and password from step 10. Devices appear as the board hops across the 42 Wi-Fi channels on 2.4 and 5 GHz.
 
@@ -422,7 +423,7 @@ For Docker, the `--restart unless-stopped` option above (or `restart: unless-sto
 | A `wifi` source says `capturing (wifi)`, but its packet count stays at 0 | A board that was last used for 802.15.4 (still in 802.15.4 mode) when it was flashed can come up with its Wi-Fi radio deaf, and nothing reports it (a known firmware issue). Switch the board to BLE and back: run a `btle` source on it until it captures, then the `wifi` source again |
 | Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashes this Kismet version as it starts. Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
 | `Unable to open KismetDB log at ...` and Kismet exits | Start Kismet in a directory you can write to, as in step 11 |
-| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Harmless; it appears at every start of this Kismet version |
+| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Harmless; it appeared at every start of Kismet at `cfe427074`, not R1 |
 
 Everything else is on [Troubleshooting](Troubleshooting).
 

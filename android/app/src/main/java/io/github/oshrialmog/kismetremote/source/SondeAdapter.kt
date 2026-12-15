@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
  *
  * - a frame of a decoder becomes a JSON record of type "RADIOSONDE" on the dongle's rtl433
  *   source, in the contract's form (the app's docs: the RADIOSONDE JSON contract), for Kismet's
- *   RADIOSONDE phy (K3). Only identifiers, positions and weather data: the decoders' auxiliary
+ *   RADIOSONDE phy (kismet/phy_radiosonde.cc). Only identifiers, positions and weather data: the decoders' auxiliary
  *   payloads (XDATA), configuration dumps and versions are dropped, and a value a decoder gives
  *   for "none" (a temperature below absolute zero, a burst timer of 65535) is left out. So is
  *   the GPS of a frame without a fix ([noFix]): an encrypted RS41-SGM's, whose position,

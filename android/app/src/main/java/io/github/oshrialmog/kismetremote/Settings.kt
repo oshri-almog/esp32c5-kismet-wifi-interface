@@ -3,6 +3,7 @@ package io.github.oshrialmog.kismetremote
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import io.github.oshrialmog.kismetremote.esp.NgvMode
 import io.github.oshrialmog.kismetremote.esp.Radio
 import io.github.oshrialmog.kismetremote.kismet.KismetEndpoint
 import io.github.oshrialmog.kismetremote.rtl.RtlMode
@@ -43,16 +44,20 @@ data class AppSettings(
 
 /**
  * What one ESP32 board does: capture or not ([enabled], the board's switch on the Capture tab),
- * and with which radio, which it keeps while it is off.
+ * and with which radio, which it keeps while it is off. [ngv] is the 802.11bd (NGV) detector of
+ * the V2X radio, kept, and of no effect, while the board is on another one; stored as the
+ * helpers' ngv= word.
  */
 data class EspConfig(
     val radio: Radio = Radio.WIFI,
     val enabled: Boolean = true,
     val channels: String = "",
     val name: String = "",
+    val ngv: NgvMode = NgvMode.OFF,
 ) {
     fun toJson(): JSONObject =
         JSONObject().put("radio", radio.kismetMode).put("enabled", enabled).put("channels", channels).put("name", name)
+            .put("ngv", ngv.key)
 
     companion object {
         /**
@@ -66,6 +71,7 @@ data class EspConfig(
                 enabled = o.optBoolean("enabled", word != "off"),
                 channels = o.optString("channels", ""),
                 name = o.optString("name", ""),
+                ngv = NgvMode.fromKey(o.optString("ngv", "off")) ?: NgvMode.OFF,
             )
         }
     }

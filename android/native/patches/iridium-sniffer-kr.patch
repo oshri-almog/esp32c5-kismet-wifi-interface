@@ -1,0 +1,478 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f638dc2..2678629 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -140,6 +140,7 @@ set(SOURCES
+     ${PROJECT_SOURCE_DIR}/qpsk_demod.c
+     ${PROJECT_SOURCE_DIR}/fir_filter.c
+     ${PROJECT_SOURCE_DIR}/frame_output.c
++    ${PROJECT_SOURCE_DIR}/kr_output.c
+     ${PROJECT_SOURCE_DIR}/frame_decode.c
+     ${PROJECT_SOURCE_DIR}/ida_decode.c
+     ${PROJECT_SOURCE_DIR}/gsmtap.c
+@@ -369,7 +370,11 @@ else()
+ endif()
+ 
+ set_property(TARGET iridium-sniffer PROPERTY C_STANDARD 99)
+-set_property(TARGET iridium-sniffer PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
++# Not for Android: CMake's link-time optimisation for the NDK's clang asks for the gold linker,
++# which the NDK no longer has (it links with lld)
++if(NOT ANDROID)
++    set_property(TARGET iridium-sniffer PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
++endif()
+ 
+ install(TARGETS iridium-sniffer DESTINATION bin)
+ 
+diff --git a/kr_output.c b/kr_output.c
+new file mode 100644
+index 0000000..00e3b92
+--- /dev/null
++++ b/kr_output.c
+@@ -0,0 +1,163 @@
++/*
++ * --kr-json: the output of the Android app "Kismet Remote"
++ *
++ * The app runs iridium-sniffer as a program of its own, its dongle's 8-bit I/Q on stdin
++ * (-f - --format=cu8), and sends a part of what it hears to the user's Kismet: the satellites and
++ * beams of the ring alerts and broadcasts, counts and levels of the bursts heard, and the
++ * identifiers of aircraft ACARS. This mode prints only those, one JSON object a line, so that
++ * what the app must never send does not leave this program at all: no frame's bits (the RAW
++ * line), no ring alert's pages (TMSI, MSC), no voice, no SBD payload, no ACARS text, message
++ * number or acknowledgement, no position of a handset. options.c refuses it with every other
++ * output (web map, GSMTAP, feeds, UDP, ZMQ, BaseStation, saved bursts, parsed lines).
++ *
++ *   {"kr":"start","center_hz":..,"rate":..,"threshold_db":..}
++ *   {"kr":"burst","t_ms":..,"freq_hz":..,"dir":"dl"|"ul"|"un","mag_db":..,"noise_db":..,"conf":..,"sym":..}
++ *   {"kr":"ira","t_ms":..,"freq_hz":..,"mag_db":..,"sat":..,"beam":..,"lat":..,"lon":..,"alt_km":..}
++ *   {"kr":"ibc","t_ms":..,"freq_hz":..,"mag_db":..,"sat":..,"beam":..}
++ *   {"kr":"acars","t_ms":..,"freq_hz":..,"mag_db":..,"dir":"ul"|"dl","mode":"2","reg":".N12345","label":"H1","blk":"5","flight":"XX0001","more":false}
++ *   {"kr":"stats","detected":..,"ok":..,"dropped":..,"srr_pct":..}
++ *
++ * t_ms is the frame's time (the time of its first sample of the unique word), in ms since 1970,
++ * as the detector reckons it from the samples it read. Lines are written whole, from any thread.
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#include <pthread.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "kr_output.h"
++
++int kr_json = 0;
++
++static pthread_mutex_t kr_lock = PTHREAD_MUTEX_INITIALIZER;
++
++static void kr_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
++
++static void kr_line(const char *fmt, ...)
++{
++    char buf[512];
++    va_list ap;
++    va_start(ap, fmt);
++    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
++    va_end(ap);
++    if (n < 0 || n >= (int)sizeof(buf))
++        return;  /* never a line cut short: none is this long */
++    pthread_mutex_lock(&kr_lock);
++    fputs(buf, stdout);
++    fputc('\n', stdout);
++    fflush(stdout);
++    pthread_mutex_unlock(&kr_lock);
++}
++
++/* n characters of s as a JSON string's body: printable ASCII as it is, '"' and '\' escaped, any
++ * other byte as \u00XX (the app refuses those) */
++static void kr_escape(const uint8_t *s, int n, char *out, int outsz)
++{
++    int o = 0;
++    for (int i = 0; i < n && o < outsz - 7; i++) {
++        uint8_t c = s[i];
++        if (c == '"' || c == '\\') {
++            out[o++] = '\\';
++            out[o++] = (char)c;
++        } else if (c >= 0x20 && c < 0x7f) {
++            out[o++] = (char)c;
++        } else {
++            o += snprintf(out + o, outsz - o, "\\u%04x", c);
++        }
++    }
++    out[o] = '\0';
++}
++
++static const char *kr_dir(ir_direction_t d)
++{
++    return d == DIR_DOWNLINK ? "dl" : d == DIR_UPLINK ? "ul" : "un";
++}
++
++static double kr_ms(uint64_t timestamp)
++{
++    return (double)timestamp / 1e6;
++}
++
++void kr_output_start(double center_freq, double samp_rate, double threshold_db)
++{
++    kr_line("{\"kr\":\"start\",\"center_hz\":%.0f,\"rate\":%.0f,\"threshold_db\":%.1f}",
++            center_freq, samp_rate, threshold_db);
++}
++
++void kr_output_burst(const demod_frame_t *f)
++{
++    kr_line("{\"kr\":\"burst\",\"t_ms\":%.3f,\"freq_hz\":%.0f,\"dir\":\"%s\",\"mag_db\":%.2f,"
++            "\"noise_db\":%.2f,\"conf\":%d,\"sym\":%d}",
++            kr_ms(f->timestamp), f->center_frequency, kr_dir(f->direction),
++            (double)f->magnitude, (double)f->noise, f->confidence, f->n_symbols);
++}
++
++void kr_output_ira(const ira_data_t *ira, uint64_t timestamp, double frequency,
++                   float magnitude)
++{
++    kr_line("{\"kr\":\"ira\",\"t_ms\":%.3f,\"freq_hz\":%.0f,\"mag_db\":%.2f,\"sat\":%d,"
++            "\"beam\":%d,\"lat\":%.2f,\"lon\":%.2f,\"alt_km\":%d}",
++            kr_ms(timestamp), frequency, (double)magnitude, ira->sat_id, ira->beam_id,
++            ira->lat, ira->lon, ira->alt);
++}
++
++void kr_output_ibc(const ibc_data_t *ibc, uint64_t timestamp, double frequency,
++                   float magnitude)
++{
++    kr_line("{\"kr\":\"ibc\",\"t_ms\":%.3f,\"freq_hz\":%.0f,\"mag_db\":%.2f,\"sat\":%d,"
++            "\"beam\":%d}",
++            kr_ms(timestamp), frequency, (double)magnitude, ibc->sat_id, ibc->beam_id);
++}
++
++void kr_output_acars(const uint8_t *data, int len, int ul, uint64_t timestamp,
++                     double frequency, float magnitude)
++{
++    if (len < 13)
++        return;
++
++    /* Mode, registration (7, dots before it), acknowledgement (not printed), label, block id */
++    uint8_t label[2] = { data[9], data[10] };
++    if (label[0] == '_' && label[1] == 0x7f)
++        label[1] = 'd';  /* "_<DEL>", the general response, as libacars names it */
++    char mode[8], reg[64], lab[16], blk[8], flight[64] = "";
++    kr_escape(data, 1, mode, sizeof(mode));
++    kr_escape(data + 1, 7, reg, sizeof(reg));
++    kr_escape(label, 2, lab, sizeof(lab));
++    kr_escape(data + 11, 1, blk, sizeof(blk));
++
++    /* The text, after STX: uplink (from the aircraft) begins with the message number (4) and the
++     * flight (6); only the flight is printed. ETB at the end: more blocks follow */
++    const uint8_t *rest = data + 12;
++    int rest_len = len - 12;
++    int more = 0;
++    if (rest_len > 0 && rest[rest_len - 1] == 0x17) {
++        more = 1;
++        rest_len--;
++    } else if (rest_len > 0 && rest[rest_len - 1] == 0x03) {
++        rest_len--;
++    }
++    if (ul && rest_len >= 11 && rest[0] == 0x02)
++        kr_escape(rest + 5, 6, flight, sizeof(flight));
++
++    if (flight[0])
++        kr_line("{\"kr\":\"acars\",\"t_ms\":%.3f,\"freq_hz\":%.0f,\"mag_db\":%.2f,\"dir\":\"%s\","
++                "\"mode\":\"%s\",\"reg\":\"%s\",\"label\":\"%s\",\"blk\":\"%s\",\"flight\":\"%s\","
++                "\"more\":%s}",
++                kr_ms(timestamp), frequency, (double)magnitude, ul ? "ul" : "dl", mode, reg, lab,
++                blk, flight, more ? "true" : "false");
++    else
++        kr_line("{\"kr\":\"acars\",\"t_ms\":%.3f,\"freq_hz\":%.0f,\"mag_db\":%.2f,\"dir\":\"%s\","
++                "\"mode\":\"%s\",\"reg\":\"%s\",\"label\":\"%s\",\"blk\":\"%s\",\"more\":%s}",
++                kr_ms(timestamp), frequency, (double)magnitude, ul ? "ul" : "dl", mode, reg, lab,
++                blk, more ? "true" : "false");
++}
++
++void kr_output_stats(unsigned long detected, unsigned long ok, unsigned long dropped,
++                     double srr_pct)
++{
++    kr_line("{\"kr\":\"stats\",\"detected\":%lu,\"ok\":%lu,\"dropped\":%lu,\"srr_pct\":%.1f}",
++            detected, ok, dropped, srr_pct);
++}
+diff --git a/kr_output.h b/kr_output.h
+new file mode 100644
+index 0000000..5a17010
+--- /dev/null
++++ b/kr_output.h
+@@ -0,0 +1,43 @@
++/*
++ * --kr-json: the output of the Android app "Kismet Remote"
++ *
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ */
++
++#ifndef __KR_OUTPUT_H__
++#define __KR_OUTPUT_H__
++
++#include <stdint.h>
++
++#include "frame_decode.h"
++#include "qpsk_demod.h"
++
++/* --kr-json: one JSON object a line on stdout, of identifiers, positions and levels only */
++extern int kr_json;
++
++/* The first line: the options in effect */
++void kr_output_start(double center_freq, double samp_rate, double threshold_db);
++
++/* Every demodulated frame, deduplicated (the RAW line's place): when, where, its direction and
++ * level; never its bits */
++void kr_output_burst(const demod_frame_t *frame);
++
++/* A ring alert: the satellite, its beam and position; never its pages (TMSI, MSC) */
++void kr_output_ira(const ira_data_t *ira, uint64_t timestamp, double frequency,
++                   float magnitude);
++
++/* A broadcast: the satellite and its beam */
++void kr_output_ibc(const ibc_data_t *ibc, uint64_t timestamp, double frequency,
++                   float magnitude);
++
++/* An ACARS block that passed its CRC and parity (data: its bytes, parity stripped, from the mode
++ * character on): its mode, registration, label, block id and, uplink, the flight; never the text,
++ * the message number or the acknowledgement */
++void kr_output_acars(const uint8_t *data, int len, int ul, uint64_t timestamp,
++                     double frequency, float magnitude);
++
++/* Every 10 s: the detector's counts since the start */
++void kr_output_stats(unsigned long detected, unsigned long ok, unsigned long dropped,
++                     double srr_pct);
++
++#endif
+diff --git a/main.c b/main.c
+index 275eebf..2e0adfb 100644
+--- a/main.c
++++ b/main.c
+@@ -52,6 +52,7 @@
+ #include "burst_downmix.h"
+ #include "qpsk_demod.h"
+ #include "frame_output.h"
++#include "kr_output.h"
+ #include "frame_decode.h"
+ #include "web_map.h"
+ #include "vita49.h"
+@@ -97,7 +98,8 @@ static void fftw_save_wisdom(void) {
+ #define C_FEK_FAIR_LOCK_IMPLEMENTATION
+ #include "blocking_queue.h"
+ 
+-#include "pthread_barrier.h"
++/* pthread_barrier.h is not included: nothing here uses its barrier (the Kismet Remote app's
++ * build keeps out what it does not need of the ICE9-derived code) */
+ 
+ /* IQ sample format */
+ typedef enum {
+@@ -629,7 +631,9 @@ static void emit_frame(sorted_frame_t *sf)
+ {
+     demod_frame_t *demod = sf->demod;
+ 
+-    if (parsed_mode && sf->ida_ok)
++    if (kr_json)
++        kr_output_burst(demod);  /* never the frame's bits */
++    else if (parsed_mode && sf->ida_ok)
+         frame_output_print_ida(&sf->burst);
+     else
+         frame_output_print(demod);
+@@ -764,10 +768,18 @@ static void *output_thread_fn(void *arg) {
+ 
+         demod_frame_t *demod = &item->demod;
+ 
+-        if (web_enabled || position_enabled || voice_enabled) {
++        if (web_enabled || position_enabled || voice_enabled || kr_json) {
+             decoded_frame_t decoded;
+             if (frame_decode(demod, &decoded)) {
+-                if (decoded.type == FRAME_IRA) {
++                if (kr_json) {
++                    /* satellites and beams only: never a page, never a voice frame */
++                    if (decoded.type == FRAME_IRA)
++                        kr_output_ira(&decoded.ira, decoded.timestamp, decoded.frequency,
++                                      demod->magnitude);
++                    else if (decoded.type == FRAME_IBC)
++                        kr_output_ibc(&decoded.ibc, decoded.timestamp, decoded.frequency,
++                                      demod->magnitude);
++                } else if (decoded.type == FRAME_IRA) {
+                     if (web_enabled) {
+                         web_map_add_ra(&decoded.ira, decoded.timestamp,
+                                         decoded.frequency);
+@@ -947,7 +959,14 @@ static void *stats_thread_fn(void *arg) {
+         double out_ok_pct = dd > 0  ? 100.0 * ds  / dd  : 0;
+         double ok_avg_pct = det > 0 ? 100.0 * sub / det : 0;
+ 
+-        if (diagnostic_mode) {
++        if (kr_json) {
++            /* One line of counts every 10 s on stdout; stderr stays for what goes wrong */
++            static int kr_tick;
++            if (++kr_tick % 10 == 0) {
++                double srr = (!live && samp_rate > 0 && dt > 0) ? dsamp / (samp_rate * dt) * 100 : 0;
++                kr_output_stats(det, sub, dropped, srr);
++            }
++        } else if (diagnostic_mode) {
+             /* Diagnostic mode display */
+             int runtime_sec = (int)elapsed;
+             int hours = runtime_sec / 3600;
+@@ -1142,7 +1161,7 @@ int main(int argc, char **argv) {
+     }
+ #endif
+ 
+-    if (web_enabled || gsmtap_enabled || position_enabled || voice_enabled)
++    if (web_enabled || gsmtap_enabled || position_enabled || voice_enabled || kr_json)
+         frame_decode_init();
+ 
+ #ifdef HAVE_VOICE
+@@ -1188,8 +1207,9 @@ int main(int argc, char **argv) {
+     }
+ 
+     /* Load waypoint database for ACARS position extraction fallback.
+-     * Look next to executable first, then in data/ relative to exe. */
+-    if (acars_enabled || basestation_enabled) {
++     * Look next to executable first, then in data/ relative to exe.
++     * Not for --kr-json, which prints no position out of ACARS text. */
++    if ((acars_enabled || basestation_enabled) && !kr_json) {
+         char wp_path[512];
+         ssize_t exe_len = readlink("/proc/self/exe", wp_path, sizeof(wp_path) - 1);
+         if (exe_len > 0) {
+@@ -1209,13 +1229,16 @@ int main(int argc, char **argv) {
+         }
+     }
+ 
++    if (kr_json)
++        kr_output_start(center_freq, samp_rate, threshold_db);
++
+     if (acars_enabled) {
+         acars_init(station_id, (const char **)acars_udp_hosts,
+                    acars_udp_ports, acars_udp_count,
+                    (const char **)feed_hosts, feed_ports,
+                    feed_is_tcp, feed_count);
+         fprintf(stderr, "ACARS: enabled (%s output%s",
+-                acars_json ? "JSON" : "text",
++                kr_json ? "kr-json" : acars_json ? "JSON" : "text",
+                 station_id ? ", station set" : "");
+         if (acars_udp_count == 1)
+             fprintf(stderr, ", UDP stream");
+diff --git a/options.c b/options.c
+index dd9ac12..09889a6 100644
+--- a/options.c
++++ b/options.c
+@@ -21,6 +21,7 @@
+ #include "sdr.h"
+ #include "sigmf.h"
+ #include "simd_kernels.h"
++#include "kr_output.h"
+ 
+ #ifdef HAVE_HACKRF
+ #include "hackrf.h"
+@@ -149,7 +150,7 @@ static void usage(int exitcode) {
+ "Outputs iridium-toolkit compatible RAW format to stdout.\n"
+ "\n"
+ "Input (one required):\n"
+-"    -f, --file=FILE         read IQ samples from file\n"
++"    -f, --file=FILE         read IQ samples from file (- for stdin)\n"
+ "    -l, --live              capture live from SDR (implied by -i)\n"
+ "    --format=FMT            IQ file format: ci8 (default), ci16, cf32, cu8\n"
+ "\n"
+@@ -228,6 +229,9 @@ static void usage(int exitcode) {
+ "                             bare --feed defaults to tcp://feed.airframes.io:5590\n"
+ "                             repeatable (max 4, mix udp:// and tcp://)\n"
+ "    --station=ID          station identifier for ACARS JSON output\n"
++"    --kr-json             the Kismet Remote app's output: JSON lines of satellites,\n"
++"                             beams, burst levels and ACARS identifiers only (no\n"
++"                             bits, pages, text or payloads); no other output\n"
+ #ifdef HAVE_ZMQ
+ "    --zmq[=ENDPOINT]     publish output via ZMQ PUB socket for multi-consumer\n"
+ "                             (default: tcp://*:7006, compatible with iridium-toolkit)\n"
+@@ -332,6 +336,7 @@ void parse_options(int argc, char **argv) {
+         OPT_UPDATE_DB,
+         OPT_WORKERS,
+         OPT_VOICE,
++        OPT_KR_JSON,
+     };
+ 
+     static const struct option longopts[] = {
+@@ -388,13 +393,15 @@ void parse_options(int argc, char **argv) {
+         { "update-db",      no_argument,       NULL, OPT_UPDATE_DB },
+         { "workers",        required_argument, NULL, OPT_WORKERS },
+         { "voice",          no_argument,       NULL, OPT_VOICE },
++        { "kr-json",        no_argument,       NULL, OPT_KR_JSON },
+         { NULL,             0,                 NULL, 0 }
+     };
+ 
+     while ((ch = getopt_long(argc, argv, "f:li:c:r:Bd:vh", longopts, NULL)) != -1) {
+         switch (ch) {
+             case 'f':
+-                in_file = fopen(optarg, "rb");
++                /* "-": the samples come on stdin (a pipe: the Kismet Remote app) */
++                in_file = strcmp(optarg, "-") == 0 ? stdin : fopen(optarg, "rb");
+                 if (in_file == NULL)
+                     err(1, "Cannot open input file '%s'", optarg);
+                 in_filename = optarg;
+@@ -705,6 +712,11 @@ void parse_options(int argc, char **argv) {
+                 break;
+             }
+ 
++            case OPT_KR_JSON:
++                kr_json = 1;
++                acars_enabled = 1;  /* ACARS identifiers, through kr_output_acars() alone */
++                break;
++
+             case OPT_VOICE:
+ #ifdef HAVE_VOICE
+                 voice_enabled = 1;
+@@ -880,6 +892,20 @@ void parse_options(int argc, char **argv) {
+     if (vita49_enabled && zmq_sub_enabled)
+         errx(1, "Cannot use --vita49 with --zmq-sub");
+ 
++    /* --kr-json is the only output: none of the others, which print or send what it leaves out
++     * (bits, pages, text, payloads, positions), may run with it. Status 2: a configuration error */
++    if (kr_json) {
++        if (web_enabled || voice_enabled || position_enabled || gsmtap_enabled || parsed_mode ||
++            acars_json || acars_udp_count || feed_count || zmq_enabled || basestation_enabled ||
++            save_bursts_dir || diagnostic_mode || station_id)
++            errx(2, "--kr-json cannot be used with another output (--web, --voice, --position, "
++                    "--gsmtap, --parsed, --acars-json, --acars-udp, --feed, --station, --zmq, "
++                    "--basestation, --save-bursts, --diagnostic)");
++#ifdef HAVE_LIBACARS
++        errx(2, "--kr-json needs a build without libacars");
++#endif
++    }
++
+     /* Auto-detect format from file extension if not explicitly specified */
+     if (in_filename && !format_explicit) {
+         const char *ext = strrchr(in_filename, '.');
+diff --git a/sbd_acars.c b/sbd_acars.c
+index 566f1b3..009eb96 100644
+--- a/sbd_acars.c
++++ b/sbd_acars.c
+@@ -33,6 +33,7 @@
+ 
+ #include "net_util.h"
+ #include "sbd_acars.h"
++#include "kr_output.h"
+ #include "web_map.h"
+ 
+ #ifdef HAVE_LIBACARS
+@@ -1355,6 +1356,13 @@ static void acars_parse_fallback(const uint8_t *data, int len, int ul,
+     if (errors > 0)
+         stat_acars_errors++;
+ 
++    if (kr_json) {
++        /* identifiers only, of a block whose CRC and parity are good; nothing else of it */
++        if (errors == 0)
++            kr_output_acars(stripped, len, ul, timestamp, frequency, magnitude);
++        return;
++    }
++
+     if ((acars_json || udp_count > 0) && errors > 0)
+         return;
+ 
+@@ -1560,8 +1568,8 @@ static void sbd_process(const uint8_t *sbd_data, int sbd_len, int ul,
+         return;
+     }
+ 
+-    /* Non-ACARS SBD: show raw in text mode */
+-    if (sbd_len > 0)
++    /* Non-ACARS SBD: show raw in text mode (never in --kr-json) */
++    if (sbd_len > 0 && !kr_json)
+         sbd_output_raw(sbd_data, sbd_len, ul, timestamp, frequency);
+ }
+ 

@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mike Kershaw / Dragorn <dragorn@kismetwireless.net>
+Date: Sun, 1 Nov 2026 09:12:49 -0500
+Subject: [PATCH 3/4] build: gcc 13 and 14 builds no longer drown in C warnings
+
+(cherry picked from commit 4d031c1d6207a51df78badbca781db93625692c7)
+---
+ configure    | 2 +-
+ configure.ac | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/configure b/configure
+index 191d53238..4bae8db76 100755
+--- a/configure
++++ b/configure
+@@ -10167,7 +10167,7 @@ then :
+ 
+         { printf '%s\n' "$as_me:${as_lineno-$LINENO}: WARNING: setting -Wno-dangling-reference for gcc${GCC_MAJOR}" >&5
+ printf '%s\n' "$as_me: WARNING: setting -Wno-dangling-reference for gcc${GCC_MAJOR}" >&2;}
+-        CPPFLAGS="${CPPFLAGS} -Wno-dangling-reference"
++        CXXFLAGS="${CXXFLAGS} -Wno-dangling-reference"
+ 
+ fi
+ 
+diff --git a/configure.ac b/configure.ac
+index 250a80d33..c5ccd6322 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -230,7 +230,7 @@ fi
+ AS_IF([test x"$GCC_MAJOR" = x"13" -o x"$GCC_MAJOR" = x"14"],
+     [
+         AC_MSG_WARN([setting -Wno-dangling-reference for gcc${GCC_MAJOR}])
+-        CPPFLAGS="${CPPFLAGS} -Wno-dangling-reference"
++        CXXFLAGS="${CXXFLAGS} -Wno-dangling-reference"
+     ],
+     []
+ )

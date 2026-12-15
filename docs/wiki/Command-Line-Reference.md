@@ -32,7 +32,7 @@ kismet [options]
 | `-h`, `--help` | Print the usage and exit. |
 
 - `--device-timeout` appears in `--help` but does nothing at this Kismet commit. Use `tracker_device_timeout` in the config instead.
-- `kismet --version` and `kismet --help` exit with status **1**, by design. Check the printed text, not the exit status. The Raspberry Pi build printed `Kismet 2026.09.0-cfe427074`; the length of the commit hash can differ between builds (the Docker image shows `cfe42707`).
+- `kismet --version` and `kismet --help` exit with status **1**, by design. Check the printed text, not the exit status. The Raspberry Pi build printed `Kismet 2026.09.0-cfe427074`; the length of the commit hash can differ between builds (the Docker image shows `cfe42707`). An R1 build prints `Kismet 2026.10.R1-9ea2ca0e9`.
 - `kismet_server` is an old name. It prints a notice, waits one second and runs `kismet`.
 - Environment: `KISMET_CONF=<dir>` makes Kismet read `<dir>/kismet.conf`.
 
@@ -481,7 +481,7 @@ sh kismet/add-to-kismet.sh ~/src/kismet
 |---|---|
 | `usage: <script> PATH_TO_KISMET_SOURCE` | No argument. |
 | `<path> does not look like a Kismet source tree` | No `kismet_server.cc` or `capture_framework.c` there. Exit 1. |
-| `anchor not found, Kismet has changed: <anchor>` | This Kismet commit differs from the one the script knows (`cfe427074`). |
+| `anchor not found, Kismet has changed: <anchor>` | This Kismet commit differs from the one the script knows (`kismet-2026-10-R1`). |
 | `  capture_framework.c: <what> has changed, <fix> not fixed`, such as `  capture_framework.c: the websocket send path has changed, its 5 second bursts not fixed` (and `  capture_framework.c: cf_commit_packet not found, its metadata leak not fixed`; for the login, `  capture_framework.c: the websocket login has changed, it still goes in the URI`; for redirects, `  capture_framework.c: the websocket's connection has changed, where a redirect points still connected to`; for the `Host` header, `  capture_framework.c: the websocket's Host header has changed, its port not added`) | The code that fix replaces is not as the script expects, so that fix was skipped; the script carries on with the rest. |
 
 After the script, run `./configure` again, with the options you used before. The script regenerates `configure`, so until then every `make` prints `'Makefile.in' or 'configure' are more current than this Makefile.  You should re-run 'configure'.` That is only a notice, and `make` carries on. But a tree configured before the script's first run then builds Kismet without the helper, because its old Makefile does not know it: in a test on a freshly configured `cfe427074` tree, the script left a Makefile with no trace of the helper and no Makefile in `capture_esp32c5/`.

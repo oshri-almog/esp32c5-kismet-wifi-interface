@@ -53,3 +53,6 @@ Thumbs.db
 desktop.ini
 # Git Bash (MSYS) crash dumps
 *.stackdump
+
+# OGN LDPC table for the host tests (SoftRF, GPL-3): fetched by ogn-ldpc-table.sh, never committed
+android/native/test/ogn_ldpc_table.h

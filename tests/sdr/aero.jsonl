@@ -1,0 +1,51 @@
+# Inmarsat Aero satcom records (link "aero") as the Android app's Inmarsat Aero preset sends them,
+# for tools/sdr_replay.py --source rtladsb --channel 1545.600000MHz. Every one is real output: the
+# PC build of the app's kr-aero (the same sources) on synthetic bench recordings of test
+# identities (AES IDs f00001-f00005, registrations TEST01-TEST04, ground station 126 = 0x7e; the
+# Alphasat P-channel plan, 1.536 MS/s at 1545.6 MHz), through the app's adapter (AeroAdapter.record,
+# ported line for line). The recordings' ACARS messages carry a text: none is in any record. No
+# 10500 bps record here is of a test identity (the only Aero-H recording is JAERO's, of real
+# aircraft), so the last is ex01 with its channel changed to an Aero-H one, the form kr-aero gives
+# them. Pick them with --tag.
+
+# ex01: ACARS H1 with text on the 1200 bps P-channel, the bench cu8 at Eb/N0 12 dB
+{"type": "satcom", "tag": "ex01", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# ex02: ACARS Q0 (link test) on the 1200 bps P-channel
+{"type": "satcom", "tag": "ex02", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00003","icao":true,"ges":126,"registration":"TEST03","label":"Q0","block_id":"C","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":12.0,"ebno_db":11.3}}
+
+# ex03: ACARS SA (media advisory) on the 1200 bps P-channel
+{"type": "satcom", "tag": "ex03", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00004","icao":true,"ges":126,"registration":"TEST04","label":"SA","block_id":"D","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.1}}
+
+# ex04: ACARS _d (general response, label _ and DEL), no text: has_text false
+{"type": "satcom", "tag": "ex04", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00002","icao":true,"ges":126,"registration":"TEST02","label":"_d","block_id":"B","mode":"2","has_text":false,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":10.8}}
+
+# ex05: a user data signal unit that is not ACARS: no registration, label or text flag
+{"type": "satcom", "tag": "ex05", "json": {"link":"aero","kind":"data","direction":"ground_to_air","address":"f00005","icao":true,"ges":126,"freq_khz":1545124,"bps":1200,"snr_db":11.9,"ebno_db":11.0}}
+
+# ex06: ACARS H1 on a 600 bps P-channel
+{"type": "satcom", "tag": "ex06", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1545114,"bps":600,"snr_db":11.9,"ebno_db":11.1}}
+
+# ex07: data on a 600 bps P-channel
+{"type": "satcom", "tag": "ex07", "json": {"link":"aero","kind":"data","direction":"ground_to_air","address":"f00005","icao":true,"ges":126,"freq_khz":1545215,"bps":600,"snr_db":11.8,"ebno_db":10.7}}
+
+# ex08: ACARS _d on another 600 bps P-channel (1545119063 Hz), the HackRF bench file as a dongle would record it at Eb/N0 40 dB
+{"type": "satcom", "tag": "ex08", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00002","icao":true,"ges":126,"registration":"TEST02","label":"_d","block_id":"B","mode":"2","has_text":false,"freq_khz":1545119,"bps":600,"snr_db":39.8,"ebno_db":50.0}}
+
+# ex09: ACARS SA on another 600 bps P-channel (1545159288 Hz), the HackRF bench file as a dongle would record it at Eb/N0 40 dB
+{"type": "satcom", "tag": "ex09", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00004","icao":true,"ges":126,"registration":"TEST04","label":"SA","block_id":"D","mode":"2","has_text":true,"freq_khz":1545159,"bps":600,"snr_db":39.8,"ebno_db":50.0}}
+
+# ex10: the HackRF bench file at Eb/N0 15 dB, 10 dB below its strongest level
+{"type": "satcom", "tag": "ex10", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00002","icao":true,"ges":126,"registration":"TEST02","label":"_d","block_id":"B","mode":"2","has_text":false,"freq_khz":1545119,"bps":600,"snr_db":14.9,"ebno_db":13.9}}
+
+# ex11: a weak one: Eb/N0 4 dB, where 80 of 84 were decoded
+{"type": "satcom", "tag": "ex11", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00004","icao":true,"ges":126,"registration":"TEST04","label":"SA","block_id":"D","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":3.9,"ebno_db":3.9}}
+
+# ex12: the weakest decoded: Eb/N0 3 dB, where 41 of 84 were decoded
+{"type": "satcom", "tag": "ex12", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00002","icao":true,"ges":126,"registration":"TEST02","label":"_d","block_id":"B","mode":"2","has_text":false,"freq_khz":1545119,"bps":600,"snr_db":2.9,"ebno_db":3.9}}
+
+# ex13: the dongle 23.5 kHz off and --search 30000: kr-aero gives the channel plan frequency, not the heard one
+{"type": "satcom", "tag": "ex13", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00004","icao":true,"ges":126,"registration":"TEST04","label":"SA","block_id":"D","mode":"2","has_text":true,"freq_khz":1545124,"bps":1200,"snr_db":9.8,"ebno_db":9.0}}
+
+# ex14: made from ex01: the same message on the first Aero-H channel, 1546005300 Hz at 10500 bps
+{"type": "satcom", "tag": "ex14", "json": {"link":"aero","kind":"acars","direction":"ground_to_air","address":"f00001","icao":true,"ges":126,"registration":"TEST01","label":"H1","block_id":"A","mode":"2","has_text":true,"freq_khz":1546005,"bps":10500,"snr_db":11.9,"ebno_db":11.0}}

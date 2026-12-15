@@ -29,7 +29,8 @@
 #
 # The groups: uat (external), uatcap and uatorder, aircraft (phy_adsb and its extension, UAT 978 MHz
 # and 1090 MHz); sonde (external), sondetrack, sonderx, sondecap, sonde2 and sondeorder, radiosondes (the
-# RADIOSONDE phy). Prints PASS, FAIL or SKIP for each check and ALL OK at the end, and exits with 0
+# RADIOSONDE phy); links, linksdb and linksexp, the other aircraft links (VDL2, ACARS, HFDL, the
+# FLARM band, Inmarsat Aero and Iridium) and the IRIDIUM phy. Prints PASS, FAIL or SKIP for each check and ALL OK at the end, and exits with 0
 # when every check passed, 1 otherwise.
 
 set -u
@@ -126,7 +127,8 @@ wait_up() {  # until Kismet answers, a minute at most
 }
 
 # start_image IMAGE GROUP [OPTION=VALUE ...]: a Kismet container for the group. The options go to
-# an override file, which Kismet reads after all of its own config. Its log goes to
+# an override file, which Kismet reads after all of its own config (SDR_LOG=1: with Kismet's
+# kismetdb log, in /tmp/kdb in the container, for docker cp). Its log goes to
 # $WORK/kismet-GROUP.log as it runs, so that a crash's is kept although --rm removes the container.
 start_image() {
     image=$1 GROUP=$2
@@ -136,8 +138,12 @@ start_image() {
     [ $# -gt 0 ] && echo "   options: $*"
     if ! docker run -d --rm --cpus="$SDR_CPUS" --memory="$SDR_MEMORY" --name "$CONTAINER" \
             -p "127.0.0.1:$SDR_PORT:2501" -e KISMET_USER -e KISMET_PASSWORD -e ESP32C5_WAIT=0 \
-            --entrypoint sh "$image" -c \
-            'printf "%s\n" "$@" > /tmp/sdr.conf; exec /usr/local/bin/esp32c5-kismet kismet --no-logging --override /tmp/sdr.conf' \
+            -e SDR_LOG="${SDR_LOG:-}" --entrypoint sh "$image" -c \
+            'printf "%s\n" "$@" > /tmp/sdr.conf; nolog=--no-logging
+             if [ -n "$SDR_LOG" ]; then
+                 mkdir -p /tmp/kdb; nolog=; printf "%s\n" log_prefix=/tmp/kdb log_types=kismet >> /tmp/sdr.conf
+             fi
+             exec /usr/local/bin/esp32c5-kismet kismet $nolog --override /tmp/sdr.conf' \
             sdr "$@" > /dev/null; then
         check "$GROUP: Kismet started ($image)" 1
         CONTAINER=
@@ -216,7 +222,14 @@ replay() {  # replay ARGS...: tools/sdr_replay.py into this Kismet, with the log
 # adsb.ext.uat's adsb.uat.f and radiosonde.device.f of a device; strip(s) s without surrounding
 # spaces; sonde_mac(key) the MAC address of a radiosonde's serial key; nopos(d) the device has no
 # position of its own (cfe427074: no location; with SDR_REPORTED=1, a Kismet that keeps the
-# receiver's position in the location and the aircraft's in the reported one: no reported location).
+# aircraft's position in the reported location: no reported location; its location may still be
+# the receiver's there on an aircraft R1's own ADSB phy heard on 1090 MHz, never on one only the
+# extension updates, which the UAT cases check with loc() as well).
+# For the other aircraft links: icao_mac(a) phy_adsb's MAC of an ICAO address, ns_mac(ns, a, sub)
+# 02:NS:address:A0|sub, reg_mac(registration) a registration's device; dl(d, link, f) the field
+# adsb.datalink.f of a device's link sub-record (vdl2, acars, hfdl, satcom), dlpos(d, f) its
+# datalink position's, gs(d, f) an HFDL ground station's, isat(d, f) and iact(d, f) an Iridium
+# satellite's and activity's.
 PYCHECK=$(cat <<'PY'
 import json, os, sys
 args = sys.argv[1:]
@@ -308,6 +321,38 @@ def sonde_mac(key):
     for c in b"RADIOSONDE\0" + key.encode():
         h = ((h ^ c) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
     return ":".join("%02X" % b for b in [0x52] + [(h >> s) & 0xFF for s in (56, 48, 40, 32, 24)])
+
+def icao_mac(a):
+    # phy_adsb's icao_to_mac()
+    b0, b1, b2 = a & 0xff, (a >> 8) & 0xff, (a >> 16) & 0xff
+    s = ((b0 + b1 + b2) & 0xffff) + ((4 * b0 + 3 * b1 + 2 * b2) << 16)
+    return ":".join("%02X" % x for x in (b0 | 2, b1, s & 0xff, (s >> 8) & 0xff, (s >> 16) & 0xff, (s >> 24) & 0xff))
+
+def ns_mac(ns, a, sub=0):
+    # adsb_ext_records.h's ns_mac(): 02:NS:address:A0 | sub
+    return ":".join("%02X" % x for x in (2, ns, (a >> 16) & 0xff, (a >> 8) & 0xff, a & 0xff, 0xA0 | sub))
+
+def reg_mac(reg):
+    # a registration's device: namespace 0x31, FNV-1a 32 of its key (no '-', '.' or space) folded
+    h = 0x811c9dc5
+    for c in reg.replace("-", "").replace(".", "").replace(" ", "").encode():
+        h = ((h ^ c) * 0x01000193) & 0xFFFFFFFF
+    return ns_mac(0x31, (h >> 24) ^ (h & 0xFFFFFF))
+
+def dl(d, link, f, default=None):
+    return get(d, "adsb.ext/adsb.ext.%s/adsb.datalink.%s" % (link, f), default)
+
+def dlpos(d, f, default=None):
+    return get(d, "adsb.ext/adsb.ext.datalink_position/adsb.datalink_position." + f, default)
+
+def gs(d, f, default=None):
+    return get(d, "adsb.hfdl_gs/adsb.hfdl_gs." + f, default)
+
+def isat(d, f, default=None):
+    return get(d, "iridium.satellite/iridium.satellite." + f, default)
+
+def iact(d, f, default=None):
+    return get(d, "iridium.activity/iridium.activity." + f, default)
 
 if mode == "--value":
     try:
@@ -534,7 +579,7 @@ if want uat external && start_kismet uat; then
     replay $SRC_B --gps "$RX_GPS" --tag nopos --hold 1 tests/sdr/uat978.jsonl
     wait_expect "U1 an aircraft without a position has none, not the receiver's" 30 'devices ADSB' \
         "dev('$AC_B0B0B0') is not None and uat(dev('$AC_B0B0B0'), 'packets') == 2" \
-        "nopos(dev('$AC_B0B0B0'))" \
+        "nopos(dev('$AC_B0B0B0')) and loc(dev('$AC_B0B0B0')) is None" \
         "strip(get(dev('$AC_B0B0B0'), 'adsb.device/adsb.device.callsign')) == 'NOPOS1'"
 
     # U1b: UAT first, then 1090 MHz. a00002 is the first entry of Kismet's ICAO database, which
@@ -582,6 +627,7 @@ if want uat external && start_kismet uat; then
         "ext(dev('$N'), 'heard_via') == 2 and freqs(dev('$N')) == {978000}" \
         "get(dev('$N'), 'kismet.device.base.commonname') == 'UAT ~a66ef1'" \
         "near(aloc(dev('$N')), (37.46, -122.09, 365.76))" \
+        "os.environ.get('SDR_REPORTED') != '1' or loc(dev('$N')) is None" \
         "strip(get(dev('$AC_A66EF1'), 'adsb.device/kismet.adsb.icao_record/adsb.icao.regid')) == '5130E'" \
         "near(aloc(dev('$AC_A66EF1')), (37.453380, -122.096429, 304.8))" \
         "ext(dev('$AC_A66EF1'), 'heard_via') == 3"
@@ -1122,6 +1168,415 @@ if want sondeorder; then
     stop_kismet
 fi
 # ---- RADIOSONDE cases (end) ----
+
+# ---- aircraft links cases (begin) ----
+# The other aircraft links (phy_adsb_ext.h, adsb_ext_records.h): VDL2 and VHF ACARS
+# (tests/sdr/airband*), HFDL (hfdl*), the FLARM band (flarm*), Inmarsat Aero and Iridium (aero*,
+# iridium*), and across them (aircraft_links.jsonl); Iridium satellites and activity in the IRIDIUM
+# phy (phy_iridium.h). Each link comes over a source of its own, as the app offers them. MACs:
+# icao_mac() phy_adsb's icao_to_mac(), reg_mac() a registration's (02:31:hash:A0), ns_mac() the
+# other namespaces'.
+SRC_F="--source rtladsb --serial 00000004 --channel 868.200000MHz"
+SRC_V="--source rtladsb --serial 00000005 --channel 136.850000MHz"
+SRC_H="--source rtladsb --serial 00000006 --channel 8.901000MHz"
+SRC_I="--source rtladsb --serial 00000007 --channel 1545.600000MHz"
+SRC_IR="--source rtladsb --serial 00000008 --channel 1625.500000MHz --uuid 5FE308BD-0000-0000-0000-00C0CA0000A1 --name iridium-test"
+IR_STATUS=/phy/IRIDIUM/status.json
+F1='dev(icao_mac(0xf00001))' F2='dev(icao_mac(0xf00002))' F3='dev(icao_mac(0xf00003))'
+F5='dev(icao_mac(0xf00005))' FF1='dev(icao_mac(0xf0f0f1))'
+# Free text, CPDLC, handset identities and FLARM payloads the hostile records carry: never kept
+DENY='["FREE TEXT", "TEST TEXT", "HELLO WORLD", "CLIMB TO FL350", "8f3a0012ab", "7E570001", "atc_downlink_msg", "msg_text", "\"cpdlc\"", "\"tmsi\"", "\"voice\"", "\"no_track\"", "\"payload\""]'
+
+# airband_hostile.jsonl's "# expect" lines: one Python expression a line (its device, or none)
+LINKS_HOSTILE=$(cat <<'PY'
+import json, re, sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    line = line.rstrip("\n")
+    if line.startswith("# expect "):
+        want = line[len("# expect "):].split(":")[0].split()
+        continue
+    if not line.strip() or line.startswith("#"):
+        continue
+    rec = json.loads(line)
+    text = rec["json"] if isinstance(rec["json"], str) else json.dumps(rec["json"])
+    flags = dict(w.split("=", 1) for w in want[1:] if "=" in w)
+    if want[0] == "ok":
+        m = flags["mac"]
+        k, v = m[:-1].split("(", 1)
+        e = {"icao": "icao_mac(0x%s)" % v, "reg": "reg_mac('%s')" % v,
+             "ns": "ns_mac(0x41, 0x%s, 0)" % v.split(",")[-1]}[k]
+        out = "dev(%s) is not None" % e
+        if "nopos" in want:
+            out += " and get(dev(%s), 'adsb.ext/adsb.ext.datalink_position') is None" % e
+        if "freqs=none" in want:
+            out += " and freqs(dev(%s)) == set()" % e
+        if "noreg" in want:
+            out += " and not ext(dev(%s), 'registration')" % e
+        if "noicaodb" in want:
+            out += " and strip(get(dev(%s), 'adsb.device/kismet.adsb.icao_record/adsb.icao.regid')) == 'Unknown'" % e
+        print(out)
+    else:
+        a = re.search(r'\\?"address\\?": *\\?"([0-9a-f]{6})\\?"', text)
+        g = re.search(r'\\?"registration\\?": *\\?"([A-Z0-9-]{1,7})\\?"', text)
+        if a:
+            print("dev(icao_mac(0x%s)) is None" % a.group(1))
+        if g:
+            print("dev(reg_mac('%s')) is None" % g.group(1))
+PY
+)
+
+# LINK_RECS MODE ARGS: JSON Lines for sdr_replay.py's standard input, from a fixture record.
+#   pair REG ADDRESS...  aircraft_links.jsonl's "pia" VDL2 frame, once with REG for each ADDRESS
+#   hfdl T0 DT...        hfdl.jsonl's record of link b5c9c6 (no icao), sent at T0+DT for each DT
+LINK_RECS=$(cat <<'PY'
+import json, sys
+mode, args = sys.argv[1], sys.argv[2:]
+if mode == "pair":
+    reg, addrs = args[0], args[1:]
+    for line in open("tests/sdr/aircraft_links.jsonl", encoding="utf-8"):
+        if line.startswith("{") and '"pia"' in line and '"vdl2"' in line:
+            base = json.loads(line)
+    for i, a in enumerate(addrs):
+        r = json.loads(json.dumps(base))
+        r["tag"] = "pair%d" % i
+        r["json"].update(address=a, registration=reg, rx_time_ms=r["json"]["rx_time_ms"] + 5000 * (i + 1))
+        print(json.dumps(r))
+else:
+    # each further argument: a time offset, and optionally ":" and the record's registration
+    t0, dts = int(args[0]), [x.split(":") for x in args[1:]]
+    for line in open("tests/sdr/hfdl.jsonl", encoding="utf-8"):
+        if line.startswith("{") and '"b5c9c6"' in line:
+            base = json.loads(line)
+    for d in dts:
+        dt = int(d[0])
+        r = json.loads(json.dumps(base))
+        r["ts"] = [t0 + dt, 0]
+        r["json"]["rx_time_ms"] += dt * 1000
+        if len(d) > 1:
+            r["json"]["reg"] = d[1]
+        print(json.dumps(r))
+PY
+)
+
+if want links && start_kismet links; then
+    if [ "$(api /system/status.json | value '".R" in str(get(D, "kismet.system.version", ""))')" = True ]; then
+        SDR_REPORTED=1
+    else
+        SDR_REPORTED=0
+    fi
+    export SDR_REPORTED
+    api /js/kismet.ui.iridium.js | grep -q "Iridium satellite"
+    check "the UI module kismet.ui.iridium.js is served" $?
+    api /dynamic.js | grep -q "kismet_ui_iridium"
+    check "the IRIDIUM UI module is in dynamic.js" $?
+    api /js/kismet.ui.adsb_ext.js | grep -q "adsbDatalinkGroup"
+    check "the ADS-B extension's UI module has the datalink groups" $?
+
+    # L1: f00001 on 1090 MHz (an identification) and ADS-L (a direct position): one aircraft
+    replay $SRC_A --gps "$RX_GPS" --tag df17 --hold 0.5 tests/sdr/aircraft_links.jsonl
+    replay $SRC_F --gps "$RX_GPS" --tag ex01 --hold 1 tests/sdr/flarm.jsonl
+    wait_expect "L1 1090 MHz and ADS-L: one aircraft" 30 'devices ADSB' \
+        "$F1 is not None and ext($F1, 'heard_via') == 1 | 128" \
+        "strip(get($F1, 'adsb.device/adsb.device.callsign')) == 'TST001'" \
+        "near(aloc($F1)[:2], (0.049997, 0.069995), 1e-4)" \
+        "freqs($F1) >= {1090000, 868200}" \
+        "ext($F1, 'position_via') == 'ADS-L' and get($F1, 'adsb.ext/adsb.ext.flarm/adsb.flarm.protocol') == 'adsl'"
+
+    # L2: VDL2 frames of f00001 and f00002 merge into their ICAO devices; their positions
+    # (XID, ADS-C) go to the datalink sub-record and never move the device. The newest by its own
+    # time is kept: ex11's ADS-C report, 80 s past the hour (10:01:20), newer than ex01's XID
+    # (10:00:33) although received before it
+    replay $SRC_V --gps "$RX_GPS" --tag ex01,ex02,ex03,ex04,ex05,ex06,ex07,ex08,ex09,ex10,ex11,ex12 --hold 1 tests/sdr/airband.jsonl
+    wait_expect "L2 VDL2 into the 1090 MHz device" 30 'devices ADSB' \
+        "dl($F1, 'vdl2', 'packets') == 8 and ext($F1, 'heard_via') == 1 | 128 | 256" \
+        "ext($F1, 'registration') == 'TEST01' and dl($F1, 'vdl2', 'registration') == 'TEST01'" \
+        "dev(reg_mac('TEST01')) is None" \
+        "dlpos($F1, 'source') == 'adsc' and near((dlpos($F1, 'lat'), dlpos($F1, 'lon')), (0.123425, 0.234489))" \
+        "dlpos($F1, 'time') == 1797242480 and dlpos($F1, 'own_time') == 1 and dlpos($F1, 'via') == 'VDL2'" \
+        "near(aloc($F1)[:2], (0.049997, 0.069995), 1e-4) and ext($F1, 'position_via') == 'ADS-L'" \
+        "136725 in freqs($F1)" \
+        "dl($F2, 'vdl2', 'packets') == 4 and nopos($F2) and dlpos($F2, 'positions') >= 1" \
+        "ext($F2, 'registration') == 'TEST02'"
+    adsb_status | expect "L2 status" \
+        "get(D, 'adsb.ext.status.records_vdl2') == 12" \
+        "get(D, 'adsb.ext.status.reg_learned') == 2 and get(D, 'adsb.ext.status.reg_map_size') == 2" \
+        "get(D, 'adsb.ext.status.datalink_positions') >= 2 and get(D, 'adsb.ext.status.datalink_positions_older') >= 3" \
+        "get(D, 'adsb.ext.status.reg_map_max') == 4096 and get(D, 'adsb.ext.status.reg_map_expiry') == 21600"
+
+    # L3: VHF ACARS of TEST05 before any pair: a registration device; the pair f00005/TEST05
+    # (VDL2) after it: the next block goes to f00005, and the registration device says so; TEST01's
+    # block goes to f00001 by the pair L2 taught
+    replay $SRC_V --gps "$RX_GPS" --tag ex13,ex14,ex15 --hold 1 tests/sdr/airband.jsonl
+    wait_expect "L3 ACARS of an unpaired registration: a device of its own" 30 'devices ADSB' \
+        "dev(reg_mac('TEST05')) is not None and dl(dev(reg_mac('TEST05')), 'acars', 'packets') == 3" \
+        "get(dev(reg_mac('TEST05')), 'kismet.device.base.commonname') == 'TEST05'" \
+        "ext(dev(reg_mac('TEST05')), 'address_namespace') == 'registration'" \
+        "nopos(dev(reg_mac('TEST05'))) and dlpos(dev(reg_mac('TEST05')), 'source') == 'adsc'"
+    replay $SRC_V --gps "$RX_GPS" --tag vdl2f5,acars5b,acars1 --hold 1 tests/sdr/aircraft_links.jsonl
+    wait_expect "L3 ACARS through the learned pair" 30 'devices ADSB' \
+        "$F5 is not None and dl($F5, 'acars', 'packets') == 1 and ext($F5, 'heard_via') & (256 | 512) == 256 | 512" \
+        "ext($F5, 'registration') == 'TEST05'" \
+        "ext(dev(reg_mac('TEST05')), 'now_icao') == 'f00005' and dl(dev(reg_mac('TEST05')), 'acars', 'packets') == 3" \
+        "dl($F1, 'acars', 'packets') == 1 and ext($F1, 'heard_via') & 512 == 512" \
+        "131725 in freqs($F1) and dev(reg_mac('TEST01')) is None"
+    adsb_status | expect "L3 status" "get(D, 'adsb.ext.status.reg_attached') == 2"
+
+    # L4: a copy on a neighbouring channel adds no frequency, before or after the block itself
+    COPIES0=$(adsb_status | value 'get(D, "adsb.ext.status.copies")')
+    replay $SRC_V --gps "$RX_GPS" --tag copy7a,copy7b,copy8a,copy8b --hold 1 tests/sdr/aircraft_links.jsonl
+    wait_expect "L4 copies" 30 'devices ADSB' \
+        "freqs(dev(reg_mac('TEST07'))) == {131550} and dl(dev(reg_mac('TEST07')), 'acars', 'packets') == 1" \
+        "freqs(dev(reg_mac('TEST08'))) == {131550} and dl(dev(reg_mac('TEST08')), 'acars', 'packets') == 2"
+    adsb_status | expect "L4 status" "get(D, 'adsb.ext.status.copies') - $COPIES0 == 2"
+
+    # L5: a US address with a registration that is not its own: neither shown nor learned
+    replay $SRC_A --gps "$RX_GPS" --tag a66ef1 --hold 0.5 tests/sdr/adsb_1090.jsonl
+    replay $SRC_V --gps "$RX_GPS" --tag pia --hold 1 tests/sdr/aircraft_links.jsonl
+    wait_expect "L5 the pairing check" 30 'devices ADSB' \
+        "ext(dev('$AC_A66EF1'), 'heard_via') & 256 == 256" \
+        "not ext(dev('$AC_A66EF1'), 'registration') and not dl(dev('$AC_A66EF1'), 'vdl2', 'registration')" \
+        "strip(get(dev('$AC_A66EF1'), 'adsb.device/kismet.adsb.icao_record/adsb.icao.regid')) == '5130E'" \
+        "dev(reg_mac('TEST09')) is not None and dl(dev(reg_mac('TEST09')), 'acars', 'packets') == 1"
+    adsb_status | expect "L5 status" "get(D, 'adsb.ext.status.reg_withheld') == 1" \
+        "get(D, 'adsb.ext.status.reg_map_size') == 3"
+
+    # L5b: the ICAO database the other way round. A registration it lists (one outside the US
+    # block, picked from the image's own database at run time, never kept in the repository) with
+    # an address it has no registration for: withheld; with its own address: shown and learned
+    log_has "ADS-B: [0-9]+ registrations outside the US block indexed from the ICAO database"
+    check "L5b the registration index was loaded at start" $?
+    adsb_status | expect "L5b index size" "get(D, 'adsb.ext.status.reg_index_size') > 10000" \
+        "get(D, 'adsb.ext.status.hfdl_link_expiry') == 1800"
+    DBROW=
+    [ -n "$CONTAINER" ] && DBROW=$(docker exec "$CONTAINER" sh -c \
+        'zcat /usr/share/kismet/kismet_adsb_icao.txt.gz | awk -F "\t" '"'"'$1 ~ /^c0[0-9a-f]+$/ && $2 ~ /^C-[A-Z][A-Z][A-Z][A-Z]$/ { print $1, $2; exit }'"'"'' 2> /dev/null | tr -d '\r')
+    if [ -n "$DBROW" ]; then
+        set -- $DBROW
+        DBA=$1 DBR=$2
+        echo "   a registration of the database: $DBR, $DBA"
+        "$PYTHON" -c "$LINK_RECS" pair "$DBR" f00016 "$DBA" | replay $SRC_V --gps "$RX_GPS" --hold 1 -
+        wait_expect "L5b a registration the database lists under another address" 30 'devices ADSB' \
+            "dev(icao_mac(0xf00016)) is not None and not ext(dev(icao_mac(0xf00016)), 'registration')" \
+            "not dl(dev(icao_mac(0xf00016)), 'vdl2', 'registration')" \
+            "ext(dev(icao_mac(0x$DBA)), 'registration') == '$DBR'"
+        adsb_status | expect "L5b status" "get(D, 'adsb.ext.status.reg_withheld') == 2" \
+            "get(D, 'adsb.ext.status.reg_map_size') == 4"
+    else
+        skip "L5b a registration the database lists under another address" "no database row to pair (SDR_KISMET, or no C- registration in it)"
+    fi
+
+    # L6: HFDL: ground stations at their published locations, aircraft by ICAO address or link,
+    # datalink positions newest by their own time
+    replay $SRC_H --gps "$RX_GPS" --hold 1 tests/sdr/hfdl.jsonl
+    GS15='dev("02:51:00:00:0F:A0")'
+    wait_expect "L6 HFDL" 30 'devices ADSB' \
+        "$GS15 is not None and get($GS15, 'kismet.device.base.type') == 'HFDL ground station'" \
+        "get($GS15, 'kismet.device.base.commonname') == 'HFDL GS 15 Al Muharraq, Bahrain'" \
+        "near(aloc($GS15)[:2], (26.308529, 50.472318), 1e-5)" \
+        "gs($GS15, 'active_freqs_khz') == [8885] and gs($GS15, 'utc_sync') == 1 and gs($GS15, 'systable_version') == 52" \
+        "gs($GS15, 'squitters') + gs($GS15, 'uplinks') == 3 and get($GS15, 'adsb.device') is None" \
+        "dev('02:51:00:00:07:A0') is not None" \
+        "$FF1 is not None and ext($FF1, 'heard_via') == 1024 and dl($FF1, 'hfdl', 'packets') == 6" \
+        "nopos($FF1) and dlpos($FF1, 'time') == 1797157260 and dlpos($FF1, 'own_time') == 1" \
+        "8885 in freqs($FF1)" \
+        "dev('02:41:B5:C9:C6:A1') is not None and ext(dev('02:41:B5:C9:C6:A1'), 'address_namespace') == 'hfdl_link'" \
+        "strip(get(dev('02:41:B5:C9:C6:A1'), 'adsb.device/kismet.adsb.icao_record/adsb.icao.regid')) == 'Unknown'" \
+        "nopos(dev('02:41:B5:C9:C6:A1')) and dlpos(dev('02:41:B5:C9:C6:A1'), 'positions') == 1"
+
+    # L7: the FLARM band: every kind of address a device of its own; positions direct; none from a
+    # FLARM record or a stealth sender
+    replay $SRC_F --gps "$RX_GPS" --hold 1 tests/sdr/flarm.jsonl
+    wait_expect "L7 FLARM band" 30 'devices ADSB' \
+        "dev(ns_mac(0x21, 0xee0001, 0)) is not None and near(aloc(dev(ns_mac(0x21, 0xee0001, 0)))[:2], (0.059996, 0.059996), 1e-4)" \
+        "ext(dev(ns_mac(0x21, 0xee0002, 0)), 'heard_via') == 32 and nopos(dev(ns_mac(0x21, 0xee0002, 0)))" \
+        "nopos(dev(ns_mac(0x21, 0xee0003, 0))) and get(dev(ns_mac(0x21, 0xee0003, 0)), 'adsb.ext/adsb.ext.flarm/adsb.flarm.stealth') == 1" \
+        "dev(ns_mac(0x21, 0x3b3b01, 1)) is not None and ext(dev(ns_mac(0x21, 0x3b3b01, 1)), 'address_namespace') == 'flarm_random'" \
+        "dev(ns_mac(0x23, 0x5a5a01, 1)) is not None and aloc(dev(ns_mac(0x23, 0x5a5a01, 1))) is not None" \
+        "dev(ns_mac(0x23, 0x123456, 9)) is not None" \
+        "dev(ns_mac(0x22, 0x0e0002, 0)) is not None and ext(dev(ns_mac(0x22, 0x0e0002, 0)), 'heard_via') == 128" \
+        "get(dev(ns_mac(0x22, 0x0e0001, 0)), 'kismet.device.base.type') == 'Glider'" \
+        "near(aloc(dev(ns_mac(0x22, 0x0e0001, 0)))[:2], (-0.049993, 0.145), 1e-4)" \
+        "nopos(dev(ns_mac(0x22, 0x0e0003, 0)))" \
+        "dev(ns_mac(0x22, 0x3a3a01, 1)) is not None" \
+        "ext($F3, 'heard_via') == 32 and nopos($F3)" \
+        "strip(get(dev(ns_mac(0x21, 0xee0001, 0)), 'adsb.device/kismet.adsb.icao_record/adsb.icao.regid')) == 'Unknown'"
+    adsb_status | expect "L7 status" "get(D, 'adsb.ext.status.records_adsl') == 11" \
+        "get(D, 'adsb.ext.status.records_ogn') == 8 and get(D, 'adsb.ext.status.records_flarm') == 5"
+
+    # L8: Inmarsat Aero: by AES ID (the ICAO address), heard via SATCOM, no position
+    replay $SRC_I --gps "$RX_GPS" --hold 1 tests/sdr/aero.jsonl
+    wait_expect "L8 Inmarsat Aero" 30 'devices ADSB' \
+        "ext($F3, 'heard_via') == 32 | 2048 and dl($F3, 'satcom', 'link') == 'satcom aero'" \
+        "dl($F3, 'satcom', 'ges') == 126 and 1545124 in freqs($F3) and nopos($F3)" \
+        "ext($F3, 'registration') == 'TEST03'" \
+        "dev(icao_mac(0xf00005)) is not None and dl($F5, 'satcom', 'kind') == 'data'"
+
+    # L9: Iridium: ACARS of TEST01 and TEST02 onto their ICAO devices; satellites and the activity
+    # in the IRIDIUM phy
+    replay $SRC_IR --gps "$RX_GPS" --hold 1 tests/sdr/iridium.jsonl
+    wait_expect "L9 Iridium ACARS" 30 'devices ADSB' \
+        "dl($F1, 'satcom', 'link') == 'satcom iridium' and dl($F2, 'satcom', 'link') == 'satcom iridium'" \
+        "dev(reg_mac('TEST01')) is None and dev(reg_mac('TEST02')) is None" \
+        "1625865 in freqs($F1)"
+    wait_expect "L9 Iridium satellites and activity" 30 'devices IRIDIUM' \
+        "dev('02:53:00:00:78:A0') is not None and get(dev('02:53:00:00:78:A0'), 'kismet.device.base.commonname') == 'Iridium 120'" \
+        "get(dev('02:53:00:00:78:A0'), 'kismet.device.base.type') == 'Satellite'" \
+        "near(aloc(dev('02:53:00:00:78:A0'))[:2], (0.39, -0.29), 1e-4)" \
+        "isat(dev('02:53:00:00:78:A0'), 'frames') == 2" \
+        "dev('02:52:15:07:5E:A0') is not None and get(dev('02:52:15:07:5E:A0'), 'kismet.device.base.commonname') == 'Iridium activity iridium-test'" \
+        "iact(dev('02:52:15:07:5E:A0'), 'bursts_dl') == 185 and iact(dev('02:52:15:07:5E:A0'), 'source_uuid') == '5FE308BD-0000-0000-0000-00C0CA0000A1'" \
+        "near(loc(dev('02:52:15:07:5E:A0'))[:2], (37.1, -122.2), 1e-4)" \
+        "n() == 5"
+
+    # L10: every hostile record: refused, or taken in part as its expect line says; nothing of a
+    # field no contract has kept anywhere
+    "$PYTHON" -c "$LINKS_HOSTILE" tests/sdr/airband_hostile.jsonl > "$WORK/l10.expect"
+    ST0=$(adsb_status | value '(get(D, "adsb.ext.status.rejected_json"), get(D, "adsb.ext.status.rejected_address"), get(D, "adsb.ext.status.rejected_rule"), get(D, "adsb.ext.status.fields_dropped"))')
+    replay $SRC_V --gps "$RX_GPS" --interval 0.01 --hold 0.5 tests/sdr/airband_hostile.jsonl
+    wait_expect "L10 the airband hostile records handled" 30 'adsb_status' \
+        "get(D, 'adsb.ext.status.rejected_address') - $ST0[1] == 8"
+    # Their devices now, before the other files' (hfdl_hostile.jsonl has an ICAO address bad002 too)
+    set --
+    while IFS= read -r e; do
+        [ -n "$e" ] && set -- "$@" "$e"
+    done < "$WORK/l10.expect"
+    devices ADSB | expect "L10 airband hostile records' devices" "$@"
+    replay $SRC_H --gps "$RX_GPS" --interval 0.01 --hold 0.5 tests/sdr/hfdl_hostile.jsonl
+    replay $SRC_F --gps "$RX_GPS" --interval 0.01 --hold 0.5 tests/sdr/flarm_hostile.jsonl
+    replay $SRC_I --gps "$RX_GPS" --interval 0.01 --hold 0.5 tests/sdr/aero_hostile.jsonl
+    replay $SRC_IR --gps "$RX_GPS" --interval 0.01 --hold 1 tests/sdr/iridium_hostile.jsonl
+    wait_expect "L10 every hostile record handled" 30 'adsb_status' \
+        "get(D, 'adsb.ext.status.rejected_rule') - $ST0[2] == 52"
+    adsb_status | expect "L10 status" \
+        "get(D, 'adsb.ext.status.rejected_json') - $ST0[0] == 22" \
+        "get(D, 'adsb.ext.status.rejected_address') - $ST0[1] == 20" \
+        "get(D, 'adsb.ext.status.fields_dropped') - $ST0[3] == 20"
+    api "$IR_STATUS" | expect "L10 IRIDIUM status" \
+        "get(D, 'iridium.status.rejected_rule') == 11 and get(D, 'iridium.status.rejected_json') == 0" \
+        "get(D, 'iridium.status.records_sat') == 8 + 8 and get(D, 'iridium.status.records_activity') == 1 + 3"
+    devices ADSB | expect "L10 nothing denied in any ADSB device" "all(m not in raw for m in $DENY)"
+    devices IRIDIUM | expect "L10 IRIDIUM devices" "n() == 5" "all(m not in raw for m in $DENY)"
+    stop_kismet
+fi
+
+# L11: what the kismetdb keeps of these records: only the fields taken, or that a record was
+# refused; never a field no contract has (Kismet logs every JSON record's block in its data table)
+# The records of the links' types the five pairs of files refuse: L10's 94 (ADSB) and 11 (IRIDIUM)
+L11_REFUSED=105
+SDR_LOG=1
+if want linksdb && start_kismet linksdb; then
+    # UAT too, first (the wait below is for the links' rows, written after these): of a uat978
+    # record only the fields taken are logged, of a refused one that it was
+    replay $SRC_B --gps "$RX_GPS" --interval 0.01 --hold 0.3 tests/sdr/uat978.jsonl tests/sdr/uat978_hostile.jsonl
+    for f in airband hfdl flarm aero iridium; do
+        case $f in
+            airband) src=$SRC_V ;; hfdl) src=$SRC_H ;; flarm) src=$SRC_F ;; aero) src=$SRC_I ;; *) src=$SRC_IR ;;
+        esac
+        replay $src --gps "$RX_GPS" --interval 0.01 --hold 0.3 "tests/sdr/$f.jsonl" "tests/sdr/${f}_hostile.jsonl"
+    done
+    # A US address with a registration that is not its own (L5): withheld, so not in the kismetdb
+    replay $SRC_V --gps "$RX_GPS" --tag pia --hold 0.3 tests/sdr/aircraft_links.jsonl
+    wait_expect "L11 the records handled" 30 'adsb_status' "get(D, 'adsb.ext.status.rejected_rule') == 52" \
+        "get(D, 'adsb.ext.status.reg_withheld') >= 1"
+    # The kismetdb comes out of the container as a tar on standard input (Windows' Python cannot
+    # read Git Bash's /tmp), into a directory of Python's own
+    KDB_CHECK=$(cat <<'PY'
+import io, json, os, shutil, sqlite3, sys, tarfile, tempfile
+deny = json.loads(sys.argv[1])
+rows = []
+tmp = tempfile.mkdtemp()
+try:
+    data = sys.stdin.buffer.read()
+    if data:
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            for m in t.getmembers():
+                if m.isfile() and ".kismet" in m.name:
+                    with open(os.path.join(tmp, os.path.basename(m.name)), "wb") as f:
+                        f.write(t.extractfile(m).read())
+    for p in os.listdir(tmp):
+        if p.endswith(".kismet"):
+            c = sqlite3.connect(os.path.join(tmp, p))
+            rows += [(t, j if isinstance(j, str) else bytes(j).decode("utf-8", "replace"))
+                     for t, j in c.execute("SELECT type, json FROM data")]
+            c.close()
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+ours = [(t, j) for t, j in rows if t in ("vdl2", "acars", "hfdl", "hfdl_gs", "adsl", "ogn", "flarm",
+                                         "satcom", "iridium_sat", "iridium_activity")]
+refused = [j for t, j in ours if j.startswith('{"refused":')]
+bad = [j[:120] for t, j in ours if any(m in j for m in deny)]
+# A withheld pair (a66ef1 with TEST09) never; a plausible one (f00001 with TEST01) as it came
+leak = [j[:120] for t, j in ours if "a66ef1" in j and "TEST09" in j]
+pair = [j for t, j in ours if t == "vdl2" and '"f00001"' in j and '"TEST01"' in j]
+# uat978: the fields of its contract only (the hostile file's "text" and "foo" never)
+uat_names = {"address", "address_qualifier", "freq_khz", "payload_type", "rs_errors", "lat", "lon",
+             "nic", "alt_baro_ft", "alt_geo_ft", "airground", "ns_vel_kt", "ew_vel_kt", "gs_kt",
+             "track_deg", "heading_deg", "heading_ref", "vert_rate_fpm", "vert_rate_src", "length_m",
+             "width_m", "position_offset", "tisb_site_id", "utc_coupled", "emitter_category",
+             "callsign", "squawk", "emergency", "uat_version", "sil", "transmit_mso", "nac_p", "nac_v",
+             "nic_baro", "cdti", "acas", "acas_ra_active", "ident", "atc_services", "ms_heading_ref",
+             "alt_secondary_baro_ft", "alt_secondary_geo_ft", "uat_in", "es_in"}
+uat = [j for t, j in rows if t == "uat978"]
+uat_refused = [j for j in uat if j.startswith('{"refused":')]
+def uat_bad(j):
+    try:
+        o = json.loads(j)
+    except ValueError:
+        return True
+    if not isinstance(o, dict):
+        return True
+    return not (set(o) <= uat_names or (set(o) == {"refused"} and isinstance(o["refused"], str)))
+uat_out = [j[:120] for j in uat if uat_bad(j)]
+print("   %d data rows, %d of the links' types, %d refused, %d with denied content, %d with the "
+      "withheld pair, %d VDL2 rows with a pair that passed; %d uat978 rows, %d refused, %d with a "
+      "field of no contract" % (len(rows), len(ours), len(refused), len(bad), len(leak), len(pair),
+                                len(uat), len(uat_refused), len(uat_out)))
+for b in (bad + leak + uat_out)[:5]:
+    print("     ", b)
+print(len(ours), len(refused), len(bad), len(leak), len(pair), len(uat), len(uat_refused), len(uat_out))
+PY
+)
+    end=$(($(date +%s) + 60))
+    while :; do
+        docker cp "$CONTAINER:/tmp/kdb" - 2> /dev/null > "$WORK/kdb.tar"
+        res=$("$PYTHON" -c "$KDB_CHECK" "$DENY" < "$WORK/kdb.tar" 2> /dev/null | tail -n 1 | tr -d '\r')
+        set -- $res
+        [ "${2:-0}" -ge "$L11_REFUSED" ] && break
+        [ "$(date +%s)" -ge "$end" ] && break
+        sleep 2
+    done
+    "$PYTHON" -c "$KDB_CHECK" "$DENY" < "$WORK/kdb.tar" | sed '$d'
+    [ "${1:-0}" -gt 0 ] && [ "${2:-0}" -eq "$L11_REFUSED" ] && [ "${3:-1}" -eq 0 ]
+    check "L11 the kismetdb keeps no denied content, and only that a refused record was refused" $?
+    [ "${4:-1}" -eq 0 ] && [ "${5:-0}" -gt 0 ]
+    check "L11 the kismetdb keeps no withheld registration/address pair, and keeps those that passed" $?
+    [ "${6:-0}" -gt 0 ] && [ "${7:-0}" -gt 0 ] && [ "${8:-1}" -eq 0 ]
+    check "L11 the kismetdb keeps of a uat978 record only the fields taken, of a refused one that it was" $?
+    stop_kismet
+fi
+SDR_LOG=
+
+# L12: an HFDL aircraft known by link id alone, heard again after adsb_ext_hfdl_link_expiry (5 s
+# here), is taken as another logon: its HFDL fields, datalink position and registration start
+# afresh. The records' times (sdr_replay's ts, kept: override_remote_timestamp=false) are T0, T0+1
+# (registration TEST21) and T0+20 (TEST22, another aircraft's logon).
+if want linksexp && start_kismet linksexp adsb_ext_hfdl_link_expiry=5 override_remote_timestamp=false; then
+    T0=$(($(date +%s) - 30))
+    HL='dev("02:41:B5:C9:C6:A1")'
+    "$PYTHON" -c "$LINK_RECS" hfdl "$T0" 0:TEST21 1:TEST21 | replay $SRC_H --gps "$RX_GPS" --hold 1 -
+    wait_expect "L12 a link-id device heard twice within the expiry" 30 'devices ADSB' \
+        "dl($HL, 'hfdl', 'packets') == 2 and dlpos($HL, 'positions') == 2" \
+        "ext($HL, 'registration') == 'TEST21'"
+    "$PYTHON" -c "$LINK_RECS" hfdl "$T0" 20:TEST22 | replay $SRC_H --gps "$RX_GPS" --hold 1 -
+    wait_expect "L12 heard again after it: afresh" 30 'devices ADSB' \
+        "dl($HL, 'hfdl', 'packets') == 1 and dlpos($HL, 'positions') == 1" \
+        "dl($HL, 'hfdl', 'flight') == 'TST002' and ext($HL, 'heard_via') == 1024" \
+        "ext($HL, 'registration') == 'TEST22'"
+    adsb_status | expect "L12 status" "get(D, 'adsb.ext.status.hfdl_link_restarts') == 1" \
+        "get(D, 'adsb.ext.status.hfdl_link_expiry') == 5"
+    stop_kismet
+fi
+# ---- aircraft links cases (end) ----
 
 echo
 [ -f "$WORK/failed" ] && FAILED=1

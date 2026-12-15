@@ -48,10 +48,11 @@ sudo apt-get install -y build-essential git pkg-config autoconf automake python3
 ```bash
 git clone https://github.com/oshri-almog/esp32c5-kismet-wifi-interface.git ~/esp32c5-kismet-wifi-interface
 git clone https://github.com/kismetwireless/kismet.git ~/src/kismet
-git -C ~/src/kismet checkout cfe427074
+git -C ~/src/kismet checkout kismet-2026-10-R1
+git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
 ```
 
-`cfe427074` is the Kismet commit the ESP32-C5 source was developed and tested against. Git reports a "detached HEAD"; that is expected.
+`kismet-2026-10-R1` is the Kismet release the project builds (the source was developed and tested at `cfe427074`; see [How It Works](How-It-Works)). Git reports a "detached HEAD"; that is expected.
 
 ## 3. Add the ESP32-C5 source to Kismet
 
@@ -187,7 +188,7 @@ Use these names for sources you keep in a config file: `ttyACM` numbers follow t
 ~/kismet-install/bin/kismet_cap_esp32c5 --list 2>&1
 ```
 
-`kismet --version` prints something like `Kismet 2026.09.0-cfe427074` (the numbers before the dash are the year and month of your build) and exits with status 1, which is normal for Kismet.
+`kismet --version` prints `Kismet 2026.10.R1-9ea2ca0e9` on R1 (the release's own version and commit, not your build date; a build of the earlier commit `cfe427074` printed a build date instead, such as `Kismet 2026.09.0-cfe427074`) and exits with status 1, which is normal for Kismet.
 
 `--list` shows each board the helper can see four times, once per radio, and exits with status 2, also normal. It writes to stderr, hence `2>&1`. With one board on `ttyACM0`:
 
@@ -236,7 +237,7 @@ INFO: Data source 'esp32c5-ttyACM0:mode=wifi,name=c5-wifi' launched successfully
 INFO: c5-wifi capturing (wifi)
 ```
 
-`ERROR: Tried to re-register duplicate alert FLIPPERZERO` appears at every start of this Kismet version and is harmless.
+`ERROR: Tried to re-register duplicate alert FLIPPERZERO` appeared at every start of Kismet at `cfe427074`, the commit the project built before, and is harmless; R1 does not log it.
 
 Open `http://localhost:2501` on the same machine, or `http://192.168.1.50:2501` from another one, with the machine's address in place of `192.168.1.50`. Stop Kismet with Ctrl+C. The log stays in `~/kismet-logs`, named like `Kismet-20260928-14-03-22-1.kismet`, with the time in UTC.
 
@@ -271,7 +272,7 @@ Then start Kismet without `-c`:
 
 It logs `Loading optional sub-config file: /home/you/kismet-install/etc/kismet_site.conf` and opens both sources. If it logs `Optional sub-config file not present: ...` instead, the file is in the wrong folder. The `Loading config override file ...` line logged before it appears either way, so it does not show that the file was read.
 
-- **`type=esp32c5`** hands the definition straight to the C helper, instead of first asking every helper whether it is theirs. Give it to every board in this file, and wherever else Kismet starts unattended: at `cfe427074` that asking, Kismet's probe, now and then crashes Kismet at start ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). On the command line, as in step 10, it may be left out; a Kismet that crashed as it started is started again. It also helps when a definition has a mistake in it, such as a wrong `mode=` or `channel=`: with it, Kismet shows the helper's reason; without it, only `Unable to find driver for '<definition>'`. A board that is not plugged in yet is waited for either way: Kismet shows the helper's reason as the source's error and retries every 5 seconds. One catch: if `kismet_cap_esp32c5` is missing from Kismet's `bin` folder, a `type=esp32c5` source makes this Kismet version stop at start (see "If something goes wrong").
+- **`type=esp32c5`** hands the definition straight to the C helper, instead of first asking every helper whether it is theirs. Give it to every board in this file, and wherever else Kismet starts unattended: at `cfe427074`, and on plain R1 without `kismet/patches/`, that asking, Kismet's probe, now and then crashes Kismet at start (R1 with the patches has the upstream fix) ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). On the command line, as in step 10, it may be left out; a Kismet that crashed as it started is started again. It also helps when a definition has a mistake in it, such as a wrong `mode=` or `channel=`: with it, Kismet shows the helper's reason; without it, only `Unable to find driver for '<definition>'`. A board that is not plugged in yet is waited for either way: Kismet shows the helper's reason as the source's error and retries every 5 seconds. If `kismet_cap_esp32c5` is missing from Kismet's `bin` folder, Kismet says `Capture tool not installed` either way (see "If something goes wrong"); at `cfe427074`, a `type=esp32c5` source made Kismet stop at start instead.
 - **Several `source=` lines** in this file all apply, and together they replace any `source=` lines in the other config files (there are none by default).
 - **Any `-c`** on the command line makes Kismet ignore every `source=` line in its config.
 - **Syntax:** a comment is a whole line starting with `#`; there are no comments at the end of a line. True and false are written `true` and `false`; Kismet does not read `yes` or `1`.
@@ -343,7 +344,7 @@ For macOS and the BSDs, see [Install on macOS and BSD](Install-on-macOS-and-BSD)
 | The source's error reads `2 Espressif USB-Serial-JTAG devices (USB ID 303a:1001) found, ...; say which one ...` | A definition without a port, such as a bare `esp32c5`, with several boards plugged in. Name the port: `esp32c5-ttyACM1`, or `device=/dev/serial/by-id/...` |
 | The source's error reads `no Espressif USB-Serial-JTAG device (USB ID 303a:1001) found; ...` | No board is plugged in. Kismet retries every 5 seconds and picks the board up when it appears |
 | `Unable to find driver for '<definition>'` | The definition itself is wrong: a `mode=` or `channel=` the helper does not accept, or a name the helper does not recognise while no board can be found (between `esp32c5` and the first `-` it accepts nothing or a radio word such as `zigbee` or `btle`, so `esp32c5foo` is not its name). Or the C helper, `kismet_cap_esp32c5`, is not installed in the same `bin` folder as `kismet` (`ls ~/kismet-install/bin/kismet_cap_esp32c5`). Once the helper is there, add `type=esp32c5` to see its reason |
-| Kismet stops at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace | A source with `type=esp32c5` while `kismet_cap_esp32c5` is not in the same `bin` folder as `kismet`: this Kismet version crashes instead of saying that the helper is missing. Install both from the same tree (step 6) |
+| `ERROR: Data source '<definition>' failed to launch: Capture tool not installed` | A source with `type=esp32c5` while `kismet_cap_esp32c5` is not in the same `bin` folder as `kismet`; Kismet keeps running without that source. (At `cfe427074`, Kismet stopped at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace instead.) Install both from the same tree (step 6) |
 | Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashes this Kismet version as it starts. Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
 | `... is already in use by another capture ...` | Another source or program holds that board; a board captures with one radio at a time |
 | `ERROR: c5-wifi: no capture from the board on /dev/ttyACM0 for 15 seconds; is it flashed with the esp32c5 sniffer firmware, and is nothing else holding the port?` | The board sent nothing the helper could use. Flash it with this project's firmware ([Flashing the Firmware](Flashing-the-Firmware)), and close any serial monitor that has the port open. Kismet opens the source again 5 seconds later; the source's error then reads only `IPC connection closed`, so the reason is in Kismet's log |

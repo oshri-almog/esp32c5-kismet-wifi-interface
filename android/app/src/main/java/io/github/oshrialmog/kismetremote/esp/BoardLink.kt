@@ -16,7 +16,14 @@ import java.util.concurrent.TimeUnit
  * the same timings, and the same words in [onStatus]: "<name> capturing (<radio>)",
  * "<name>: lost sync (<why>)" (on V2X followed by "; " and [NO_ITS_MODE] when the board answers in
  * another link type), "<name>: <why>, reconnecting". kind is "opened", "capturing", "lost",
- * "error" or "info".
+ * "error" or "info", or for the NGV detector "ngv" (an error, said once) and "ngv-stats".
+ *
+ * [ngv] is the NGV (802.11bd) detector of a V2X board (NgvMode; OFF on another radio). Not OFF,
+ * START asks for it, and the board's answer is judged once capturing, as board.py judges it:
+ * "<name> capturing (its, NGV detector on)"; an answer without the word is firmware without the
+ * detector, and NO (or OFF) a refusal, each said once per link as an "ngv" status. The detector's
+ * stats records are no packets: each stream's first one, and then one that changed at most every
+ * [NgvStats.EVERY_MS], is an "ngv-stats" status.
  *
  * The board is the one with this [mac]: Android names a device by its place on the bus, which
  * changes when it is plugged in elsewhere or comes back after a reboot, and the MAC (the board's
@@ -31,7 +38,23 @@ class BoardLink(
     private val name: String,
     private val onPacket: (PcapRecord) -> Unit,
     private val onStatus: (String, String) -> Unit,
+    ngv: NgvMode = NgvMode.OFF,
 ) : Thread("board-$mac") {
+
+    /** The NGV detector START asks for: OFF but on V2X */
+    val ngv: NgvMode = if (radio == Radio.ITS) ngv else NgvMode.OFF
+    /** The NGV detector's answer in this stream's marker, "CAND" ...; null for none */
+    @Volatile var ngvAnswer: String? = null
+        private set
+    /** The NGV detector's last counters (its stats records) */
+    @Volatile var ngvStats: NgvStats? = null
+        private set
+    /** When (ms) and what the last stats status of this stream said; null for none yet. Capture loop only. */
+    private var ngvStatsSaid: Pair<Long, String>? = null
+    /** The NGV errors said on this link: "oldfw", "refused". Capture loop only. */
+    private val ngvSaid = HashSet<String>()
+    /** The clock the stats statuses go by, in ms (the tests give their own) */
+    internal var clockMs: () -> Long = { System.nanoTime() / 1_000_000 }
 
     @Volatile var channels: List<Int> = channels.toList()
         private set
@@ -127,14 +150,12 @@ class BoardLink(
         val nonce = ByteArray(4).also { random.nextBytes(it) }.joinToString("") { "%02x".format(it) }
         synchronized(lock) {
             val list = channels
-            val cmd = "CHANNELS ${Channels.formatSpec(list, radio)}\n" +
-                "DWELL $dwellMs\n" +
-                "START ${System.currentTimeMillis() * 1000} $nonce\n"
+            val cmd = startCommand(list, radio, dwellMs, System.currentTimeMillis() * 1000, nonce, ngv)
             told = null
             p.write(cmd.toByteArray(Charsets.US_ASCII))
             told = list
         }
-        AppLog.d("$name: -> START, nonce $nonce, after $bytesIn bytes in")
+        AppLog.d("$name: -> START, nonce $nonce${ngv.startWord}, after $bytesIn bytes in")
         return nonce
     }
 
@@ -271,6 +292,8 @@ class BoardLink(
                 if (nonce == null) return lost  // nothing asked on this port yet: no marker can be the answer
                 data = scanner.feed(data, nonce) ?: return lost
                 synced = true
+                ngvAnswer = scanner.ngvAnswer
+                ngvStatsSaid = null
             }
             val records = framer.feed(data)
             if (!capturing && !framer.needGlobalHeader) {
@@ -278,9 +301,16 @@ class BoardLink(
                 // too, with a header in another link type
                 capturing = true
                 answeredIn = null
-                status("$name capturing (${radio.kismetMode})", "capturing")
+                capturingStatus()
             }
             for (r in records) {
+                if (radio == Radio.ITS) {
+                    val stats = NgvStats.parse(r.payload)
+                    if (stats != null) {
+                        ngvStatsStatus(stats)
+                        continue
+                    }
+                }
                 packets++
                 onPacket(r)
             }
@@ -293,6 +323,49 @@ class BoardLink(
             capturing = false
             lost = true
             data = framer.resync()
+        }
+    }
+
+    /** "<name> capturing (<radio>)", and the NGV detector's answer judged: board.py's _capturing_status() */
+    private fun capturingStatus() {
+        val mode = radio.kismetMode
+        val answer = ngvAnswer
+        if (ngv == NgvMode.OFF) {
+            status("$name capturing ($mode)", "capturing")
+            return
+        }
+        if (answer == "CAND" || answer == "ALL") {
+            status("$name capturing ($mode, NGV detector ${if (answer == "ALL") "all" else "on"})", "capturing")
+            return
+        }
+        status("$name capturing ($mode)", "capturing")
+        if (answer == null) {
+            if (ngvSaid.add("oldfw")) {
+                onStatus(
+                    "$name: the board's firmware has no NGV (802.11bd) detector, so ngv=${ngv.key} does nothing: " +
+                        "flash the current sniffer firmware",
+                    "ngv",
+                )
+            }
+        } else if (ngvSaid.add("refused")) {
+            // on its V2X radio, since this runs only once the stream has that link type
+            onStatus(
+                "$name: the board refused the NGV detector (NGV=${if (answer == "OFF") "OFF" else "NO"}) although it is on " +
+                    "its ITS-G5 radio: see its UART0 log, or flash the current sniffer firmware",
+                "ngv",
+            )
+        }
+    }
+
+    /** A stats record: said when it is the stream's first, or changed and [NgvStats.EVERY_MS] after the last said */
+    private fun ngvStatsStatus(stats: NgvStats) {
+        ngvStats = stats
+        val text = stats.text(name)
+        val now = clockMs()
+        val said = ngvStatsSaid
+        if (said == null || (text != said.second && now - said.first >= NgvStats.EVERY_MS)) {
+            ngvStatsSaid = now to text
+            onStatus(text, "ngv-stats")
         }
     }
 
@@ -360,5 +433,17 @@ class BoardLink(
          */
         fun lostSync(radio: Radio, why: String, otherLinktype: Int?): String =
             "lost sync ($why)" + if (radio == Radio.ITS && otherLinktype != null) "; $NO_ITS_MODE" else ""
+
+        /**
+         * What the board is sent to start a stream, in one write: its channels, its dwell, and
+         * START with this machine's time in microseconds and the nonce, then on V2X the NGV
+         * detector's word, " NGV=CAND" or " NGV=ALL" ([NgvMode.startWord]; nothing when OFF, and
+         * nothing on another radio whatever [ngv] is). Byte for byte what board.py's _send_start()
+         * writes.
+         */
+        fun startCommand(channels: List<Int>, radio: Radio, dwellMs: Int, timeUs: Long, nonce: String, ngv: NgvMode): String =
+            "CHANNELS ${Channels.formatSpec(channels, radio)}\n" +
+                "DWELL $dwellMs\n" +
+                "START $timeUs $nonce${NgvMode.forBoard(radio, ngv).startWord}\n"
     }
 }

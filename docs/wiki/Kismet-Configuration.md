@@ -1,6 +1,6 @@
 This page covers the parts of Kismet's configuration that matter when you run it with ESP32-C5 boards: where the files are, how to change settings without editing Kismet's own files, sources, the web login, the web port, remote capture, logging, API keys, and what the Docker image sets. It is for anyone who runs the Kismet server, natively or in Docker.
 
-Everything here was checked against Kismet at commit `cfe427074`, the commit this project builds (see [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)). Kismet's own guide to its config files is on [kismetwireless.net](https://www.kismetwireless.net/docs/readme/configuring/configfiles/).
+Everything here was checked at Kismet `cfe427074`; the project now builds `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`; see [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)). Kismet's own guide to its config files is on [kismetwireless.net](https://www.kismetwireless.net/docs/readme/configuring/configfiles/).
 
 ## Where the files are
 
@@ -116,7 +116,7 @@ A source is written `source=<definition>`, one line per source. [Source Definiti
 
 - Kismet defines no sources of its own. With none, it logs `No data sources defined; Kismet will not capture anything until a source is added.` You can still add them from the web UI.
 - **Any `-c` on the command line makes Kismet ignore every `source=` line**, and it says so: `Data sources passed on the command line (via -c source), ignoring source= definitions in the Kismet config file.`
-- Kismet runs capture helpers only from `helper_binary_path`, which is `%B`, its own `bin` directory. `make install` puts `kismet_cap_esp32c5` there. If the helper is missing from it, a source defined with `type=esp32c5` makes Kismet stop at start with `Uncaught exception "kis_external tried to write with no io handler"`; without `type=`, Kismet says only `Unable to find driver for '<definition>'` ([Troubleshooting](Troubleshooting#kismet-stops-with-kis_external-tried-to-write-with-no-io-handler)).
+- Kismet runs capture helpers only from `helper_binary_path`, which is `%B`, its own `bin` directory. `make install` puts `kismet_cap_esp32c5` there. If the helper is missing from it, a source defined with `type=esp32c5` fails with `ERROR: Data source '<definition>' failed to launch: Capture tool not installed`, and Kismet keeps running; without `type=`, Kismet says `Unable to find driver for '<definition>'`, ending with `The closest matching driver said: Capture tool not installed`. At `cfe427074`, the `type=esp32c5` source made Kismet stop at start with `Uncaught exception "kis_external tried to write with no io handler"` ([Troubleshooting](Troubleshooting#capture-tool-not-installed)).
 
 ### Channel hopping defaults
 
@@ -444,11 +444,15 @@ alert=NGVACTIVITY,5/min,1/sec
 
 ## Aircraft and radiosondes
 
-A Kismet built with this project's current `add-to-kismet.sh`, or the Docker image built from the current files, takes the Android app's UAT 978 MHz records into Kismet's ADSB phy, through an extension of it, and its radiosonde records into a phy of their own, `RADIOSONDE` ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)). Four settings in `kismet_site.conf` concern them:
+A Kismet built with this project's current `add-to-kismet.sh`, or the Docker image built from the current files, takes the Android app's UAT 978 MHz records, and those of its other aircraft links (VDL2, VHF ACARS, HFDL, the FLARM band, Inmarsat Aero and Iridium), into Kismet's ADSB phy, through an extension of it. Its radiosonde records go into a phy of their own, `RADIOSONDE`, and its Iridium satellites and activity into `IRIDIUM` ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)). Eight settings in `kismet_site.conf` concern them:
 
 | Setting | Stock value | Meaning |
 |---|---|---|
-| `adsb_ext_max_devices` | `4096` | No new aircraft from UAT records once the ADSB phy has this many devices, 1090 MHz ones included; their records are counted as `rejected_capped` in `/phy/ADSB/ext/status.json`. Checked before the address is looked up in the ICAO database, which keeps every address it was asked for. Aircraft Kismet has already go on being updated, and the 1090 MHz path is not capped. `0`: no cap. It needs Kismet's per-phy device views (`track_device_phy_views=true`, Kismet's default). |
+| `adsb_ext_max_devices` | `4096` | No new devices from any of the extension's records (UAT, VDL2, VHF ACARS, HFDL aircraft and ground stations, ADS-L, OGN, FLARM, Inmarsat Aero and Iridium ACARS) once the ADSB phy has this many devices, 1090 MHz ones included; their records are counted as `rejected_capped` in `/phy/ADSB/ext/status.json`. Checked before the address is looked up in the ICAO database, which keeps every address it was asked for. Aircraft Kismet has already go on being updated, and the 1090 MHz path is not capped. `0`: no cap. It needs Kismet's per-phy device views (`track_device_phy_views=true`, Kismet's default). |
+| `adsb_ext_reg_map_max` | `4096` | The most registration to ICAO address pairs the extension keeps, learned from VDL2, Inmarsat Aero and HFDL records, to put ACARS and Iridium records, which name an aircraft by its registration only, on its ICAO device. When it is full, the pair confirmed least recently is dropped. In memory only, never written. `0`: no map, so ACARS and Iridium records stay on registration devices ([Registrations: the learned map](Aircraft-and-Radiosondes#registrations-the-learned-map)). |
+| `adsb_ext_reg_map_expiry` | `21600` | Seconds after which a pair that has not been heard again is forgotten. |
+| `adsb_ext_hfdl_link_expiry` | `1800` | Seconds after which an HFDL aircraft known by its link id alone (no ICAO address), when heard again, is taken as another logon: its HFDL fields, datalink position and registration are cleared before the new record is applied. The device itself stays (an extension cannot remove one). `0`: never ([HFDL aircraft known by link id](Aircraft-and-Radiosondes#hfdl-aircraft-known-by-link-id)). |
+| `iridium_max_devices` | `256` | No new Iridium satellites or activity devices once the IRIDIUM phy has this many; their records are counted as `rejected_capped` in `/phy/IRIDIUM/status.json`. `0`: no cap. |
 | `radiosonde_location` | `target` | Where a radiosonde's device is, `target` or `receiver`, in any case. `target`: where the sonde says it is, never where the receiver was; a sonde with no fix has no location. `receiver`: where the receiver (the phone) was when it heard the sonde, as the ITSG5 phy places a V2X station. Either way the device's `radiosonde.device` record has both positions. The default is a placeholder: which of the two it should be has not been decided ([Where a sonde is](Aircraft-and-Radiosondes#where-a-sonde-is-radiosonde_location)). |
 | `radiosonde_max_devices` | `1024` | No new radiosondes once the RADIOSONDE phy has this many devices; their records are counted as `rejected_capped` in `/phy/RADIOSONDE/status.json`. `0`: no cap. It needs the per-phy device views too. |
 | `radiosonde_track_interval` | `10` | Seconds, 0 to 3600, between the points of a sonde's track, which keeps the last 60. `0` keeps a point of every record with a position. |
@@ -463,14 +467,19 @@ Kismet says at start what is in force, whether set or not:
 
 | Line | Meaning |
 |---|---|
-| `ADS-B: aircraft heard other ways than 1090 MHz are taken from JSON records of type "uat978" (UAT 978 MHz) into the same ADS-B devices, by ICAO address; other addresses get devices of their own, never looked up in the ICAO database; at most 4096 ADSB devices before new aircraft are refused (adsb_ext_max_devices)` | The extension is in, with its cap; `no cap on new aircraft` for `0`, or with the per-phy views off |
+| `ADS-B: aircraft heard other ways than 1090 MHz are taken from JSON records of type "uat978", "vdl2", "acars", "hfdl", "hfdl_gs", "adsl", "ogn", "flarm", "satcom" (UAT 978 MHz, VDL2, VHF ACARS, HFDL, ADS-L, OGN, FLARM, Inmarsat Aero and Iridium ACARS) into the same ADS-B devices, by ICAO address; other addresses get devices of their own, never looked up in the ICAO database; at most 4096 ADSB devices before new aircraft are refused (adsb_ext_max_devices)` | The extension is in, with its cap; `no cap on new aircraft` for `0`, or with the per-phy views off |
+| `ADS-B: registration -> ICAO address pairs from VDL2, Inmarsat Aero and HFDL records (at most 4096, each forgotten 21600 s after it was last heard; in memory only) put ACARS and Iridium records on the aircraft's ICAO device` | The registration map, with its settings; `ADS-B: no registration -> ICAO address map (adsb_ext_reg_map_max=0): ...` when it is off |
+| `ADS-B: <n> registrations outside the US block indexed from the ICAO database: a registration it lists under other addresses only is never paired with another` | The pairing check's index of Kismet's ICAO database (`icaofile`); `ADS-B: no ICAO database (icao_lookup=false): ...` or `ADS-B: could not open the ICAO database <path>: ...` without one, when the check goes on without the index |
+| `ADS-B: an HFDL aircraft known by link id alone, unheard for 1800 s, is taken as another logon: its HFDL fields, datalink position and registration start afresh (adsb_ext_hfdl_link_expiry)` | The HFDL link expiry; `ADS-B: HFDL aircraft known by link id alone keep their HFDL fields however long they go unheard (adsb_ext_hfdl_link_expiry=0)` when it is off |
+| `IRIDIUM: Iridium satellites and receivers' Iridium activity from the Android app's "iridium_sat" and "iridium_activity" records; up to 256 devices (iridium_max_devices)` | The IRIDIUM phy is in; `no cap on the devices` for `0` |
 | `RADIOSONDE: radiosondes from the Android app's "RADIOSONDE" records; a sonde's device is where it says it is (radiosonde_location=target), up to 1024 sondes (radiosonde_max_devices), a track point every 10 s at most (radiosonde_track_interval)` | The phy is in; `where it was heard from (radiosonde_location=receiver)` in receiver mode |
 | `RADIOSONDE: radiosonde_location=<value> is not target or receiver; target is used` | Any other value |
 | `RADIOSONDE: radiosonde_max_devices=<value> is not a whole number from 0 to 4294967295; 1024 is used` | Not a whole number; likewise for `radiosonde_track_interval`, from 0 to 3600 |
-| `adsb_ext_max_devices is not a number, using 4096` | Not a number |
+| `adsb_ext_max_devices is not a number, using 4096` | Not a number; likewise `adsb_ext_reg_map_max`, `adsb_ext_reg_map_expiry` and `adsb_ext_hfdl_link_expiry`. `IRIDIUM: iridium_max_devices is not a number; 256 is used` for that one |
+| `ADS-B: registrations <a> and <b> have one registration device (<MAC>); the device keeps <a>` | Two registrations whose keys hash to the same 24 bits: both go to one device, which keeps the first one's registration. Said once per device |
 | `ADS-B: the ADSB phy has 4096 devices (adsb_ext_max_devices): records of new aircraft are refused`, `RADIOSONDE: 1024 radiosondes are tracked (radiosonde_max_devices): the records of new ones are refused` | A cap was reached; said at most once a minute |
 
-`adsb_ext_max_devices=20`, `radiosonde_location=receiver`, `radiosonde_max_devices=100`, `radiosonde_track_interval=0` and a `radiosonde_location` of another value were each run end to end in `tests/sdr_e2e.sh` ([Development and Testing](Development-and-Testing#the-aircraft-and-radiosonde-tests)); `0` for either cap, and the per-phy views off, have not been tried. The caps compare with the phy's device count while records come in, so a few more devices than the cap can get in. The Docker image's `kismet_site.conf` does not mention these settings: their stock values apply until you add a line.
+`adsb_ext_max_devices=20`, `adsb_ext_hfdl_link_expiry=5`, `radiosonde_location=receiver`, `radiosonde_max_devices=100`, `radiosonde_track_interval=0` and a `radiosonde_location` of another value were each run end to end in `tests/sdr_e2e.sh` ([Development and Testing](Development-and-Testing#the-aircraft-and-radiosonde-tests)); `0` for either cap, and the per-phy views off, have not been tried. `adsb_ext_reg_map_max`, `adsb_ext_reg_map_expiry` and `iridium_max_devices` have been run at their stock values only. The caps compare with the phy's device count while records come in, so a few more devices than the cap can get in. The Docker image's `kismet_site.conf` does not mention these settings: their stock values apply until you add a line.
 
 ## The Docker image's configuration
 
@@ -523,7 +532,7 @@ These lines at start tell you which settings are in force:
 | `Opened kismetdb log file '<path>'` | Where the kismetdb is |
 | `Opened pcapng log file '<path>'` | Where the pcapng is |
 
-`ERROR: Tried to re-register duplicate alert FLIPPERZERO` appears at every start of this Kismet version and is harmless.
+`ERROR: Tried to re-register duplicate alert FLIPPERZERO` appeared at every start of Kismet at `cfe427074`, the commit the project built before, and is harmless; R1 does not log it.
 
 ## Settings that do not do what they seem
 

@@ -110,7 +110,7 @@ Flash this project's firmware when you can, and always when a board streams but 
 
 ## Is this part of Kismet?
 
-Not yet. No Kismet release includes the `esp32c5` source, so you build Kismet from source at commit `cfe427074` with this project's `add-to-kismet.sh` applied, or use the Docker image, which does that for you. The Kismet side, in the `kismet/` directory, is GPL-2.0-or-later and written to become part of Kismet. See [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support).
+Not yet. No Kismet release includes the `esp32c5` source, so you build Kismet from source at `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`) with this project's `add-to-kismet.sh` applied, or use the Docker image, which does that for you. The Kismet side, in the `kismet/` directory, is GPL-2.0-or-later and written to become part of Kismet. See [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support).
 
 A stock Kismet refuses these sources, local or remote: the source type has to be compiled into the Kismet server. [How It Works](How-It-Works) explains why.
 

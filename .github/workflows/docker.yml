@@ -12,6 +12,9 @@
 #
 # The smoke test (tests/docker_smoke.sh) runs every container with Docker's default capabilities,
 # so it also checks that nothing in the image needs NET_ADMIN (see docker/kismet_site.conf).
+# Then tests/rid_e2e.sh runs in the same demo image: a drone's Remote ID (Open Drone ID) from the
+# fake board, in a Wi-Fi beacon and in BTLE advertisements, through the C helper into Kismet's own
+# UAV phys.
 #
 # The decoder job runs tests/c/run_its.sh, the tests of the ITSG5 phy's frame decoder
 # (kismet/its_decode.c), which needs nothing but the runner's C compiler and takes seconds, and
@@ -42,6 +45,7 @@ on:
       - ".dockerignore"
       - "tools/fake_board.py"
       - "tests/docker_smoke.sh"
+      - "tests/rid_e2e.sh"
       - "tests/c/run_its.sh"
       - "tests/c/test_its_decode.c"
       - "tests/c/run_adsb_ext.sh"
@@ -57,6 +61,7 @@ on:
       - ".dockerignore"
       - "tools/fake_board.py"
       - "tests/docker_smoke.sh"
+      - "tests/rid_e2e.sh"
       - "tests/c/run_its.sh"
       - "tests/c/test_its_decode.c"
       - "tests/c/run_adsb_ext.sh"
@@ -98,7 +103,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kismetwireless/kismet
-          ref: cfe427074b7ffcfcbc055a123c1df3b3cde60d59 # KISMET_REF in docker/Dockerfile
+          ref: 361328d9702457e7ba27b2be796a196180e765e8 # kismet-2026-10-R1, KISMET_REF in docker/Dockerfile
           path: kismet-src
           sparse-checkout: nlohmann
           persist-credentials: false
@@ -154,6 +159,11 @@ jobs:
 
       - name: Smoke test (fake board, all four radios with ITS-G5, the helper role)
         run: sh tests/docker_smoke.sh esp32c5-kismet:demo
+
+      # Drone Remote ID, Wi-Fi and BTLE, from the fake board through Kismet's own UAV phys: run in
+      # the demo image, which has the Kismet this project builds and Python but no curl
+      - name: Remote ID end to end (fake board, Wi-Fi beacon and BTLE advertisements)
+        run: docker run --rm -v "$PWD:/repo:ro" --entrypoint sh esp32c5-kismet:demo /repo/tests/rid_e2e.sh
 
       - name: Log in to ghcr.io
         if: env.PUSH == 'true'

@@ -24,7 +24,14 @@
  * field, on every record of tests/sdr/uat978.jsonl and tests/sdr/uat978_hostile.jsonl (each with the
  * status and dropped-field count its "# expect" line gives), and on 10 000 records changed at
  * random (bytes flipped, cut short, bytes put in) and 5 000 made at random field by field, which
- * must never make it read outside a record or let a value out of its range.
+ * must never make it read outside a record or let a value out of its range. The other links'
+ * parsers (vdl2, acars, hfdl, hfdl_gs, adsl, ogn, flarm, satcom, iridium_sat, iridium_activity):
+ * the registration hash, N-number and pairing vectors, the registration index (the ICAO database
+ * by registration) and the pairing check with it, the registration map and its order, the copy
+ * filter, lowercase-only hex, an HFDL ground station's frequency list,
+ * every record of tests/sdr/'s airband, hfdl, flarm, aero and iridium files and their _hostile files
+ * against their "# expect" lines (status, dropped fields, MAC, and what must not be kept), and
+ * records changed at random, which must never keep a field no contract has.
  *
  *     tests/c/run_adsb_ext.sh KISMET_TREE
  *
@@ -32,6 +39,7 @@
  * 1. The record files are found from this file's directory (../sdr), or from the directory given
  * as the first argument. */
 
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -792,6 +800,58 @@ static void test_hostile(const std::string& dir) {
     group("every record of tests/sdr/uat978.jsonl taken whole");
 }
 
+/* What the kismetdb logs of a uat978 record that was taken (uat978_kept): only fields of the
+ * contract, and the record as it was taken (parsed again, the same fields, none dropped) */
+static const std::set<std::string> uat978_names = { "address", "address_qualifier", "freq_khz",
+    "payload_type", "rs_errors", "lat", "lon", "nic", "alt_baro_ft", "alt_geo_ft", "airground",
+    "ns_vel_kt", "ew_vel_kt", "gs_kt", "track_deg", "heading_deg", "heading_ref", "vert_rate_fpm",
+    "vert_rate_src", "length_m", "width_m", "position_offset", "tisb_site_id", "utc_coupled",
+    "emitter_category", "callsign", "squawk", "emergency", "uat_version", "sil", "transmit_mso",
+    "nac_p", "nac_v", "nic_baro", "cdti", "acas", "acas_ra_active", "ident", "atc_services",
+    "ms_heading_ref", "alt_secondary_baro_ft", "alt_secondary_geo_ft", "uat_in", "es_in" };
+
+static bool kept_ok(const std::string& text, const uat978_record& r, std::string& why) {
+    auto k = uat978_kept(nlohmann::json::parse(text), r);
+    for (const auto& kv : k.items())
+        if (!uat978_names.count(kv.key())) {
+            why = "a field of no contract: " + kv.key();
+            return false;
+        }
+    uat978_record again;
+    auto s = uat978_parse_text(k.dump(), again);
+    if (s != status::ok || again.dropped != 0 || again.have != r.have ||
+            again.address != r.address || again.qualifier != r.qualifier ||
+            again.callsign != r.callsign || again.lat != r.lat || again.alt_baro_ft != r.alt_baro_ft) {
+        why = "not the record as taken: " + k.dump();
+        return false;
+    }
+    return true;
+}
+
+static void test_kept(const std::string& dir) {
+    int n = 0;
+    for (const char *f : { "/uat978.jsonl", "/uat978_hostile.jsonl" }) {
+        for (const auto& fr : read_jsonl(dir + f)) {
+            if (fr.type != "uat978")
+                continue;
+            uat978_record r;
+            if (uat978_parse_text(fr.text, r) != status::ok)
+                continue;
+            n++;
+            std::string why;
+            check(kept_ok(fr.text, r, why), "%s line %d: %s", f + 1, fr.line, why.c_str());
+        }
+    }
+    // The hostile record with a message text and a field of no contract: neither is logged
+    uat978_record r;
+    const std::string text = R"({"address":"bad013","address_qualifier":0,"text":"hello","foo":{"a":[1,2]}})";
+    check(uat978_parse_text(text, r) == status::ok, "bad013 is taken");
+    auto k = uat978_kept(nlohmann::json::parse(text), r).dump();
+    check(k == R"({"address":"bad013","address_qualifier":0})", "bad013 is logged as %s", k.c_str());
+    check(n >= 30, "%d uat978 records taken from the two files", n);
+    group("what the kismetdb logs of a uat978 record: the fields taken, no other");
+}
+
 /* ------------------------------------------------------------------------------------------- */
 
 static uint64_t rng_state = 0x9e3779b97f4a7c15ull;
@@ -877,7 +937,8 @@ static void test_mutations() {
         }
         if (s == status::ok) {
             ok++;
-            if (!sane(r))
+            std::string why;
+            if (!sane(r) || !kept_ok(t, r, why))
                 insane++;
         } else {
             bad++;
@@ -885,7 +946,7 @@ static void test_mutations() {
     }
     printf("     mutations: %d taken, %d refused\n", ok, bad);
     check(threw == 0, "no mutation threw out of the parser (%d did)", threw);
-    check(insane == 0, "every mutation taken holds to the ranges (%d did not)", insane);
+    check(insane == 0, "every mutation taken holds to the ranges, and is logged as taken (%d did not)", insane);
     check(ok > 1000 && bad > 1000, "both kinds of outcome among the mutations");
     group("10000 random mutations of valid records (bytes flipped, cut, put in)");
 
@@ -934,6 +995,594 @@ static void test_mutations() {
     group("5000 records made at random, field by field");
 }
 
+/* ===========================================================================================
+ * The other links: vdl2, acars, hfdl, hfdl_gs, adsl, ogn, flarm, satcom, iridium_sat,
+ * iridium_activity (their contracts' examples and hostile records, tests/sdr/airband*, hfdl*,
+ * flarm*, aero*, iridium*), the registration hash, N-numbers, the pairing check, the registration
+ * map and the copy filter */
+
+static const std::set<std::string> link_types = { "vdl2", "acars", "hfdl", "hfdl_gs", "adsl",
+    "ogn", "flarm", "satcom", "iridium_sat", "iridium_activity" };
+
+/* The names each type may keep: the contract's fields, nothing else */
+static const std::map<std::string, std::set<std::string>> contract_fields = {
+    { "vdl2", { "address", "icao", "direction", "airborne", "gs_address", "freq_khz", "rx_time_ms",
+                  "sig_level_db", "noise_level_db", "freq_skew_ppm", "fec_octets", "frame_type",
+                  "command", "xid_type", "registration", "flight", "label", "block_id", "mode",
+                  "ack", "datalink_position" } },
+    { "acars", { "registration", "direction", "flight", "label", "block_id", "mode", "ack",
+                   "freq_khz", "rx_time_ms", "level_db", "noise_db", "errors",
+                   "datalink_position" } },
+    { "hfdl", { "direction", "ac_id", "link_id", "icao", "icao_source", "gs_id", "gs_name",
+                  "freq_khz", "bit_rate", "slot", "lpdu_type", "hfnpdu_type", "assigned_ac_id",
+                  "sig_level_db", "noise_level_db", "snr_db", "freq_skew_hz", "flight", "reg",
+                  "acars_label", "pos_lat", "pos_lon", "pos_time", "pos_age_s", "pos_source",
+                  "rx_time_ms" } },
+    { "hfdl_gs", { "gs_id", "gs_name", "freq_khz", "heard_via", "bit_rate", "slot",
+                     "sig_level_db", "noise_level_db", "snr_db", "freq_skew_hz", "utc_sync",
+                     "active_freqs_khz", "systable_version", "gs_lat", "gs_lon", "rx_time_ms" } },
+    { "adsl", { "protocol", "address", "address_type", "icao", "freq_khz", "level_dbfs", "snr_db",
+                  "freq_err_khz", "amt", "relayed", "protocol_version", "band", "time_qs",
+                  "flight_state", "aircraft_category", "emergency", "lat", "lon", "gs_ms",
+                  "alt_wgs84_m", "vert_rate_ms", "track_deg", "sil", "sda", "nic", "nac_p", "gva",
+                  "nac_v" } },
+    { "ogn", { "protocol", "address", "address_type", "icao", "freq_khz", "level_dbfs", "snr_db",
+                 "freq_err_khz", "relay_count", "emergency", "stealth", "fec_corrected", "lat",
+                 "lon", "fix_quality", "fix_3d", "dop", "gs_ms", "track_deg", "aircraft_type",
+                 "aircraft_type_name", "time_s", "alt_msl_m", "alt_std_m", "climb_ms",
+                 "turn_dps" } },
+    { "flarm", { "protocol", "address", "address_type", "icao", "freq_khz", "level_dbfs",
+                   "snr_db", "freq_err_khz", "stealth" } },
+    { "satcom", { "link", "kind", "direction", "address", "icao", "ges", "registration", "label",
+                    "block_id", "mode", "has_text", "freq_khz", "bps", "snr_db", "ebno_db",
+                    "flight", "more", "level_db" } },
+    { "iridium_sat", { "sat_id", "beam_id", "source", "frames", "freq_khz", "level_db", "lat",
+                         "lon", "alt_km" } },
+    { "iridium_activity", { "interval_s", "center_khz", "span_khz", "bursts_dl", "bursts_ul",
+                              "bursts_other", "ul_level_db_max", "ul_level_db_mean",
+                              "dl_level_db_max", "ira", "ibc", "acars", "satellites" } },
+};
+
+/* One record of any type as the extension takes it: its status, dropped fields, MAC (when it
+ * makes an aircraft or a station of the phy) and what it kept */
+struct link_result {
+    status s = status::rejected_json;
+    unsigned int dropped = 0;
+    std::string mac;
+    bool pos = false, reg = false, icao = false;
+    uint32_t freq_khz = 0;
+    nlohmann::json kept;
+};
+
+static std::string mac_of(const datalink_record& r) {
+    return mac_text(r.icao ? icao_mac_reference(r.address) : ns_mac(r.ns, r.address, r.sub));
+}
+
+static link_result parse_link(const std::string& type, const std::string& text) {
+    link_result out;
+    nlohmann::json j;
+    out.s = parse_json_object(text, j);
+    if (out.s != status::ok)
+        return out;
+    if (type == "vdl2" || type == "acars" || type == "hfdl" || type == "satcom") {
+        datalink_record r;
+        out.s = type == "vdl2" ? vdl2_parse(j, r) : type == "acars" ? acars_parse(j, r) :
+            type == "hfdl" ? hfdl_parse(j, r) : satcom_parse(j, r);
+        out.dropped = r.dropped;
+        if (out.s == status::ok) {
+            out.mac = mac_of(r);
+            out.pos = r.pos.has_value();
+            out.reg = !r.registration.empty();
+            out.icao = r.icao;
+            out.freq_khz = r.freq_khz;
+            out.kept = r.kept;
+        }
+    } else if (type == "hfdl_gs") {
+        hfdl_gs_record r;
+        out.s = hfdl_gs_parse(j, r);
+        out.dropped = r.dropped;
+        if (out.s == status::ok) {
+            out.mac = mac_text(ns_mac(ns_hfdl_gs, (uint32_t) r.gs_id, 0));
+            out.pos = r.location.has_value();
+            out.freq_khz = r.freq_khz;
+            out.kept = r.kept;
+        }
+    } else if (type == "adsl" || type == "ogn" || type == "flarm") {
+        flarm_record r;
+        out.s = flarm_parse(j, type, r);
+        if (out.s == status::ok) {
+            out.mac = mac_text(r.icao ? icao_mac_reference(r.address) :
+                    ns_mac(r.ns, r.address, r.sub));
+            out.pos = r.has_position;
+            out.icao = r.icao;
+            out.freq_khz = r.freq_khz;
+            out.kept = r.kept;
+        }
+    } else if (type == "iridium_sat") {
+        iridium_sat_record r;
+        out.s = iridium_sat_parse(j, r);
+        if (out.s == status::ok) {
+            out.mac = mac_text(ns_mac(ns_iridium_sat, (uint32_t) r.sat_id, 0));
+            out.pos = r.has_position;
+            out.freq_khz = r.freq_khz;
+            out.kept = j;
+        }
+    } else if (type == "iridium_activity") {
+        iridium_activity_record r;
+        out.s = iridium_activity_parse(j, r);
+        if (out.s == status::ok)
+            out.kept = j;
+    }
+    return out;
+}
+
+/* Only the contract's names kept, at the top level */
+static bool kept_only_contract(const std::string& type, const nlohmann::json& kept) {
+    auto c = contract_fields.find(type);
+    if (c == contract_fields.end() || !kept.is_object())
+        return false;
+    for (auto& e : kept.items())
+        if (!c->second.count(e.key()))
+            return false;
+    return true;
+}
+
+static void test_link_vectors() {
+    struct { const char *reg; uint32_t h; const char *mac; } regs[] = {
+        { "TEST01", 0x808476, "02:31:80:84:76:A0" }, { "TEST05", 0x807e26, "02:31:80:7E:26:A0" },
+        { "N0TEST", 0x682b4a, "02:31:68:2B:4A:A0" }, { "TEST02", 0x8082ec, "02:31:80:82:EC:A0" },
+        { "GTEST", 0x9609f2, "02:31:96:09:F2:A0" },
+    };
+    check(fnv1a32("TEST01") == 0x2c80845a, "FNV-1a 32 of TEST01 is 2c80845a");
+    check(fnv1a32("TEST05") == 0x28807e0e, "FNV-1a 32 of TEST05 is 28807e0e");
+    for (const auto& r : regs) {
+        uint32_t h = registration_hash24(registration_key(r.reg));
+        check(h == r.h && mac_text(ns_mac(ns_registration, h, 0)) == r.mac,
+                "registration %s: %06x %s, want %s", r.reg, h,
+                mac_text(ns_mac(ns_registration, h, 0)).c_str(), r.mac);
+    }
+    check(registration_key("G-TEST") == "GTEST" &&
+            registration_hash24(registration_key("G-TEST")) == 0x9609f2,
+            "G-TEST and GTEST: one key, one device");
+    check(registration_valid("TEST01") && registration_valid("G-TEST") &&
+            !registration_valid("-TEST") && !registration_valid("TEST0123") &&
+            !registration_valid("") && !registration_valid("te st") &&
+            !registration_valid(".TEST01") && !registration_valid("<b>X"),
+            "registration charset and length");
+
+    struct { const char *n; uint32_t icao; } nn[] = {
+        { "N1", 0xa00001 }, { "N1A", 0xa00002 }, { "N124FC", 0xa0630e },
+        { "N5130E", 0xa66ef1 }, { "N99999", 0xadf7c7 }, { "N9ZZ", 0xac6cd1 },
+    };
+    for (const auto& e : nn) {
+        auto v = n_number_icao(e.n);
+        check(v && *v == e.icao, "N-number %s: %06x, want %06x", e.n, v ? *v : 0, e.icao);
+    }
+    for (const char *bad : { "N", "N0", "N0TEST", "NI1", "N1I", "N1O", "N123ABC", "N1234AB",
+                "G-TEST", "TEST01", "N123456", "N1A1" })
+        check(!n_number_icao(bad), "%s is no N-number", bad);
+
+    // The pairing check (the FAA's privacy ICAO address programme)
+    check(registration_pair_plausible("N5130E", 0xa66ef1, ""), "an N-number and its own address");
+    check(!registration_pair_plausible("N5130E", 0xa00002, ""),
+            "an N-number with another address: not a pair");
+    check(!registration_pair_plausible("TEST01", 0xa66ef1, ""),
+            "a US address with a registration that is no N-number: not a pair");
+    check(!registration_pair_plausible("N1A", 0xf00001, ""),
+            "an N-number with a non-US address: not a pair");
+    check(registration_pair_plausible("TEST01", 0xf00001, ""),
+            "a non-US address the database does not know: a pair");
+    check(registration_pair_plausible("TEST01", 0xf00001, "TEST01") &&
+            registration_pair_plausible("GTEST", 0x400001, "G-TEST"),
+            "the database's own registration: a pair");
+    check(!registration_pair_plausible("TEST02", 0xf00001, "TEST01"),
+            "another registration than the database's: not a pair");
+    check(registration_pair_plausible("N5130E", 0xa66ef1, "5130E"),
+            "the database's US registration, without its N: a pair");
+
+    // Kismet's own Adler-32, for the Iridium activity devices
+    struct { const char *uuid; uint32_t a; const char *mac; } ad[] = {
+        { "00000000-0000-0000-0000-000000000001", 0x7BEB06B5, "02:52:EB:06:B5:A0" },
+        { "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", 0xA5AE091C, "02:52:AE:09:1C:A0" },
+        { "5FE308BD-0000-0000-0000-00C0CA0000A1", 0x8A15075E, "02:52:15:07:5E:A0" },
+    };
+    for (const auto& e : ad) {
+        uint32_t a = kismet_adler32_reference(e.uuid);
+        check(a == e.a && mac_text(ns_mac(ns_iridium_activity, a & 0xFFFFFF, 0)) == e.mac,
+                "activity of %s: %08x %s", e.uuid, a,
+                mac_text(ns_mac(ns_iridium_activity, a & 0xFFFFFF, 0)).c_str());
+    }
+    check(mac_text(ns_mac(ns_hfdl_gs, 15, 0)) == "02:51:00:00:0F:A0", "HFDL GS 15");
+    check(mac_text(ns_mac(ns_iridium_sat, 15, 0)) == "02:53:00:00:0F:A0",
+            "Iridium satellite 15: a MAC of its own, not HFDL GS 15's");
+
+    // A packet not taken (in error, filtered, a duplicate): its block is only why
+    check(untaken_block(false, false) == "{\"refused\":\"duplicate\"}", "a duplicate's block");
+    check(untaken_block(true, false) == "{\"refused\":\"error\"}", "an errored packet's block");
+    check(untaken_block(false, true) == "{\"refused\":\"filtered\"}", "a filtered packet's block");
+    check(mac_text(ns_mac(ns_datalink, 0x66c29a, ns_datalink_hfdl_sub)) == "02:41:66:C2:9A:A1",
+            "an HFDL link id: sub-namespace 1 of ns_datalink");
+
+    // Times
+    check(detail::iso_utc("2026-12-13T10:20:00Z") == std::optional<int64_t>(1797157200),
+            "2026-12-13T10:20:00Z");
+    check(!detail::iso_utc("2026-02-29T00:00:00Z") && detail::iso_utc("2028-02-29T00:00:00Z") &&
+            !detail::iso_utc("2026-12-13T24:00:00Z") && !detail::iso_utc("2026-12-13 10:20:00Z") &&
+            !detail::iso_utc("2026-13-01T00:00:00Z"), "times that are not");
+    // 1797242433497 is 2026-12-14T10:00:33.497Z
+    check(adsc_time_ms(0, 1797242433497) == 1797242400000, "ADS-C 0 s past the hour -> 10:00:00");
+    check(adsc_time_ms(1800, 1797242433497) == 1797240600000,
+            "ADS-C 1800 s: 09:30, the hour before (10:30 is after reception + 60 s)");
+    check(adsc_time_ms(60, 1797242433497) == 1797242460000,
+            "ADS-C 60 s: 10:01:00, within reception + 60 s");
+    check(adsc_time_ms(3599.875, 1797242400000) == 1797242399875,
+            "ADS-C 3599.875 s at 10:00:00.000: 09:59:59.875");
+    group("the other links: registration hash, N-numbers, pairing, Adler-32, MACs, times");
+}
+
+/* A record file of the other links with its "# expect" lines:
+ *     # expect STATUS [dropped=N] [mac=...] [FLAG ...]: why     (airband)
+ *     # expect STATUS [dropped=N] [FLAG ...] -- why              (hfdl, aero, iridium, flarm)
+ * STATUS reject: any refusal; ignore: a type the extension does not take */
+static void test_link_file(const std::string& dir, const std::string& name, size_t want_records,
+        bool hostile) {
+    auto recs = read_jsonl(dir + "/" + name);
+    std::map<std::string, int> counts;
+    check(recs.size() == want_records, "%s: %zu records, want %zu", name.c_str(), recs.size(),
+            want_records);
+    for (const auto& fr : recs) {
+        std::string want = "ok";
+        unsigned int want_dropped = 0;
+        std::string want_mac;
+        std::set<std::string> flags;
+        if (hostile) {
+            check(!fr.expect.empty(), "%s:%d has an expect line", name.c_str(), fr.line);
+            std::istringstream ss(fr.expect);
+            ss >> want;
+            bool done = !want.empty() && want.back() == ':';
+            if (done)
+                want.pop_back();
+            std::string tok;
+            while (!done && ss >> tok) {
+                if (tok == "--")
+                    break;
+                done = tok.back() == ':';
+                if (done)
+                    tok.pop_back();
+                if (tok.rfind("dropped=", 0) == 0)
+                    want_dropped = (unsigned int) atoi(tok.c_str() + 8);
+                else if (tok.rfind("mac=", 0) == 0)
+                    want_mac = tok.substr(4);
+                else
+                    flags.insert(tok);
+            }
+        }
+
+        if (!link_types.count(fr.type)) {
+            check(want == "ignore", "%s:%d: type %s is not taken, want %s", name.c_str(), fr.line,
+                    fr.type.c_str(), want.c_str());
+            counts["ignore"]++;
+            continue;
+        }
+        auto r = parse_link(fr.type, fr.text);
+        counts[status_name(r.s)]++;
+        if (want == "reject")
+            check(r.s != status::ok, "%s:%d (%s %s): refused (%s)", name.c_str(), fr.line,
+                    fr.type.c_str(), fr.tag.c_str(), status_name(r.s));
+        else
+            check(want == status_name(r.s), "%s:%d (%s %s): %s, want %s", name.c_str(), fr.line,
+                    fr.type.c_str(), fr.tag.c_str(), status_name(r.s), want.c_str());
+        if (r.s != status::ok)
+            continue;
+        check(r.dropped == want_dropped, "%s:%d: %u dropped, want %u", name.c_str(), fr.line,
+                r.dropped, want_dropped);
+        check(kept_only_contract(fr.type, r.kept), "%s:%d: keeps only the contract's fields (%s)",
+                name.c_str(), fr.line, r.kept.dump().c_str());
+        if (!want_mac.empty()) {
+            std::string m;
+            unsigned int v = 0;
+            char buf[16] = "";
+            if (sscanf(want_mac.c_str(), "icao(%x)", &v) == 1)
+                m = mac_text(icao_mac_reference(v));
+            else if (sscanf(want_mac.c_str(), "ns(0x41,%x)", &v) == 1)
+                m = mac_text(ns_mac(ns_datalink, v, 0));
+            else if (sscanf(want_mac.c_str(), "reg(%15[A-Z0-9-])", buf) == 1)
+                m = mac_text(ns_mac(ns_registration, registration_hash24(registration_key(buf)),
+                            0));
+            check(!m.empty() && r.mac == m, "%s:%d: MAC %s, want %s (%s)", name.c_str(), fr.line,
+                    r.mac.c_str(), m.c_str(), want_mac.c_str());
+        }
+        if (flags.count("nopos"))
+            check(!r.pos, "%s:%d: no position", name.c_str(), fr.line);
+        if (flags.count("noreg"))
+            check(!r.reg, "%s:%d: no registration", name.c_str(), fr.line);
+        if (flags.count("noicaodb"))
+            check(!r.icao, "%s:%d: not an ICAO address", name.c_str(), fr.line);
+        if (flags.count("freqs=none"))
+            check(r.freq_khz == 0, "%s:%d: no frequency", name.c_str(), fr.line);
+        if (flags.count("notext")) {
+            std::string d = r.kept.dump();
+            check(d.find("TEXT") == std::string::npos && d.find("text") == std::string::npos &&
+                    d.find("cpdlc") == std::string::npos && d.find("msgno") == std::string::npos,
+                    "%s:%d: nothing of the unknown fields kept", name.c_str(), fr.line);
+        }
+    }
+    std::string summary;
+    for (const auto& c : counts)
+        summary += " " + c.first + "=" + std::to_string(c.second);
+    printf("     %s:%s\n", name.c_str(), summary.c_str());
+    group(("every record of tests/sdr/" + name + (hostile ? ", as its expect line says" :
+                    ", taken whole")).c_str());
+}
+
+static void test_link_details(const std::string& dir) {
+    // Keys and positions of the examples, record by record
+    std::map<std::string, link_result> by_tag;
+    for (const char *f : { "airband.jsonl", "hfdl.jsonl", "flarm.jsonl", "aero.jsonl",
+                "iridium.jsonl" })
+        for (const auto& fr : read_jsonl(dir + "/" + f))
+            if (link_types.count(fr.type))
+                by_tag[std::string(f) + ":" + fr.tag] = parse_link(fr.type, fr.text);
+
+    auto ex = [&](const char *file, const char *tag) -> const link_result& {
+        static link_result none;
+        auto i = by_tag.find(std::string(file) + ":" + tag);
+        check(i != by_tag.end(), "%s %s is there", file, tag);
+        return i == by_tag.end() ? none : i->second;
+    };
+
+    // FLARM band: every address type to its own device
+    for (const auto& e : by_tag) {
+        if (e.first.rfind("flarm.jsonl:", 0) != 0)
+            continue;
+        const auto& k = e.second.kept;
+        std::string at = k.value("address_type", ""), proto = k.value("protocol", "");
+        uint32_t a = (uint32_t) std::stoul(k.value("address", "0"), nullptr, 16);
+        std::string want;
+        if (at == "icao")
+            want = mac_text(icao_mac_reference(a));
+        else if (at == "flarm")
+            want = mac_text(ns_mac(ns_flarm, a, 0));
+        else if (at == "ogn")
+            want = mac_text(ns_mac(ns_ogn, a, 0));
+        else if (proto == "flarm")
+            want = mac_text(ns_mac(ns_flarm, a, at == "random" ? 1 : 3));
+        else if (proto == "ogn")
+            want = mac_text(ns_mac(ns_ogn, a, 1));
+        else
+            want = mac_text(ns_mac(ns_adsl, a, adsl_sub(k.value("amt", 0))));
+        check(e.second.mac == want, "%s (%s %s): MAC %s, want %s", e.first.c_str(), proto.c_str(),
+                at.c_str(), e.second.mac.c_str(), want.c_str());
+        if (proto == "flarm")
+            check(!e.second.pos, "%s: a FLARM record never has a position", e.first.c_str());
+        if (k.value("stealth", false))
+            check(!e.second.pos, "%s: a stealth sender has no position", e.first.c_str());
+    }
+    check(ex("flarm.jsonl", "ex01").pos, "the ADS-L example has a direct position");
+
+    // VDL2 and ACARS
+    const auto& x1 = ex("airband.jsonl", "ex01");
+    check(x1.s == status::ok && x1.mac == mac_text(icao_mac_reference(0xf00001)) && x1.pos,
+            "ex01: f00001 on its ICAO device, with an XID position (datalink)");
+    group("the other links' examples: keys and positions");
+}
+
+static void test_reg_map_and_copies() {
+    registration_map m(3, 100);
+    check(m.learn("TEST01", 0xf00001, 1000) == registration_map::learned::added &&
+            m.find("TEST01", 1000) == std::optional<uint32_t>(0xf00001), "learned and found");
+    check(m.learn("TEST01", 0xf00001, 1050) == registration_map::learned::refreshed,
+            "the same pair again: refreshed");
+    check(m.find("TEST01", 1149) && !m.find("TEST01", 1151),
+            "forgotten expiry_s after it was last confirmed");
+    m.learn("TEST01", 0xf00001, 2000);
+    check(m.learn("TEST01", 0xf00002, 2001) == registration_map::learned::changed &&
+            m.find("TEST01", 2001) == std::optional<uint32_t>(0xf00002),
+            "a registration with another address: the newer");
+    m.learn("TEST02", 0xf00003, 2002);
+    m.learn("TEST03", 0xf00004, 2003);
+    m.learn("TEST04", 0xf00005, 2004);
+    check(m.size() == 3 && !m.find("TEST01", 2004) && m.find("TEST04", 2004),
+            "at most cap pairs: the least recently confirmed goes");
+    registration_map off(0, 100);
+    check(off.learn("TEST01", 0xf00001, 1) == registration_map::learned::off &&
+            !off.find("TEST01", 1), "cap 0: no map");
+
+    copy_filter c;
+    check(c.check("k", 1000, -10, 131550).v == copy_filter::verdict::first, "a first record");
+    check(c.check("k", 1500, -40, 131525).v == copy_filter::verdict::copy,
+            "a weaker one within 1 s: a copy");
+    auto st = c.check("k", 1600, -5, 131725);
+    check(st.v == copy_filter::verdict::stronger && st.earlier_freq_khz == 131550,
+            "a stronger one: the earlier was the copy, its frequency taken back");
+    check(c.check("k", 1600, -5, 131550).v == copy_filter::verdict::copy,
+            "an equal level: a copy");
+    check(c.check("k", 2700, -50, 131550).v == copy_filter::verdict::first,
+            "over 1 s later: a record of its own");
+    check(c.check("other", 2700, -50, 131550).v == copy_filter::verdict::first,
+            "another key: a record of its own");
+    for (int i = 0; i < 5000; i++)
+        c.check("key" + std::to_string(i), 10000 + i, -10, 131550);
+    check(c.size() <= copy_filter::max_keys, "at most max_keys keys (%zu)", c.size());
+    group("the registration -> ICAO map and the copy filter");
+}
+
+/* The registration index (the ICAO database by registration) and the pairing check with it; hex
+ * that is not lowercase; an HFDL ground station's bad frequency list */
+static void test_reg_index_and_strictness(const std::string& dir) {
+    registration_index idx;
+    check(!idx.add_line("# a comment") && !idx.add_line("") && !idx.add_line("zzzzzz\tTEST0A\t") &&
+            !idx.add_line("a66ef1\t5130E\t\"x\"\t\"y\"\t\"z\"\t4\n") &&
+            !idx.add_line("f0a003\t\t\"x\"\t\"y\"\t\"z\"\t4\n") &&
+            !idx.add_line("f0a004\tTE<ST\t\"x\"\t\"y\"\t\"z\"\t4\n") &&
+            !idx.add_line("f0a005\tTEST01234\t\"x\"\t\"y\"\t\"z\"\t4\n") &&
+            !idx.add_line("1000000\tTEST0B\t\"x\"\t\"y\"\t\"z\"\t4\n"),
+            "database lines that add nothing: comments, a US address, no or no usable "
+            "registration, an address over 24 bits");
+    check(idx.add_line("f0a001\tTE-ST0A\t\"x\"\t\"y\"\t\"z\"\t4\n") &&
+            idx.add_line("f0a002\t\"test0c\"  \t\"x\"\t\"y\"\t\"z\"\t4\r\n") &&
+            idx.add_line("f0a006\tTEST0D\t\"x\"\t\"y\"\t\"z\"\t4\n") &&
+            idx.add_line("f0a007\tTEST0D\t\"x\"\t\"y\"\t\"z\"\t4\n") &&
+            idx.add_line("f0a007\tTEST0D\t\"x\"\t\"y\"\t\"z\"\t4\n"),
+            "database lines taken: '-', quotes, spaces and lower case as the records' keys have "
+            "them");
+    idx.finish();
+    check(idx.size() == 4, "each pair once (%zu)", idx.size());
+    using L = registration_index::listed;
+    check(idx.find("TEST0A", 0xf0a001) == L::here && idx.find("TEST0C", 0xf0a002) == L::here &&
+            idx.find("TEST0A", 0xf0a002) == L::elsewhere && idx.find("TEST0E", 0xf0a001) == L::no,
+            "listed here, elsewhere, not at all");
+    check(idx.find("TEST0D", 0xf0a006) == L::here && idx.find("TEST0D", 0xf0a007) == L::here &&
+            idx.find("TEST0D", 0xf0a008) == L::elsewhere,
+            "a registration the database lists under two addresses: either is its own");
+    check(!registration_pair_plausible("TEST0A", 0xf0a002, "", &idx),
+            "a registration the database lists under another address, with an address it has no "
+            "registration for: not a pair");
+    check(registration_pair_plausible("TEST0A", 0xf0a002, ""),
+            "the same without the index: a pair (the check before the index)");
+    check(registration_pair_plausible("TEST0A", 0xf0a001, "TEST0A", &idx) &&
+            registration_pair_plausible("TEST0E", 0xf0a009, "", &idx),
+            "its own address, and a registration the database does not list: a pair");
+    check(!registration_pair_plausible("N5130E", 0xa00002, "", &idx) &&
+            registration_pair_plausible("N5130E", 0xa66ef1, "5130E", &idx),
+            "US registrations: by the N-number, as before");
+    registration_index empty;
+    empty.finish();
+    check(empty.size() == 0 && empty.find("TEST0A", 1) == L::no &&
+            registration_pair_plausible("TEST0A", 0xf0a002, "", &empty),
+            "no database: no index, the pairing check as before");
+    group("the registration index and the pairing check with it");
+
+    // The map in the order pairs were confirmed: one confirmed again goes last
+    registration_map m(3, 100);
+    m.learn("TEST01", 0xf00001, 1000);
+    m.learn("TEST02", 0xf00002, 1001);
+    m.learn("TEST03", 0xf00003, 1002);
+    m.learn("TEST01", 0xf00001, 1003);
+    m.learn("TEST04", 0xf00004, 1004);
+    check(m.size() == 3 && m.find("TEST01", 1004) && !m.find("TEST02", 1004) &&
+            m.find("TEST03", 1004) && m.find("TEST04", 1004),
+            "full: the least recently confirmed goes, not the first learned");
+    m.learn("TEST05", 0xf00005, 1104);
+    check(m.size() == 2 && !m.find("TEST03", 1104) && m.find("TEST04", 1104) &&
+            m.find("TEST05", 1104), "the expired go before a new pair");
+    registration_map big(100000, 0);
+    for (int i = 0; i < 200000; i++)
+        big.learn("R" + std::to_string(i), (uint32_t) i, i);
+    check(big.size() == 100000 && big.find("R199999", 200000) && !big.find("R99999", 200000) &&
+            big.find("R100000", 200000), "a large map: the oldest go, one each (no expiry)");
+    group("the registration map's order");
+
+    // Hex the contracts have in lower case only
+    auto rec = [&](const char *file, const char *type, size_t nth) {
+        size_t n = 0;
+        for (const auto& fr : read_jsonl(dir + "/" + file))
+            if (fr.type == type && n++ == nth)
+                return nlohmann::json::parse(fr.text);
+        return nlohmann::json();
+    };
+    auto v = rec("airband.jsonl", "vdl2", 0);
+    check(parse_link("vdl2", v.dump()).s == status::ok, "vdl2 example as it is");
+    v["address"] = "F00001";
+    check(parse_link("vdl2", v.dump()).s == status::rejected_address,
+            "vdl2: an upper-case address is refused");
+    v["address"] = "f00001";
+    v["gs_address"] = "1F0001";
+    auto vr = parse_link("vdl2", v.dump());
+    check(vr.s == status::ok && vr.dropped == 1 && !vr.kept.contains("gs_address"),
+            "vdl2: an upper-case gs_address is dropped");
+    nlohmann::json h;
+    for (const auto& fr : read_jsonl(dir + "/hfdl.jsonl"))
+        if (fr.type == "hfdl" && fr.text.find("\"icao\"") != std::string::npos) {
+            h = nlohmann::json::parse(fr.text);
+            break;
+        }
+    check(parse_link("hfdl", h.dump()).s == status::ok, "hfdl example with icao as it is");
+    auto hu = h;
+    std::string ic = hu["icao"].get<std::string>();
+    for (auto& c : ic)
+        c = (char) toupper((unsigned char) c);
+    hu["icao"] = ic;
+    check(ic != h["icao"].get<std::string>() && parse_link("hfdl", hu.dump()).s ==
+            status::rejected_address, "hfdl: an upper-case icao is refused");
+    hu = h;
+    std::string li = hu["link_id"].get<std::string>();
+    for (auto& c : li)
+        c = (char) toupper((unsigned char) c);
+    hu["link_id"] = li;
+    check(li != h["link_id"].get<std::string>() &&
+            parse_link("hfdl", hu.dump()).s == status::rejected_address,
+            "hfdl: an upper-case link_id is refused");
+
+    // An HFDL ground station's active frequencies: one bad element drops the list, once
+    auto g = rec("hfdl.jsonl", "hfdl_gs", 0);
+    check(parse_link("hfdl_gs", g.dump()).s == status::ok && g.contains("active_freqs_khz"),
+            "hfdl_gs example as it is");
+    for (auto bad : { nlohmann::json("8885"), nlohmann::json(1999), nlohmann::json(nullptr),
+                nlohmann::json(8885.5) }) {
+        auto gb = g;
+        gb["active_freqs_khz"] = nlohmann::json::array({ 8885, bad, 10081 });
+        auto r = parse_link("hfdl_gs", gb.dump());
+        check(r.s == status::ok && r.dropped == 1 && !r.kept.contains("active_freqs_khz"),
+                "hfdl_gs: active_freqs_khz with %s in it is dropped whole", bad.dump().c_str());
+    }
+    group("lower-case hex; an HFDL ground station's frequency list");
+}
+
+/* Every example changed at random: no exception escapes, and a record taken keeps only its
+ * contract's fields */
+static void test_link_mutations(const std::string& dir) {
+    std::vector<file_record> all;
+    for (const char *f : { "airband.jsonl", "hfdl.jsonl", "flarm.jsonl", "aero.jsonl",
+                "iridium.jsonl" })
+        for (const auto& fr : read_jsonl(dir + "/" + f))
+            if (link_types.count(fr.type))
+                all.push_back(fr);
+    int taken = 0, refused = 0, bad = 0;
+    const nlohmann::json values[] = { nullptr, true, false, 0, -1, 255, 1e300, -1e300, 0.5, "",
+        "x", "TEST01", "f00001", "000000", "ffffff", nlohmann::json::array(),
+        nlohmann::json::object(), "A\"<b>", 136725, 1545124, 1625865, 8885, 868200 };
+    for (int round = 0; round < 40; round++) {
+        for (const auto& fr : all) {
+            nlohmann::json j = nlohmann::json::parse(fr.text);
+            std::vector<std::string> keys;
+            for (auto& e : j.items())
+                keys.push_back(e.key());
+            uint64_t k = rnd();
+            int what = (int) (k % 4);
+            const std::string& key = keys[(k >> 8) % keys.size()];
+            if (what == 0)
+                j.erase(key);
+            else if (what == 1)
+                j[key] = values[(k >> 20) % (sizeof(values) / sizeof(values[0]))];
+            else if (what == 2)
+                j["msg_text"] = "TEST TEXT MUST NOT BE KEPT";
+            std::string text = j.dump();
+            if (what == 3)
+                text = text.substr(0, (k >> 20) % (text.size() + 1));
+            link_result r;
+            try {
+                r = parse_link(fr.type, text);
+            } catch (const std::exception& e) {
+                check(false, "an exception escaped: %s", e.what());
+                continue;
+            }
+            if (r.s == status::ok) {
+                taken++;
+                if (!kept_only_contract(fr.type, r.kept)) {
+                    bad++;
+                    check(false, "%s: a mutation kept %s", fr.type.c_str(), r.kept.dump().c_str());
+                }
+            } else {
+                refused++;
+            }
+        }
+    }
+    printf("     %d taken, %d refused\n", taken, refused);
+    check(bad == 0 && taken > 0 && refused > 0, "mutations: %d kept a field of no contract", bad);
+    group("the other links' examples changed at random: nothing of no contract kept");
+}
+
 int main(int argc, char **argv) {
     std::string dir;
 
@@ -955,8 +1604,24 @@ int main(int argc, char **argv) {
     test_ranges();
     test_identity();
     test_hostile(dir);
+    test_kept(dir);
     test_mutations();
     test_1090();
+    test_link_vectors();
+    test_link_file(dir, "airband.jsonl", 19, false);
+    test_link_file(dir, "airband_hostile.jsonl", 28, true);
+    test_link_file(dir, "hfdl.jsonl", 11, false);
+    test_link_file(dir, "hfdl_hostile.jsonl", 26, true);
+    test_link_file(dir, "flarm.jsonl", 23, false);
+    test_link_file(dir, "flarm_hostile.jsonl", 30, true);
+    test_link_file(dir, "aero.jsonl", 14, false);
+    test_link_file(dir, "aero_hostile.jsonl", 30, true);
+    test_link_file(dir, "iridium.jsonl", 13, false);
+    test_link_file(dir, "iridium_hostile.jsonl", 21, true);
+    test_link_details(dir);
+    test_reg_map_and_copies();
+    test_reg_index_and_strictness(dir);
+    test_link_mutations(dir);
 
     printf("%d checks\n", passes + failures);
     if (failures) {

@@ -308,21 +308,20 @@ static void test_ranges() {
                 e.in_hi, e.out_lo, e.out_hi, e.wrong);
     }
 
-    // alt_m: any finite number (radiosonde.md, 2026-11-24: no range kept); not a number dropped
+    // alt_m: -1000 m to 60 000 m; outside it, or not a number, dropped (the altitude unknown)
     {
         auto alt = [&](const char *v) {
             return parse_s(std::string(R"({"serial":"S1","type":"RS41","alt_m":)") + v + "}", r) == status::ok;
         };
         bool in = true;
-        for (const char *v : { "-1000.001", "60000.001", "-1e6", "1e6", "0" })
+        for (const char *v : { "-1000", "60000", "-999.9", "59999.9", "0", "6e4", "-1e3" })
             in = in && alt(v) && (r.have & have_alt) && r.dropped == 0;
         bool out = alt("\"1\"") && !(r.have & have_alt) && r.dropped == 1 &&
             alt("true") && !(r.have & have_alt) && r.dropped == 1;
-        for (const char *v : { "1e7", "-1e7" })
-            in = in && alt(v) && (r.have & have_alt) && r.dropped == 0;
-        for (const char *v : { "1.0000001e7", "-1.0000001e7", "1e300", "-1e300" })
+        for (const char *v : { "-1000.1", "60000.1", "-1000.001", "60000.001", "1e6", "-1e6", "1e7",
+                               "-1e7", "1e300", "-1e300" })
             out = out && alt(v) && !(r.have & have_alt) && r.dropped == 1;
-        check(in && out, "alt_m: -1e7..1e7 taken (-1000.001, 60000.001, -1e6, 1e6, 0, +/-1e7), past it, a string or bool dropped");
+        check(in && out, "alt_m: -1000..60000 taken (both ends), -1000.1, 60000.1 and past, a string or bool dropped");
     }
 
     // the position: lat and lon together, in range, not 0, 0

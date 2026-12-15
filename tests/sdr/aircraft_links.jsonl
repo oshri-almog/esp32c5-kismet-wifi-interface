@@ -1,0 +1,22 @@
+# Records across the aircraft links, for tests/sdr_e2e.sh's links groups (tools/sdr_replay.py --source
+# rtladsb): what one link's records do to another's devices. Made by hand from the contracts' formats;
+# TEST identities only (ICAO addresses f00001 and f00005, registrations TEST01, TEST05, TEST07-TEST09,
+# flight TST001; a66ef1 is the existing fixtures' N5130E), positions within 1 degree of 0N 0E.
+# df17: a 1090 MHz DF17 identification of f00001, call sign TST001 (CRC computed)
+{"type": "adsb", "tag": "df17", "json": {"adsb": "*8DF0000120513530C318209039F5;"}}
+# vdl2f5: a VDL2 frame pairing f00005 with TEST05, after ACARS records of TEST05 made a registration device
+{"type": "vdl2", "tag": "vdl2f5", "json": {"address": "f00005", "icao": true, "direction": "air_to_ground", "airborne": true, "gs_address": "1f0001", "freq_khz": 136975, "rx_time_ms": 1797242500000, "sig_level_db": -10.0, "noise_level_db": -40.0, "freq_skew_ppm": 0.1, "frame_type": "I", "registration": "TEST05", "flight": "TST005", "label": "H1", "block_id": "3", "mode": "2", "ack": "NAK"}}
+# acars5b: a VHF ACARS block of TEST05 after the pair: on f00005's device
+{"type": "acars", "tag": "acars5b", "json": {"registration": "TEST05", "direction": "downlink", "flight": "TST005", "label": "H1", "block_id": "4", "mode": "2", "ack": "NAK", "freq_khz": 131550, "rx_time_ms": 1797243900000, "level_db": -6.0, "noise_db": -70.0, "errors": 0}}
+# acars1: a VHF ACARS block of TEST01: on f00001's device, by the pair VDL2 taught
+{"type": "acars", "tag": "acars1", "json": {"registration": "TEST01", "direction": "downlink", "flight": "TST001", "label": "H1", "block_id": "5", "mode": "2", "ack": "NAK", "freq_khz": 131725, "rx_time_ms": 1797243901000, "level_db": -6.0, "noise_db": -70.0, "errors": 0}}
+# copy7a, copy7b: a strong block of TEST07 on 131550 kHz and its copy 30 dB down on 131525 kHz 0.2 s later
+{"type": "acars", "tag": "copy7a", "json": {"registration": "TEST07", "direction": "downlink", "label": "H1", "block_id": "1", "mode": "2", "ack": "NAK", "freq_khz": 131550, "rx_time_ms": 1797243910000, "level_db": -5.0, "noise_db": -70.0}}
+{"type": "acars", "tag": "copy7b", "json": {"registration": "TEST07", "direction": "downlink", "label": "H1", "block_id": "1", "mode": "2", "ack": "NAK", "freq_khz": 131525, "rx_time_ms": 1797243910200, "level_db": -35.0, "noise_db": -70.0}}
+# copy8a, copy8b: the copy first (131525 kHz, weak), then the block itself (131550 kHz), received 0.1 s before it
+{"type": "acars", "tag": "copy8a", "json": {"registration": "TEST08", "direction": "downlink", "label": "H1", "block_id": "2", "mode": "2", "ack": "NAK", "freq_khz": 131525, "rx_time_ms": 1797243920100, "level_db": -36.0, "noise_db": -70.0}}
+{"type": "acars", "tag": "copy8b", "json": {"registration": "TEST08", "direction": "downlink", "label": "H1", "block_id": "2", "mode": "2", "ack": "NAK", "freq_khz": 131550, "rx_time_ms": 1797243920000, "level_db": -6.0, "noise_db": -70.0}}
+# pia: a VDL2 frame pairing a66ef1, a US address (N5130E's), with TEST09: not its registration, so the pair
+# is neither shown nor learned (the FAA's privacy ICAO address programme); then an ACARS block of TEST09
+{"type": "vdl2", "tag": "pia", "json": {"address": "a66ef1", "icao": true, "direction": "air_to_ground", "airborne": true, "freq_khz": 136725, "rx_time_ms": 1797242600000, "sig_level_db": -10.0, "noise_level_db": -40.0, "freq_skew_ppm": 0.1, "frame_type": "I", "registration": "TEST09", "label": "H1", "block_id": "6", "mode": "2", "ack": "NAK"}}
+{"type": "acars", "tag": "pia", "json": {"registration": "TEST09", "direction": "downlink", "label": "H1", "block_id": "7", "mode": "2", "ack": "NAK", "freq_khz": 131550, "rx_time_ms": 1797243930000, "level_db": -6.0, "noise_db": -70.0}}

@@ -37,6 +37,7 @@ tests/
   c/run_its.sh, c/test_its_decode.c  the ITS-G5 decoder's tests, with no Kismet tree
   kismet_e2e.sh                fake board -> C helper -> a real Kismet
   remote_e2e.sh                fake board -> Python remote helper -> a real Kismet
+  rid_e2e.sh                   fake board's drone (Open Drone ID) -> C helper -> a real Kismet
   docker_smoke.sh              the demo image, no hardware
   c/run_adsb_ext.sh, c/test_adsb_ext.cc      the ADSB phy extension's record tests, with no Kismet build
   c/run_radiosonde.sh, c/test_radiosonde.cc  the RADIOSONDE phy's record tests, likewise
@@ -151,7 +152,7 @@ python -m pip install -r requirements.txt
 
 ### Linux tools for the C harness and the end-to-end tests
 
-- A Kismet source tree at commit cfe427074, patched with `kismet/add-to-kismet.sh`, configured, built and installed. Follow [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support). The examples on this page use the layout of the Raspberry Pi that was tested: the tree in `~/src/kismet`, Kismet installed to `~/kismet-install`.
+- A Kismet source tree at `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`), patched with `kismet/add-to-kismet.sh`, configured, built and installed. Follow [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support). The examples on this page use the layout of the Raspberry Pi that was tested: the tree in `~/src/kismet`, Kismet installed to `~/kismet-install`.
 - gcc (Debian's `build-essential`), python3 and curl.
 - WSL2 works for all of it: the C harness and both end-to-end tests have run on WSL2. See [Install on WSL2](Install-on-WSL2).
 
@@ -289,12 +290,12 @@ The last run passed 246 checks, 253 with seven pcap files, and 257 with eleven, 
 
 ## The aircraft and radiosonde tests
 
-Kismet's side of the Android app's UAT 978 MHz and radiosonde decoders, the ADSB phy's extension and the RADIOSONDE phy ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)), has tests of its own. None needs a phone, a dongle or a board: a replay tool sends Kismet the records the app would.
+Kismet's side of the Android app's UAT 978 MHz, other aircraft-link and radiosonde decoders, the ADSB phy's extension and the RADIOSONDE and IRIDIUM phys ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)), has tests of its own. None needs a phone, a dongle or a board: a replay tool sends Kismet the records the app would.
 
 | Test | What it checks | Needs | Last run |
 |---|---|---|---|
-| `sh tests/c/run_adsb_ext.sh KISMET_TREE` | The extension's records, `kismet/adsb_ext_records.h`, with no Kismet build: the heard-via names and bits, the MAC of every address qualifier and TIS-B site, all 2^24 ICAO addresses against those MACs, the uat978 contract's three examples field by field, every field at its edges and of the wrong type, every line of `tests/sdr/uat978_hostile.jsonl` as its comment says, the link of a 1090 MHz DF18 frame and the relayed-position hold; 10,000 valid records changed at random and 5,000 made at random | A C++20 compiler, and a Kismet source tree for its `nlohmann/json.hpp` | 790 checks, `ALL OK` |
-| `sh tests/c/run_radiosonde.sh KISMET_TREE [RECORD_FILE]` | The RADIOSONDE phy's records, `kismet/radiosonde_records.h`: the serial and type rules, the FNV-1a hash and every example MAC, the iMet-4 names (merged, kept apart, the frequency-only key, bad dates, the table's 64), every field's range at both edges, the contract's examples, every line of `tests/sdr/radiosonde_hostile.jsonl` (or `RECORD_FILE`), and 10,000 records changed at random | The same | 4084 checks, `ALL OK` |
+| `sh tests/c/run_adsb_ext.sh KISMET_TREE` | The extension's records, `kismet/adsb_ext_records.h`, with no Kismet build: the heard-via names and bits, the MAC of every address qualifier and TIS-B site, all 2^24 ICAO addresses against those MACs, the uat978 contract's three examples field by field, every field at its edges and of the wrong type, every line of `tests/sdr/uat978_hostile.jsonl` as its comment says, the link of a 1090 MHz DF18 frame and the relayed-position hold; 10,000 valid records changed at random and 5,000 made at random. The other links' parsers: the registration hash, N-number and pairing vectors, the registration index (the ICAO database by registration) and the pairing check with it, the registration map and its order, the copy filter, lowercase-only hex, an HFDL ground station's frequency list, every record of the airband, HFDL, FLARM-band, Aero and Iridium example and hostile files against their `# expect` lines, and 3,200 of their examples changed at random, none of which may keep a field outside its contract; what the kismetdb logs of a `uat978` record (the fields taken, no other) | A C++20 compiler, and a Kismet source tree for its `nlohmann/json.hpp` | 1588 checks, `ALL OK` (2026-12-15, with and without the sanitizers) |
+| `sh tests/c/run_radiosonde.sh KISMET_TREE [RECORD_FILE]` | The RADIOSONDE phy's records, `kismet/radiosonde_records.h`: the serial and type rules, the FNV-1a hash and every example MAC, the iMet-4 names (merged, kept apart, the frequency-only key, bad dates, the table's 64), every field's range at both edges, the contract's examples, every line of `tests/sdr/radiosonde_hostile.jsonl` (or `RECORD_FILE`), and 10,000 records changed at random | The same | 4086 checks, `ALL OK` (2026-12-15, with and without the sanitizers) |
 | `sh tests/sdr_e2e.sh [IMAGE]` | A real Kismet, in throwaway containers of a Docker image: the replayed records, as the app sends them, through a remote `rtladsb` or `rtl433` source, and what Kismet made of them through its REST API and its log | Docker, curl, and a Python 3.10 or newer with `requirements.txt`; an image built with these changes | 466 checks with `BASELINE_IMAGE` (use an image without a fake board, such as a plain build, not a demo image); the baseline comparisons `SKIP` without it |
 
 Both unit tests build with `-Wall -Wextra -Werror`, run, then build again with the address and undefined-behaviour sanitizers, where the compiler has them, and run again; `CXX` picks another compiler. Each prints `PASS` or `FAIL` lines, the number of checks and `ALL OK` (exit status 0), or exits with 1. The tree only lends its JSON library: an unpatched Kismet clone does.
@@ -336,6 +337,9 @@ The files in `tests/sdr/`:
 | `radiosonde.jsonl` | tagged by case: one record of each sonde type, the contract's examples among them (`s1`), the iMet-4 names (`s2`), a 101-record track (`s3`), types other than `RADIOSONDE` (`s6`), a record after the hostile ones (`s7`), a flood of 2,000 sondes for the device cap (`s8`) and one sonde from two decoders (`s9`). Replay it with `--tag`: the whole file fills the default `radiosonde_max_devices` of 1024, and Kismet refuses every new sonde until it restarts |
 | `radiosonde_hostile.jsonl` | the radiosonde records that must be refused, or have fields dropped, with their comments |
 | `rtl433.jsonl` | an ordinary rtl_433 sensor and the app's interim RFSENSOR form of a radiosonde, which must stay RFSENSOR's |
+| `airband.jsonl`, `hfdl.jsonl`, `flarm.jsonl`, `aero.jsonl`, `iridium.jsonl` | the other links' contracts' examples (`vdl2` and `acars`; `hfdl` and `hfdl_gs`; `adsl`, `ogn` and `flarm`; `satcom`; `satcom`, `iridium_sat` and `iridium_activity`), test identities only, near 0N 0E |
+| `airband_hostile.jsonl` ... `iridium_hostile.jsonl` | the records of those contracts that must be refused, or have fields dropped, each with an `# expect` line |
+| `aircraft_links.jsonl` | records across the links, tagged by case: a 1090 MHz identification of `f00001`, a VDL2 pair that comes after the registration device (`vdl2f5`, `acars5b`), ACARS through a learned pair (`acars1`), copies on a neighbouring channel in both orders (`copy7a`, `copy7b`, `copy8a`, `copy8b`) and a US address with a registration not its own (`pia`) |
 
 ### `tests/sdr_e2e.sh`: the end-to-end test
 
@@ -345,7 +349,7 @@ PYTHON=python sh tests/sdr_e2e.sh esp32c5-kismet:latest                # Windows
 BASELINE_IMAGE=esp32c5-kismet:before sh tests/sdr_e2e.sh esp32c5-kismet:latest  # with an image from before
 ```
 
-Each group of cases gets a new Kismet container of `IMAGE` (default `esp32c5-kismet:latest`), capped in CPU and memory, with no source of its own, a web login, logging off and the group's settings in an override file; its log is checked for a crash or a JSON error, and it is removed after. The groups: `uat`, `uatcap` and `uatorder` for aircraft, and `sonde`, `sondetrack`, `sonderx`, `sondecap`, `sonde2` and `sondeorder` for radiosondes (the two `order` groups run with `override_remote_timestamp=false`, so a record's own time is kept). Their cases, U1 to U10 and S1 to S11, are those [Aircraft and Radiosondes](Aircraft-and-Radiosondes#what-has-been-checked-and-what-has-not) lists. It prints `PASS`, `FAIL` or `SKIP` for each check, and `ALL OK` at the end, with exit status 0 when every check passed, 1 otherwise. A run takes several minutes.
+Each group of cases gets a new Kismet container of `IMAGE` (default `esp32c5-kismet:latest`), capped in CPU and memory, with no source of its own, a web login, logging off and the group's settings in an override file; its log is checked for a crash or a JSON error, and it is removed after. The groups: `uat`, `uatcap` and `uatorder` for aircraft; `links` (cases L0 to L10) for the other aircraft links and the IRIDIUM phy, `linksdb` (L11), which runs Kismet with a kismetdb log (`SDR_LOG=1`) and reads its `data` table, and `linksexp` (L12), with `adsb_ext_hfdl_link_expiry=5`; and `sonde`, `sondetrack`, `sonderx`, `sondecap`, `sonde2` and `sondeorder` for radiosondes (the two `order` groups run with `override_remote_timestamp=false`, so a record's own time is kept). Their cases, U1 to U10 and S1 to S11, are those [Aircraft and Radiosondes](Aircraft-and-Radiosondes#what-has-been-checked-and-what-has-not) lists. It prints `PASS`, `FAIL` or `SKIP` for each check, and `ALL OK` at the end, with exit status 0 when every check passed, 1 otherwise. A run takes several minutes.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -358,9 +362,13 @@ Each group of cases gets a new Kismet container of `IMAGE` (default `esp32c5-kis
 | `SDR_KISMET` | none | `HOST:PORT` of a Kismet that runs already, with the login below: no container is started, and only `uat` and `sonde`, which need no settings of their own, run; the rest are skipped |
 | `SDR_USER`, `SDR_PASSWORD` | `sdr`, `sdr-e2e` | The web login |
 
-`SDR_KISMET` is how the changes were tried on another Kismet version, `kismet-2026-10-R1`: 364 checks passed there, and 3 were skipped, those that read the Kismet log or compare with the baseline.
+`SDR_KISMET` is how the changes were first tried on `kismet-2026-10-R1`, before the project moved to it: 364 checks passed there, and 3 were skipped, those that read the Kismet log or compare with the baseline. Since the move, R1 is the Kismet the suite's own container runs.
 
-**Last runs**, on 2026-11-24 and again on 2026-11-28 with the same counts, after the ITS-G5 changes of those days were merged, on a Windows 11 PC with Docker Desktop, from Git Bash, against an amd64 image of the project's Kismet commit built with these changes (by a Dockerfile of the tests' own, not `docker/Dockerfile`): 428 checks passed with `BASELINE_IMAGE` set to an image from just before them, and 416, with 2 `SKIP`, the baseline comparisons, without. On 2026-11-28, after the out-of-order cases U10 and S10 were added, the suite had 461 checks: 460 passed and the one failure was a baseline comparison against a demo image, whose fake board adds Wi-Fi devices; the radiosonde groups re-run against a plain baseline image passed (189), as did the two new groups (33). Later that day case S11 (track points `radiosonde_track_interval` apart) was added to the `sondeorder` group, which was re-run on its own: all its checks passed, the 5 of S11 among them, and the 3 track checks of S11 failed against a Kismet changed to keep the points 1,000 times further apart. The whole suite, then of 466 checks, was re-run on 2026-11-28: 466 passed with `BASELINE_IMAGE` set to a plain image without these changes, and 454, with 2 `SKIP`, without. The unit tests ran in the image's build stage, Debian 13 with g++ 14.
+**The other aircraft links**, 2026-12-14, on images built from `docker/Dockerfile` (R1) with them: the whole suite gave 588 `PASS` and 1 `FAIL`, U6's comparison with a baseline image of the earlier Kismet commit (`cfe427074`), whose ADSB phy places aircraft otherwise. The `uat` and `sonde` groups again with an R1 image without the extension as `BASELINE_IMAGE`: 382 `PASS`, `ALL OK`. The `links` and `linksdb` groups alone: 118 `PASS`, `ALL OK`; the kismetdb had 215 data rows, one per record replayed, 105 of them refused records logged as `{"refused": ...}`, and none with any of the denied markers. After the review fixes of the same day (a withheld registration/address pair kept out of the kismetdb, the ICAO database read by registration for the pairing check, the HFDL link-id expiry, lowercase-only hex), on images rebuilt from `docker/Dockerfile`: the whole suite with an R1 image without the extension as `BASELINE_IMAGE` gave 606 `PASS`, `ALL OK`, of them 135 in `links`, `linksdb` and `linksexp`; the kismetdb had 217 data rows (the L5 pair's two records added), 105 refused, none with denied content, none with the withheld pair, and 6 VDL2 rows with a pair that passed. The `linksexp` case L12 failed, as it should, when Kismet overrode the records' times (`override_remote_timestamp` left at its default), and passed with them kept.
+
+**Run on R1**, 2026-11-29, against the images the project's `docker/Dockerfile` builds from R1: 459 checks passed, 2 `SKIP` (the baseline comparisons, no `BASELINE_IMAGE`).
+
+**Earlier runs, on the commit the project built before R1 (`cfe427074`)**, on 2026-11-24 and again on 2026-11-28 with the same counts, after the ITS-G5 changes of those days were merged, on a Windows 11 PC with Docker Desktop, from Git Bash, against an amd64 image of the project's Kismet commit built with these changes (by a Dockerfile of the tests' own, not `docker/Dockerfile`): 428 checks passed with `BASELINE_IMAGE` set to an image from just before them, and 416, with 2 `SKIP`, the baseline comparisons, without. On 2026-11-28, after the out-of-order cases U10 and S10 were added, the suite had 461 checks: 460 passed and the one failure was a baseline comparison against a demo image, whose fake board adds Wi-Fi devices; the radiosonde groups re-run against a plain baseline image passed (189), as did the two new groups (33). Later that day case S11 (track points `radiosonde_track_interval` apart) was added to the `sondeorder` group, which was re-run on its own: all its checks passed, the 5 of S11 among them, and the 3 track checks of S11 failed against a Kismet changed to keep the points 1,000 times further apart. The whole suite, then of 466 checks, was re-run on 2026-11-28: 466 passed with `BASELINE_IMAGE` set to a plain image without these changes, and 454, with 2 `SKIP`, without. The unit tests ran in the image's build stage, Debian 13 with g++ 14.
 
 **Which tests to run for a change** to these files:
 
@@ -369,6 +377,7 @@ Each group of cases gets a new Kismet container of `IMAGE` (default `esp32c5-kis
 | `kismet/adsb_ext_records.h` | `run_adsb_ext.sh`, then as for the extension, below |
 | `kismet/radiosonde_records.h` | `run_radiosonde.sh`, then as for the phy, below |
 | `kismet/phy_adsb_ext.h`, `kismet/phy_adsb_ext.cc`, `kismet/http_data/js/kismet.ui.adsb_ext.js` | Rebuild Kismet with the script (the extension, `phy_adsb.cc`, `datasource_rtladsb.cc` and `kismet_server.cc` compile again, and `kismet` is linked), then `sdr_e2e.sh` with `BASELINE_IMAGE`. The web UI module has no test but a syntax check (`node --check`) and a check that Kismet serves it |
+| `kismet/phy_iridium.h`, `kismet/phy_iridium.cc`, `kismet/http_data/js/kismet.ui.iridium.js` | Rebuild Kismet with the script (the phy and `kismet_server.cc`), then `sdr_e2e.sh` with `SDR_GROUPS="links linksdb linksexp"` |
 | `kismet/phy_radiosonde.h`, `kismet/phy_radiosonde.cc`, `kismet/http_data/js/kismet.ui.radiosonde.js` | Rebuild Kismet with the script (the phy and `kismet_server.cc`), then `sdr_e2e.sh` with `BASELINE_IMAGE`, which checks RFSENSOR against it; the web UI module as above |
 | `tools/sdr_replay.py`, `tests/sdr/*.jsonl` | `sdr_e2e.sh`; for the hostile files, the unit test that reads them too |
 
@@ -413,7 +422,7 @@ Run the fake board as the same user as Kismet, or as the helper that opens it: t
 ### Options
 
 ```text
-python3 tools/fake_board.py PATH [MODE] [--garble N] [--inject N] [--restart-every N] [--vanish] [--old-firmware] [--lacks RADIO] [--firmware-clock] [--silent]
+python3 tools/fake_board.py PATH [MODE] [--garble N] [--inject N] [--restart-every N] [--vanish] [--old-firmware] [--lacks RADIO] [--firmware-clock] [--remote-id] [--silent]
 ```
 
 | Option | What it does |
@@ -427,6 +436,7 @@ python3 tools/fake_board.py PATH [MODE] [--garble N] [--inject N] [--restart-eve
 | `--old-firmware` | BTLE records the way older firmware sends them: no CRC flags, CRC zeroed |
 | `--lacks RADIO` | Firmware without that radio, `BLE`, `802154` or `ITS` (or their other names): `BLE` and `802154` as the sibling project's 1.0.0 and 1.1.0 are, `ITS` as firmware from before ITS-G5 mode, or an ESP32-S3, is. `MODE` for it is ignored, and `START` is answered in the link type of the radio the board is on. `--lacks NGV` is firmware from before the NGV detector: `START`'s `NGV=` is ignored and the marker has no answer. A radio and `NGV` may both be given |
 | `--firmware-clock` | Records stamped as the firmware stamps them: by its own clock from boot, plus the difference to the time the last `START` with a time gave, taken when its line was read. A `START` without a time keeps that difference; a reboot starts again from 0 |
+| `--remote-id` | Also a drone sending Remote ID (Open Drone ID, ASTM F3411) as fixed test bytes: a Basic ID message (serial `ESP32C5FAKERID000001`, a multirotor) and a Location message at the neutral test position 0.5, 0.5, 120 m. Every other record on Wi-Fi channel 6 is its beacon from `02:e5:c5:00:00:d1`, with both messages in the ASTM vendor element (OUI `FA:0B:BC`, type `0x0D`); in BTLE every other record is a legacy advertisement from `d1:00:00:c5:e5:5a` (the bytes `5a e5 c5 00 00 d1`, sent least significant first), service data of UUID `0xFFFA`, the two messages in turn. For `tests/rid_e2e.sh` |
 | `--silent` | Says nothing at all and ignores what it is sent, as a board with other firmware, or stuck in its ROM download mode, does |
 
 The Nth record is counted from the last `START` the fake answered, so each of these lands in a stream a helper asked for and is reading.
@@ -502,7 +512,7 @@ Without `KISMET` it runs the `kismet` on the `PATH`. It starts Kismet on port 25
 16. ITS-G5 replayed from a pcap at full speed (`realtime=false`) on 8 packet threads: 40 stations of 300 packets each, whose older packets Kismet often finishes after their newest. Each station's packets are by turns a CAM, a CAM without a fix (a speed and an altitude but no position) and a GeoNetworking packet with no CAM (a position and a speed but no altitude), each with values of its own. Every station's last message, position, altitude, speed and heading must be from the newest packet that gave them, as its `last_time` is the newest packet's.
 17. ITS-G5 replayed from a pcap built from the fake board's frames: the car's CAM; then its own DENM again as a forwarder sends it (remaining hop limit 9 of 10, its own MAC in the source position vector) from another position; then a DENM of another station that the car forwards (the same hop limit, a source position vector with that station's MAC, position and station ID): both packets are counted as forwarded, the car's position is its own repeated DENM's and not the other station's, its station ID and type stay its own CAM's, and no device is made for the station that first sent it. A roadside unit whose CAM says station type 15 while its GeoNetworking address says 5: a `V2X RSU`, `roadSideUnit 0E5C50F1`. A vehicle's CAM with heading 90, then a GeoNetworking packet with no CAM from another position and a heading that is none (3601): the position is the newer packet's, the heading the CAM's, and marked not known. A roadside unit that sends no CAM, only a DENM whose GeoNetworking address says station type 15 and whose common header says it is not moving: a `V2X RSU`, `roadSideUnit 0E5C50F3`, not mobile, one DENM and no CAM. And every station on channel 180, from its frequency, as a pcap gives no channel.
 18. The pcap of case 17 and a copy of it replayed at once by two `type=pcapfile` sources, the second added through `add_source.cmd`: Kismet takes the second copy of each frame as a duplicate of the first, so each station's whole ITSG5 record, its packet count included, is the one a single source gave in case 17, and its device is seen by both sources.
-19. A station's packet stream, `/devices/pcap/by-key/<key>/packets.pcapng`, with the fake board in ITS-G5 mode: for 8 s, the streams of the car's IEEE802.11 device and of its ITSG5 device both carry its GeoNetworking frames. The case then stops the board, checks that Kismet still runs, and kills Kismet with `SIGKILL`, the streams still open: at `cfe427074` Kismet can crash when a stream's client goes, or when it is stopped with one open (an upstream bug, fixed in later Kismet).
+19. A station's packet stream, `/devices/pcap/by-key/<key>/packets.pcapng`, with the fake board in ITS-G5 mode: for 8 s, the streams of the car's IEEE802.11 device and of its ITSG5 device both carry its GeoNetworking frames. The case then stops the board, checks that Kismet still runs, and kills Kismet with `SIGKILL`, the streams still open: Kismet `cfe427074` could crash when a stream's client went, or when it was stopped with one open (an upstream bug); `kismet-2026-10-R1`, which the project builds now, has the fix (98febef7, 0d58a114).
 20. ITS-G5 on firmware without it (`--lacks ITS`): Wi-Fi's link type refused, said once per attempt with what the board lacks, never "capturing", the helper's 15 s reason saying the board answers in Wi-Fi's link type, and no Wi-Fi frame passed for ITS-G5.
 21. ITS-G5 with `ngv=on`, the NGV detector: `NGV=CAND` in `START` and in the board's answer; `capturing (its, NGV detector on)` and the counters message in Kismet's messages; one NGV activity record, the source's on 5900000 kHz (channel 180), with NGV PPDUs matched, all strict, every frame with a bad FCS a candidate, the one that is none not matched; the last NGV-SIG one of the test vectors'; no device from a frame with a bad FCS, the ITSG5 and IEEE802.11 devices those of case 10; the station sending Duration/ID 2 a Release 2 one and the one sending 0 not; one `NGVACTIVITY` alert; and `ITSG5NGV` rows in a kismetdb.
 22. ITS-G5 with `ngv=all`: the metadata-only and 3-octet frames counted short, the 6 Mb/s one at another rate, NGV PPDUs matched, and every frame with a bad FCS counted once.
@@ -528,7 +538,7 @@ Without `KISMET` it runs the `kismet` on the `PATH`. It starts Kismet on port 25
 
 Cases 10 to 33 need a Kismet built with the current `add-to-kismet.sh`: all of them but 25 and 33 for its ITSG5 phy, and 21 to 32 for this version of the phy, with its NGV detector. The counts of the last runs, and how soon the first packet came in case 34, are under [Last recorded runs](#last-recorded-runs).
 
-**Kismet's probe, and a Kismet that dies during a case.** Every source the script gives Kismet has its type, `type=esp32c5` (`type=pcapfile` for the replays of cases 16 to 18 and 26 to 33), but case 41's: that case is there to test the probe. The remote cases give Kismet no source of its own. A definition without a type is probed, and at `cfe427074` the probe now and then crashes Kismet as it starts, about once in 15 to 120 starts in these tests ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). So case 41 can still fail now and then for that reason alone. A Kismet that ends during a case, for whatever reason, fails the run (case 19 kills its own Kismet only after checking that it still runs), and the script says how it ended, with the last five lines of its log:
+**Kismet's probe, and a Kismet that dies during a case.** Every source the script gives Kismet has its type, `type=esp32c5` (`type=pcapfile` for the replays of cases 16 to 18 and 26 to 33), but case 41's: that case is there to test the probe. The remote cases give Kismet no source of its own. A definition without a type is probed, and at `cfe427074` (and on plain R1 without `kismet/patches/`; patch 0004 fixes it) the probe now and then crashes Kismet as it starts, about once in 15 to 120 starts in these tests ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). So case 41 can still fail now and then for that reason alone. A Kismet that ends during a case, for whatever reason, fails the run (case 19 kills its own Kismet only after checking that it still runs), and the script says how it ended, with the last five lines of its log:
 
 ```text
    Kismet is no longer running: killed by signal 11 (SIGSEGV). The end of its log:
@@ -569,6 +579,16 @@ The cases:
 14. Kismet killed and started again: the helper must reconnect with the same UUID.
 
 Every time the helper is stopped it must exit with status 0, within 10 s, and nothing may be left running at the end. The counts of the last runs are under [Last recorded runs](#last-recorded-runs).
+
+### `tests/rid_e2e.sh`: drone Remote ID
+
+```sh
+KISMET=~/kismet-install/bin/kismet sh tests/rid_e2e.sh
+# or in the demo image, which has Kismet and Python (the test needs no curl):
+docker run --rm -v "$PWD:/repo:ro" --entrypoint sh esp32c5-kismet:demo /repo/tests/rid_e2e.sh
+```
+
+Kismet `kismet-2026-10-R1` decodes Open Drone ID itself (`uav_parsers/opendroneid.cc` and `phy_uav_drone.cc`): from Wi-Fi beacons and NAN action frames (the ASTM vendor element) and from BTLE advertisements, legacy and extended (service data of UUID `0xFFFA`), as well as DJI DroneID in a Wi-Fi vendor element. This test sends only Wi-Fi beacons and legacy BTLE advertisements: NAN action frames, extended advertisements and DJI DroneID are not covered here. This test checks that path through the ESP32-C5 source: the fake board with `--remote-id`, once in Wi-Fi locked on channel 6 and once in BTLE, each through `kismet_cap_esp32c5` into a Kismet on port 2501 (or `RID_PORT`). Each case passes when the drone's MAC is a `Drone / UAV` device of that phy (`IEEE802.11`, then `BTLE`), with the serial number in `uav.serialnumber` or `uav.remoteid.serial` and a telemetry position within 0.001 degrees of 0.5, 0.5 at an altitude of 120 m ± 2 m. 2 `PASS` lines and `ALL OK`; a failed case also prints the last 30 lines of its Kismet's and its fake board's logs. The test stops at once when something answers on its port already; `RID_PORT` moves it, Kismet included (the test gives its Kismet `httpd_port` in an override file). A case whose Kismet exits early fails at once. CI runs it in each architecture's demo image (`.github/workflows/docker.yml`).
 
 ## The Docker smoke test
 
@@ -687,7 +707,7 @@ The same goes for a Kismet tree outside Docker: after a change to the phy's file
 
 ## Moving to a newer Kismet commit
 
-No Kismet release has the esp32c5 source yet, so the project pins Kismet commit cfe427074. On the Pi, `kismet --version` printed `Kismet 2026.09.0-cfe427074`. To try another commit (change `<commit>` to the one you want):
+No Kismet release has the esp32c5 source yet, so the project pins Kismet `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`). On the Pi, a build of the earlier commit the project pinned, `cfe427074`, printed `Kismet 2026.09.0-cfe427074`; an R1 build prints `Kismet 2026.10.R1-9ea2ca0e9`, the commit R1's `version.c` names, not the checked-out `361328d97`. To try another commit (change `<commit>` to the one you want):
 
 1. Clone Kismet into a fresh directory, check out the commit and add the source. Run the last command from the repository root:
 
@@ -719,10 +739,10 @@ No Kismet release has the esp32c5 source yet, so the project pins Kismet commit 
 
    Each test runs the helper installed next to the `kismet` that `KISMET` names, so these use the new install, not your working one. This layout, a second install beside the first, has not been tried yet.
 
-6. For the image, pass the commit as a build argument and run the smoke test. The default is `KISMET_REF` in `docker/Dockerfile`.
+6. For the image, pass the commit as a build argument and run the smoke test. The default is `KISMET_REF` in `docker/Dockerfile`. `KISMET_PATCHES=` (empty) leaves out `kismet/patches/`, which are made against `kismet-2026-10-R1` and may not apply to another commit.
 
    ```bash
-   docker build -f docker/Dockerfile --target demo --build-arg KISMET_REF=<commit> -t esp32c5-kismet:demo .
+   docker build -f docker/Dockerfile --target demo --build-arg KISMET_REF=<commit> --build-arg KISMET_PATCHES= -t esp32c5-kismet:demo .
    ```
 
 ## Building the firmware
@@ -870,10 +890,10 @@ Scripts should check the text of these, not the exit status.
 | `kismet_cap_esp32c5 --help` exits with status 255 | The capture framework does that |
 | `kismet_cap_esp32c5 --list` prints to stderr and exits with status 2 | The capture framework does that; use `kismet_cap_esp32c5 --list 2>&1` |
 | `python -m esp32c5_kismet.remote --list` exits with status 1 | No board was found, or on Linux every board is in use by another capture |
-| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every Kismet start | An upstream quirk of Kismet cfe427074; harmless. Do not treat `ERROR` lines in Kismet's log as failures by themselves. |
+| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every Kismet start | An upstream quirk of Kismet cfe427074, not on R1; harmless. Do not treat `ERROR` lines in Kismet's log as failures by themselves. |
 | A source shows an old error text while it runs | Kismet keeps the last `error_reason` after a reconnect or re-open |
 | A local source's `error_reason` says only `IPC connection closed` after the C helper gave up | Kismet ignores the error frame a local helper sends; the helper's reason is in Kismet's log, as an `ERROR:` line just before. Kismet also sometimes starts two re-opens of a failed local source at once, and the second ends with `IPC connection closed` too. |
-| `tests/kismet_e2e.sh`, now and then: `Kismet is no longer running: killed by signal 11 (SIGSEGV)` and `FAIL Kismet ran through the noboard case` | Kismet's probe crashing as it starts, an upstream race at `cfe427074`, in the one case that starts Kismet with an untyped source. Run the script again ([the C helper's end-to-end test](#testskismet_e2esh-the-c-helper)) |
+| `tests/kismet_e2e.sh`, now and then: `Kismet is no longer running: killed by signal 11 (SIGSEGV)` and `FAIL Kismet ran through the noboard case` | Kismet's probe crashing as it starts, an upstream race at `cfe427074` and in plain R1, fixed by `kismet/patches/0004`, in the one case that starts Kismet with an untyped source. Run the script again ([the C helper's end-to-end test](#testskismet_e2esh-the-c-helper)) |
 | `tests/c/run.sh` as root in a Docker container: `FAIL serial_close ends it all the same` | The container's pseudo-terminals; the code from before the ITS-G5 changes fails it there too. Run as an unprivileged user, or outside a container, it passes |
 | Kismet shows an ITS-G5 source as hopping, though the board stays on 180 | The source offers one channel, and Kismet hops that list of one ([Channel Control](Channel-Control#its-g5-one-channel-by-default)) |
 | `packets.frequency` in the kismetdb log is 0 for every 802.15.4 and BTLE packet | A Kismet limit: its 802.15.4 and BTLE code never sets a packet's frequency, whatever the helper sends. The device records have the right frequency. |

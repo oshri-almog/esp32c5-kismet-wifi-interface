@@ -1,0 +1,28 @@
+# hfdl and hfdl_gs records as the app's HfdlAdapter made them from dumphfdl 1.7.0's real output
+# for the generated test signal (gen/: conducted bench test only, never over the air; TEST
+# identities only: ICAO F0F0F1, flights TST001/TST002, registration TEST01, positions near 0N 0E).
+# One pass of the signal: 9 PDUs -> these 11 records. {"type": jsonreport type, "json": the record},
+# the shape tools/sdr_replay.py replays. Comment lines start with '#'.
+# rx_time_ms is dumphfdl's clock when it decoded the file (faster than real time), not the signal's.
+# squitter from Al Muharraq, Bahrain (gs 15) on 8885 kHz, 600 bps: a ground station, placed at the system table's position
+{"type":"hfdl_gs","json":{"systable_version":52,"snr_db":14.4,"freq_skew_hz":0,"gs_lat":26.308529,"freq_khz":8885,"utc_sync":true,"slot":"single","active_freqs_khz":[8885],"gs_id":15,"bit_rate":600,"gs_name":"Al Muharraq, Bahrain","heard_via":"squitter","noise_level_db":-36.5,"rx_time_ms":1797240829518,"sig_level_db":-22.1,"gs_lon":50.472318}}
+# squitter from Shannon (gs 7) on 8942 kHz, 300 bps, overlapping the one above
+{"type":"hfdl_gs","json":{"systable_version":52,"snr_db":24,"freq_skew_hz":0,"gs_lat":52.744089,"freq_khz":8942,"utc_sync":true,"slot":"single","active_freqs_khz":[8942],"gs_id":7,"bit_rate":300,"gs_name":"Shannon, Ireland","heard_via":"squitter","noise_level_db":-46.1,"rx_time_ms":1797240829522,"sig_level_db":-22.1,"gs_lon":-8.926752}}
+# logon request from ICAO F0F0F1, aircraft id 0: the ICAO address is in the PDU itself
+{"type":"hfdl","json":{"snr_db":27.8,"freq_skew_hz":0,"freq_khz":8885,"slot":"single","lpdu_type":"logon_request","link_id":"c0b654","gs_id":15,"bit_rate":300,"gs_name":"Al Muharraq, Bahrain","icao_source":"pdu","noise_level_db":-50,"rx_time_ms":1797240829590,"icao":"f0f0f1","sig_level_db":-22.1,"ac_id":0,"direction":"downlink"}}
+# the ground station's uplink (logon confirm) heard: a hfdl_gs record, heard_via uplink
+{"type":"hfdl_gs","json":{"snr_db":28.2,"freq_skew_hz":0,"gs_lat":26.308529,"freq_khz":8885,"slot":"single","gs_id":15,"bit_rate":600,"gs_name":"Al Muharraq, Bahrain","heard_via":"uplink","noise_level_db":-50.3,"rx_time_ms":1797240829691,"sig_level_db":-22.1,"gs_lon":50.472318}}
+# logon confirm, uplink: F0F0F1 gets aircraft id 33 (0x21); no levels (an uplink's levels are the station's)
+{"type":"hfdl","json":{"freq_khz":8885,"slot":"single","lpdu_type":"logon_confirm","link_id":"66c29a","gs_id":15,"bit_rate":600,"gs_name":"Al Muharraq, Bahrain","icao_source":"pdu","rx_time_ms":1797240829691,"icao":"f0f0f1","assigned_ac_id":33,"ac_id":33,"direction":"uplink"}}
+# performance data of TST001: a reported position with its own time (10:20:00Z, the day before rx: in the future otherwise); ICAO from dumphfdl's cache
+{"type":"hfdl","json":{"flight":"TST001","pos_lon":0.399972,"snr_db":28.5,"freq_skew_hz":0,"freq_khz":8885,"slot":"single","pos_age_s":83629,"lpdu_type":"unnumbered_data","link_id":"66c29a","gs_id":15,"bit_rate":1200,"pos_lat":0.249939,"gs_name":"Al Muharraq, Bahrain","pos_source":"performance_data","icao_source":"cache","hfnpdu_type":"performance_data","noise_level_db":-50.7,"rx_time_ms":1797240829787,"icao":"f0f0f1","sig_level_db":-22.1,"ac_id":33,"pos_time":"2026-12-13T10:20:00Z","direction":"downlink"}}
+# frequency data of TST001, 1800 bps: position 10:21:00Z
+{"type":"hfdl","json":{"flight":"TST001","pos_lon":0.409928,"snr_db":28.5,"freq_skew_hz":0,"freq_khz":8885,"slot":"single","pos_age_s":83569,"lpdu_type":"unnumbered_data","link_id":"66c29a","gs_id":15,"bit_rate":1800,"pos_lat":0.259896,"gs_name":"Al Muharraq, Bahrain","pos_source":"frequency_data","icao_source":"cache","hfnpdu_type":"frequency_data","noise_level_db":-50.6,"rx_time_ms":1797240829885,"icao":"f0f0f1","sig_level_db":-22.1,"ac_id":33,"pos_time":"2026-12-13T10:21:00Z","direction":"downlink"}}
+# ACARS (enveloped data), double slot: registration, label and flight only; the message text is dropped
+{"type":"hfdl","json":{"flight":"TST001","snr_db":28.5,"freq_skew_hz":0,"freq_khz":8885,"slot":"double","lpdu_type":"unnumbered_data","link_id":"66c29a","gs_id":15,"bit_rate":1800,"gs_name":"Al Muharraq, Bahrain","reg":"TEST01","icao_source":"cache","hfnpdu_type":"enveloped_data","noise_level_db":-50.6,"rx_time_ms":1797240829982,"icao":"f0f0f1","sig_level_db":-22.1,"ac_id":33,"acars_label":"Q0","direction":"downlink"}}
+# the ground station's uplink (delayed echo) heard
+{"type":"hfdl_gs","json":{"snr_db":28.7,"freq_skew_hz":0,"gs_lat":26.308529,"freq_khz":8885,"slot":"single","gs_id":15,"bit_rate":600,"gs_name":"Al Muharraq, Bahrain","heard_via":"uplink","noise_level_db":-50.8,"rx_time_ms":1797240830178,"sig_level_db":-22.1,"gs_lon":50.472318}}
+# delayed echo to aircraft 33, uplink
+{"type":"hfdl","json":{"freq_khz":8885,"slot":"single","lpdu_type":"unnumbered_data","link_id":"66c29a","gs_id":15,"bit_rate":600,"gs_name":"Al Muharraq, Bahrain","icao_source":"cache","hfnpdu_type":"delayed_echo","rx_time_ms":1797240830178,"icao":"f0f0f1","ac_id":33,"direction":"uplink"}}
+# performance data of TST002 on 8942 kHz, aircraft id 43, no logon heard: no icao, keyed by link_id
+{"type":"hfdl","json":{"flight":"TST002","pos_lon":0.600129,"snr_db":28.1,"freq_skew_hz":0,"freq_khz":8942,"slot":"double","pos_age_s":83510,"lpdu_type":"unnumbered_data","link_id":"b5c9c6","gs_id":7,"bit_rate":600,"pos_lat":-0.300065,"gs_name":"Shannon, Ireland","pos_source":"performance_data","hfnpdu_type":"performance_data","noise_level_db":-50.2,"rx_time_ms":1797240830173,"sig_level_db":-22.1,"ac_id":43,"pos_time":"2026-12-13T10:22:00Z","direction":"downlink"}}

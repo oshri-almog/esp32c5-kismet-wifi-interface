@@ -1,0 +1,472 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mike Kershaw / Dragorn <dragorn@kismetwireless.net>
+Date: Fri, 6 Nov 2026 21:39:01 -0500
+Subject: [PATCH 2/4] core: radiotap and remote id decode cleanups, fewer
+ copies in packet and device loops
+
+Also fixes inherited device records keeping generic seen-by entries.
+
+(cherry picked from commit 028e255b7a41a3f6f453f1dfe110acc720a7616b)
+
+On kismet-2026-10-R1: the phy_btle.cc loop it changes reads btle_info->btle_decode in the
+release; only `auto ad` becomes `const auto& ad` there, as in the commit.
+---
+ alertracker.cc                |  2 +-
+ devicetracker.cc              |  6 +--
+ devicetracker_component.cc    |  2 +-
+ devicetracker_component_v2.cc |  4 +-
+ devicetracker_httpd.cc        |  4 +-
+ kis_dlt_radiotap.cc           | 95 +++++++++++++++--------------------
+ phy_80211_components.cc       |  4 +-
+ phy_80211_dissectors.cc       |  4 +-
+ phy_bluetooth.cc              |  2 +-
+ phy_btle.cc                   |  2 +-
+ trackedelement.cc             |  4 --
+ trackedelement.h              |  6 +--
+ uav_parsers/opendroneid.cc    |  9 ++--
+ 13 files changed, 61 insertions(+), 83 deletions(-)
+
+diff --git a/alertracker.cc b/alertracker.cc
+index 62bbc0211..0dd08a36d 100644
+--- a/alertracker.cc
++++ b/alertracker.cc
+@@ -748,7 +748,7 @@ alert_tracker::last_alerts_endpoint(std::shared_ptr<kis_net_beast_httpd_connecti
+     {
+         kis_lock_guard<kis_mutex> lk(alert_mutex, "alert_tracker last_alerts_endpoint");
+ 
+-        for (auto i : *alert_backlog_vec) {
++        for (const auto& i : *alert_backlog_vec) {
+             auto ai = std::static_pointer_cast<tracked_alert>(i);
+             if (since_time < ai->get_timestamp()) {
+                 msgvec->push_back(ai);
+diff --git a/devicetracker.cc b/devicetracker.cc
+index a511e2414..78f800cb7 100644
+--- a/devicetracker.cc
++++ b/devicetracker.cc
+@@ -578,7 +578,7 @@ device_tracker::device_tracker() :
+ 
+                     kis_lock_guard<kis_mutex> mlk(macdevice_mutex, "macdevice add endpoint");
+ 
+-                    for (auto mi : mac_list) {
++                    for (const auto& mi : mac_list) {
+                         auto ek = macdevice_alert_conf_map.find(mi);
+ 
+                         if (ek != macdevice_alert_conf_map.end())
+@@ -630,7 +630,7 @@ device_tracker::device_tracker() :
+ 
+                     kis_lock_guard<kis_mutex> mlk(macdevice_mutex, "macdevice remove endpoint");
+ 
+-                    for (auto mi : mac_list) {
++                    for (const auto& mi : mac_list) {
+                         auto ek = macdevice_alert_conf_map.find(mi);
+ 
+                         if (ek != macdevice_alert_conf_map.end()) {
+@@ -669,7 +669,7 @@ device_tracker::device_tracker() :
+ 
+                     kis_lock_guard<kis_mutex> mlk(macdevice_mutex, "macdevice list endpoint");
+ 
+-                    for (auto mi : macdevice_alert_conf_map) {
++                    for (const auto& mi : macdevice_alert_conf_map) {
+                         if ((mi.second & type_set))
+                             ret->push_back(std::make_shared<tracker_element_mac_addr>(mi.first));
+                     }
+diff --git a/devicetracker_component.cc b/devicetracker_component.cc
+index d78e2a19b..56f94a0a5 100644
+--- a/devicetracker_component.cc
++++ b/devicetracker_component.cc
+@@ -587,7 +587,7 @@ void kis_tracked_device_base::reserve_fields(std::shared_ptr<tracker_element_map
+     if (e != NULL) {
+         // If we're inheriting, it's our responsibility to kick submaps with
+         // complex types as well; since they're not themselves complex objects
+-        for (auto s : *seenby_map) {
++        for (auto& s : *seenby_map) {
+             // Build a proper seenby record for each item in the list
+             auto sbd = 
+                 std::make_shared<kis_tracked_seenby_data>(seenby_val_id, 
+diff --git a/devicetracker_component_v2.cc b/devicetracker_component_v2.cc
+index 2130c09b5..1b00f26ba 100644
+--- a/devicetracker_component_v2.cc
++++ b/devicetracker_component_v2.cc
+@@ -564,7 +564,7 @@ bool kis_tracked_device_base_v2::match_regex(const kis_regex::regex& re, const j
+                 break;
+             case json_adapter_v2::consthash("kismet.device.base.seenby"):
+                 json_adapter_v2::group_fields(f.second.subfields, subgroup);
+-                for (auto i : seenby_map_) {
++                for (auto& i : seenby_map_) {
+                     if (i.second.match_regex(re, subgroup)) {
+                         return true;
+                     }
+@@ -614,7 +614,7 @@ bool kis_tracked_device_base_v2::match_string(const std::string& match, bool mat
+                 break;
+             case json_adapter_v2::consthash("kismet.device.base.seenby"):
+                 json_adapter_v2::group_fields(f.second.subfields, subgroup);
+-                for (auto i : seenby_map_) {
++                for (auto& i : seenby_map_) {
+                     if (i.second.match_string(match, match_icase, match_full, subgroup)) {
+                         return true;
+                     }
+diff --git a/devicetracker_httpd.cc b/devicetracker_httpd.cc
+index 521af5e27..0d4ca3d4b 100644
+--- a/devicetracker_httpd.cc
++++ b/devicetracker_httpd.cc
+@@ -75,7 +75,7 @@ std::shared_ptr<tracker_element> device_tracker::multimac_endp_handler(shared_co
+     devlist_locker.unlock();
+ 
+     // Pull all the devices out of the list
+-    for (auto m : macs) {
++    for (const auto& m : macs) {
+         const auto& mi = immutable_copy.equal_range(m);
+         for (auto msi = mi.first; msi != mi.second; ++msi)
+             ret_devices->push_back(msi->second);
+@@ -136,7 +136,7 @@ std::shared_ptr<tracker_element> device_tracker::multikey_endp_handler(shared_co
+         keys.push_back(ka);
+     }
+ 
+-    for (auto k : keys) { 
++    for (const auto& k : keys) { 
+         auto d = fetch_device(k);
+ 
+         if (d == nullptr)
+diff --git a/kis_dlt_radiotap.cc b/kis_dlt_radiotap.cc
+index dcadd5e21..fe987dbe6 100644
+--- a/kis_dlt_radiotap.cc
++++ b/kis_dlt_radiotap.cc
+@@ -221,24 +221,9 @@ int kis_dlt_radiotap::handle_packet(const std::shared_ptr<kis_packet>& in_pack)
+         return 1;
+     }
+ 
+-    union {
+-        int8_t    i8;
+-        int16_t    i16;
+-        u_int8_t    u8;
+-        u_int16_t    u16;
+-        u_int32_t    u32;
+-        u_int64_t    u64;
+-    } u;
+-    union {
+-        int8_t        i8;
+-        int16_t        i16;
+-        u_int8_t    u8;
+-        u_int16_t    u16;
+-        u_int32_t    u32;
+-        u_int64_t    u64;
+-    } u2;
+-
+-    u2.u64 = 0;
++    // Field values as read; signed fields are converted where they're used
++    uint64_t val = 0;
++    uint16_t val2 = 0;
+ 
+     const struct ieee80211_radiotap_header *hdr;
+     u_int32_t present, next_present;
+@@ -333,21 +318,21 @@ int kis_dlt_radiotap::handle_packet(const std::shared_ptr<kis_packet>& in_pack)
+                 case IEEE80211_RADIOTAP_DBM_ANTNOISE:
+                     if (!field_fits(1, 1))
+                         break;
+-                    u.u8 = *iter++;
++                    val = *iter++;
+                     break;
+                 case IEEE80211_RADIOTAP_DBM_TX_POWER:
+                     if (!field_fits(1, 1))
+                         break;
+-                    u.i8 = *iter++;
++                    val = *iter++;
+                     break;
+                 case IEEE80211_RADIOTAP_CHANNEL:
+                     if (!field_fits(2, 4))
+                         break;
+ 
+-                    u.u16 = EXTRACT_LE_16BITS(iter);
+-                    iter += sizeof(u.u16);
+-                    u2.u16 = EXTRACT_LE_16BITS(iter);
+-                    iter += sizeof(u2.u16);
++                    val = EXTRACT_LE_16BITS(iter);
++                    iter += sizeof(uint16_t);
++                    val2 = EXTRACT_LE_16BITS(iter);
++                    iter += sizeof(uint16_t);
+                     break;
+                 case IEEE80211_RADIOTAP_FHSS:
+                 case IEEE80211_RADIOTAP_LOCK_QUALITY:
+@@ -356,32 +341,32 @@ int kis_dlt_radiotap::handle_packet(const std::shared_ptr<kis_packet>& in_pack)
+                     if (!field_fits(2, 2))
+                         break;
+ 
+-                    u.u16 = EXTRACT_LE_16BITS(iter);
+-                    iter += sizeof(u.u16);
++                    val = EXTRACT_LE_16BITS(iter);
++                    iter += sizeof(uint16_t);
+                     break;
+                 case IEEE80211_RADIOTAP_TSFT:
+                     if (!field_fits(8, 8))
+                         break;
+ 
+-                    u.u64 = EXTRACT_LE_64BITS(iter);
+-                    iter += sizeof(u.u64);
++                    val = EXTRACT_LE_64BITS(iter);
++                    iter += sizeof(uint64_t);
+                     break;
+ #if defined(SYS_OPENBSD)
+                 case IEEE80211_RADIOTAP_RSSI:
+                     if (!field_fits(1, 2))
+                         break;
+-                    u.u8 = EXTRACT_LE_8BITS(iter);
+-                    iter += sizeof(u.u8);
+-                    u2.u8 = EXTRACT_LE_8BITS(iter);
+-                    iter += sizeof(u2.u8);
++                    val = EXTRACT_LE_8BITS(iter);
++                    iter += sizeof(uint8_t);
++                    val2 = EXTRACT_LE_8BITS(iter);
++                    iter += sizeof(uint8_t);
+                     break;
+ #else
+                 case IEEE80211_RADIOTAP_RX_FLAGS:
+                     if (!field_fits(2, 2))
+                         break;
+ 
+-                    u.u16 = EXTRACT_LE_16BITS(iter);
+-                    iter += sizeof(u.u16);
++                    val = EXTRACT_LE_16BITS(iter);
++                    iter += sizeof(uint16_t);
+                     break;
+                 case IEEE80211_RADIOTAP_VHT:
+                     /* TODO actually handle this data */
+@@ -424,38 +409,38 @@ int kis_dlt_radiotap::handle_packet(const std::shared_ptr<kis_packet>& in_pack)
+             switch (bit) {
+                 case IEEE80211_RADIOTAP_CHANNEL:
+                     in_pack->signal_info.data_ok = true;
+-                    in_pack->signal_info.freq_khz = (double) u.u16 * 1000;
++                    in_pack->signal_info.freq_khz = (double) static_cast<uint16_t>(val) * 1000;
+ 
+                     // handle broken drivers reporting s1g wrong
+-                    if (IEEE80211_IS_CHAN_S1G(u2.u16) && in_pack->signal_info.freq_khz > 1e6) {
++                    if (IEEE80211_IS_CHAN_S1G(val2) && in_pack->signal_info.freq_khz > 1e6) {
+                         in_pack->signal_info.freq_khz /= 10;
+                     }
+ 
+-                    if (IEEE80211_IS_CHAN_S1G(u2.u16))
++                    if (IEEE80211_IS_CHAN_S1G(val2))
+                         in_pack->signal_info.carrier = carrier_80211ah;
+-                    else if (IEEE80211_IS_CHAN_FHSS(u2.u16))
++                    else if (IEEE80211_IS_CHAN_FHSS(val2))
+                         in_pack->signal_info.carrier = carrier_80211fhss;
+-                    else if (IEEE80211_IS_CHAN_A(u2.u16))
++                    else if (IEEE80211_IS_CHAN_A(val2))
+                         in_pack->signal_info.carrier = carrier_80211a;
+-                    else if (IEEE80211_IS_CHAN_BPLUS(u2.u16))
++                    else if (IEEE80211_IS_CHAN_BPLUS(val2))
+                         in_pack->signal_info.carrier = carrier_80211bplus;
+-                    else if (IEEE80211_IS_CHAN_B(u2.u16))
++                    else if (IEEE80211_IS_CHAN_B(val2))
+                         in_pack->signal_info.carrier = carrier_80211b;
+-                    else if (IEEE80211_IS_CHAN_PUREG(u2.u16))
++                    else if (IEEE80211_IS_CHAN_PUREG(val2))
+                         in_pack->signal_info.carrier = carrier_80211g;
+-                    else if (IEEE80211_IS_CHAN_G(u2.u16))
++                    else if (IEEE80211_IS_CHAN_G(val2))
+                         in_pack->signal_info.carrier = carrier_80211g;
+-                    else if (IEEE80211_IS_CHAN_T(u2.u16))
++                    else if (IEEE80211_IS_CHAN_T(val2))
+                         in_pack->signal_info.carrier = carrier_80211a;/*XXX*/
+                     else
+                         in_pack->signal_info.carrier = carrier_unknown;
+-                    if ((u2.u16 & IEEE80211_CHAN_CCK) == IEEE80211_CHAN_CCK)
++                    if ((val2 & IEEE80211_CHAN_CCK) == IEEE80211_CHAN_CCK)
+                         in_pack->signal_info.encoding = encoding_cck;
+-                    else if ((u2.u16 & IEEE80211_CHAN_OFDM) == IEEE80211_CHAN_OFDM)
++                    else if ((val2 & IEEE80211_CHAN_OFDM) == IEEE80211_CHAN_OFDM)
+                         in_pack->signal_info.encoding = encoding_ofdm;
+-                    else if ((u2.u16 & IEEE80211_CHAN_DYN) == IEEE80211_CHAN_DYN)
++                    else if ((val2 & IEEE80211_CHAN_DYN) == IEEE80211_CHAN_DYN)
+                         in_pack->signal_info.encoding = encoding_dynamiccck;
+-                    else if ((u2.u16 & IEEE80211_CHAN_GFSK) == IEEE80211_CHAN_GFSK)
++                    else if ((val2 & IEEE80211_CHAN_GFSK) == IEEE80211_CHAN_GFSK)
+                         in_pack->signal_info.encoding = encoding_gfsk;
+                     else
+                         in_pack->signal_info.encoding = encoding_unknown;
+@@ -463,26 +448,26 @@ int kis_dlt_radiotap::handle_packet(const std::shared_ptr<kis_packet>& in_pack)
+                 case IEEE80211_RADIOTAP_RATE:
+                     /* strip basic rate bit & convert to kismet units */
+                     in_pack->signal_info.data_ok = true;
+-                    in_pack->signal_info.datarate = ((float) (u.u8 &~ 0x80) / 2) * 10;
++                    in_pack->signal_info.datarate = ((float) (static_cast<uint8_t>(val) &~ 0x80) / 2) * 10;
+                     break;
+                 case IEEE80211_RADIOTAP_ANTENNA:
+-                    record_antenna = u.u8;
++                    record_antenna = static_cast<uint8_t>(val);
+                     break;
+                 case IEEE80211_RADIOTAP_DBM_ANTSIGNAL:
+-                    record_signal = u.i8;
++                    record_signal = static_cast<int8_t>(static_cast<uint8_t>(val));
+                     signal_present = true;
+                     break;
+                 case IEEE80211_RADIOTAP_DBM_ANTNOISE:
+                     in_pack->signal_info.data_ok = true;
+                     in_pack->signal_info.signal_type = kis_l1_signal_type_dbm;
+-                    in_pack->signal_info.noise_dbm = u.i8;
++                    in_pack->signal_info.noise_dbm = static_cast<int8_t>(static_cast<uint8_t>(val));
+                     break;
+                 case IEEE80211_RADIOTAP_FLAGS:
+-                    if (u.u8 & IEEE80211_RADIOTAP_F_FCS) {
++                    if (val & IEEE80211_RADIOTAP_F_FCS) {
+                         fcs_cut = 4;
+                     }
+ 
+-                    if (u.u8 & IEEE80211_RADIOTAP_F_BADFCS) {
++                    if (val & IEEE80211_RADIOTAP_F_BADFCS) {
+                         fcs_flag_invalid = true;
+                     }
+ 
+@@ -492,7 +477,7 @@ int kis_dlt_radiotap::handle_packet(const std::shared_ptr<kis_packet>& in_pack)
+                     /* Convert to Kismet units...  No reason to use RSSI units
+                      * here since we know the conversion factor */
+                     radioheader->signal_type = kis_l1_signal_type_dbm;
+-                    radioheader->signal_dbm = int((float(u.u8) / float(u2.u8) * 255));
++                    radioheader->signal_dbm = int((float(static_cast<uint8_t>(val)) / float(static_cast<uint8_t>(val2)) * 255));
+                     break;
+ #endif
+                 default:
+diff --git a/phy_80211_components.cc b/phy_80211_components.cc
+index 4ca96f662..8869c2787 100644
+--- a/phy_80211_components.cc
++++ b/phy_80211_components.cc
+@@ -117,7 +117,7 @@ void dot11_tracked_ssid_alert::set_allowed_macs(std::vector<mac_addr> mvec) {
+ 
+     allowed_macs_vec->clear();
+ 
+-    for (auto i : mvec) {
++    for (const auto& i : mvec) {
+         auto e =
+             std::make_shared<tracker_element_mac_addr>(allowed_mac_id, i);
+         allowed_macs_vec->push_back(e);
+@@ -455,7 +455,7 @@ void dot11_advertised_ssid::set_dot11d_vec(std::vector<dot11_packinfo_dot11d_ent
+     auto d11dvec = get_tracker_dot11d_vec();
+     d11dvec->clear();
+ 
+-    for (auto x : vec) {
++    for (const auto& x : vec) {
+         auto ri =
+             Globalreg::globalreg->entrytracker->get_shared_instance_as<dot11_11d_tracked_range_info>(dot11d_country_entry_id);
+         ri->set_startchan(x.startchan);
+diff --git a/phy_80211_dissectors.cc b/phy_80211_dissectors.cc
+index b4ee3d91e..ee4c89fcc 100644
+--- a/phy_80211_dissectors.cc
++++ b/phy_80211_dissectors.cc
+@@ -2173,7 +2173,7 @@ int kis_80211_phy::packet_dot11_ie_dissector(kis_packet* in_pack, dot11_packinfo
+                     if (process_11d_country_list) {
+                         dot11d.parse_channels(ie_tag.tag_data());
+ 
+-                        for (auto c : *(dot11d.country_list())) {
++                        for (const auto& c : *(dot11d.country_list())) {
+                             dot11_packinfo_dot11d_entry ri;
+ 
+                             ri.startchan = c->first_channel();
+@@ -3221,7 +3221,7 @@ int kis_80211_phy::packet_dot11_wps_m3(const kis_packet* in_pack) {
+             return 0;
+ 
+         // Go through the fields until we find the MESSAGE_TYPE field
+-        for (auto i : *(wfa_wps->fields())) {
++        for (const auto& i : *(wfa_wps->fields())) {
+             auto msg = i->content_message_type();
+ 
+             if (msg != NULL && msg->messagetype() ==
+diff --git a/phy_bluetooth.cc b/phy_bluetooth.cc
+index 8364f8329..0dfdc1219 100644
+--- a/phy_bluetooth.cc
++++ b/phy_bluetooth.cc
+@@ -1415,7 +1415,7 @@ int kis_bluetooth_phy::packet_tracker_bluetooth(CHAINCALL_PARMS) {
+ 
+     uuid_vec->clear();
+ 
+-    for (auto u : btpi->service_uuid_vec) {
++    for (const auto& u : btpi->service_uuid_vec) {
+         auto tu = std::make_shared<tracker_element_uuid>(0, u);
+         uuid_vec->push_back(tu);
+     }
+diff --git a/phy_btle.cc b/phy_btle.cc
+index 171f6f9db..5fbf6e0da 100644
+--- a/phy_btle.cc
++++ b/phy_btle.cc
+@@ -936,7 +936,7 @@ int kis_btle_phy::common_classifier(CHAINCALL_PARMS) {
+             btle_dev->set_random_address_type(rtype);
+     }
+ 
+-    for (auto ad : *btle_info->btle_decode->advertised_data()) {
++    for (const auto& ad : *btle_info->btle_decode->advertised_data()) {
+         if (btle_info->btle_decode->pdu_type() == btle_info->btle_decode->pdu_adv_ind() ||
+                 btle_info->btle_decode->pdu_type() == btle_info->btle_decode->pdu_adv_scan_ind()) {
+             if (ad->length() > 31) {
+diff --git a/trackedelement.cc b/trackedelement.cc
+index 662b8e18f..042907de8 100644
+--- a/trackedelement.cc
++++ b/trackedelement.cc
+@@ -465,13 +465,9 @@ template<> std::string get_tracker_value(const shared_tracker_element& e) {
+     if (e->is_stringable())
+         return e->as_string();
+ 
+-#ifdef TE_TYPE_SAFETY
+     const auto es = fmt::format("invalid trackedelement access id {}, cannot use a {} "
+             "as a string", e->get_id(), e->get_type_as_string());
+     throw std::runtime_error(es);
+-#endif
+-
+-    return "";
+ }
+ 
+ template<> uint8_t get_tracker_value(const shared_tracker_element& e) {
+diff --git a/trackedelement.h b/trackedelement.h
+index c48664f4b..c4fae1d1a 100644
+--- a/trackedelement.h
++++ b/trackedelement.h
+@@ -1412,15 +1412,15 @@ public:
+         return value.load(order);
+     }
+ 
+-    void set(const N in, std::memory_order order = std::memory_order_seq_cst) volatile noexcept {
++    void set(const N in, std::memory_order order = std::memory_order_seq_cst) noexcept {
+         value.store(in, order);
+     }
+ 
+-    const N fetch_add(N val, std::memory_order order = std::memory_order_seq_cst) volatile noexcept {
++    const N fetch_add(N val, std::memory_order order = std::memory_order_seq_cst) noexcept {
+         return value.fetch_add(val, order);
+     }
+ 
+-    const N fetch_sub(N val, std::memory_order order = std::memory_order_seq_cst) volatile noexcept {
++    const N fetch_sub(N val, std::memory_order order = std::memory_order_seq_cst) noexcept {
+         return value.fetch_sub(val, order);
+     }
+ 
+diff --git a/uav_parsers/opendroneid.cc b/uav_parsers/opendroneid.cc
+index 895349475..aea703435 100644
+--- a/uav_parsers/opendroneid.cc
++++ b/uav_parsers/opendroneid.cc
+@@ -16,6 +16,7 @@
+     Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
+ 
++#include <bit>
+ #include <cstring>
+ 
+ #include "opendroneid.h"
+@@ -35,10 +36,7 @@ uint32_t le32(const uint8_t *p) {
+ }
+ 
+ int32_t le32s(const uint8_t *p) {
+-    uint32_t v = le32(p);
+-    int32_t r;
+-    std::memcpy(&r, &v, sizeof(r));
+-    return r;
++    return std::bit_cast<int32_t>(le32(p));
+ }
+ 
+ /* Fixed-width text field, trimmed at the first NUL */
+@@ -117,8 +115,7 @@ void decode_location(const uint8_t *m, location_msg& l) {
+         l.speed_valid = true;
+     }
+ 
+-    int8_t sv;
+-    std::memcpy(&sv, &m[4], 1);
++    auto sv = std::bit_cast<int8_t>(m[4]);
+     l.speed_v = sv * 0.5;
+     l.speed_v_valid = sv >= -124 && sv <= 124;
+ 

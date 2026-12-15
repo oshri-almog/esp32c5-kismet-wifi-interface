@@ -295,6 +295,46 @@ static void run(void) {
     IQ(Close)(env, NULL, h);
     check(atomic_load(&g_bias) == 0, "I/Q: close turns the bias-T off (librtlsdr's close leaves it on)");
 
+    /* HF: an R820T (Blog V3) samples it directly on the Q branch, and only below 24 MHz; an R828D
+     * (Blog V4) and a Blog V4 Lite (an R820T) upconvert it in librtlsdr itself, so they are left
+     * alone */
+    h = IQ(Open)(env, NULL, 3, 8901000, 250000, 400, 0, 0);
+    check(h != 0 && atomic_load(&g_direct) == 2, "I/Q: HF on an R820T opens with direct sampling on the Q branch");
+    IQ(Tune)(env, NULL, h, 136850000);
+    check(atomic_load(&g_direct) == 0, "I/Q: a retune above 24 MHz turns direct sampling off");
+    /* which re-initialises the tuner in librtlsdr: the manual gain and the IF filter set again */
+    check(atomic_load(&g_inits) == 1 && atomic_load(&g_gain_mode) == 1 && atomic_load(&g_gain) == 402,
+          "I/Q: after direct sampling, the tuner has its manual gain again");
+    check(atomic_load(&g_bw_set) == 1, "I/Q: after direct sampling, the tuner's IF filter is the sample rate's again");
+    IQ(Tune)(env, NULL, h, 8901000);
+    check(atomic_load(&g_direct) == 2, "I/Q: a retune back to HF turns it on again");
+    IQ(Close)(env, NULL, h);
+    h = IQ(Open)(env, NULL, 3, 8901000, 250000, -100, 0, 0);
+    IQ(Tune)(env, NULL, h, 136850000);
+    check(atomic_load(&g_inits) == 1 && atomic_load(&g_gain_mode) == 0 && atomic_load(&g_bw_set) == 1,
+          "I/Q: after direct sampling, automatic gain stays automatic, and the IF filter is set again");
+    IQ(Close)(env, NULL, h);
+    g_manufact = "RTLSDRBlog";
+    g_product = "Blog V4L";
+    h = IQ(Open)(env, NULL, 3, 8901000, 250000, -100, 0, 0);
+    check(h != 0 && atomic_load(&g_direct) == 0,
+          "I/Q: HF on a Blog V4 Lite (an R820T by its tuner type): no direct sampling, librtlsdr upconverts");
+    IQ(Close)(env, NULL, h);
+    g_product = "Blog V3";
+    h = IQ(Open)(env, NULL, 3, 8901000, 250000, -100, 0, 0);
+    check(h != 0 && atomic_load(&g_direct) == 2, "I/Q: HF on a Blog V3 (R820T): direct sampling");
+    IQ(Close)(env, NULL, h);
+    g_manufact = "Realtek";
+    g_product = "RTL2838UHIDIR";
+    h = IQ(Open)(env, NULL, 3, 404500000, 2400000, -100, 0, 0);
+    check(h != 0 && atomic_load(&g_direct) == 0, "I/Q: above 24 MHz an R820T uses its tuner");
+    IQ(Close)(env, NULL, h);
+    atomic_store(&g_tuner, 6);
+    h = IQ(Open)(env, NULL, 3, 8901000, 250000, -100, 0, 0);
+    check(h != 0 && atomic_load(&g_direct) == 0, "I/Q: HF on an R828D (Blog V4): no direct sampling, librtlsdr upconverts");
+    IQ(Close)(env, NULL, h);
+    atomic_store(&g_tuner, 5);
+
     /* no decoder yet: its samples are discarded, not dropped */
     h = IQ(Open)(env, NULL, 3, 404500000, 2400000, -100, 0, 0);
     ms(200);

@@ -3,7 +3,9 @@
 #              has its sdkconfig.defaults.esp32s3, with ESP-IDF v5.5.5 in Espressif's image (the
 #              same image and digest as firmware.yml)
 #   apk        the native parts (libusb, patched librtlsdr, rtl_433, dump978, rs1729's radiosonde
-#              decoders: android/native/sources.env), their tests on recordings, the unit tests and
+#              decoders, dumpvdl2, acarsdec, dumphfdl, iridium-sniffer, inmarsat-sniffer's JAERO
+#              code and the libraries they need: every pin is in android/native/sources.env, every
+#              licence in android/native/COPYING.md), their tests on recordings, the unit tests and
 #              the release APK, by android/build-env/build.sh, on GitHub's Ubuntu runner with its
 #              Android SDK; the APK is uploaded as the "android-app" artifact, and next to it, as
 #              "android-app-source", the corresponding source of its GPL programs (GPL-2.0 s. 3,
@@ -26,11 +28,15 @@ on:
     paths:
       - "android/**"
       - "firmware/**"
+      # the app's tests check the Aero and Iridium example and hostile records here
+      - "tests/sdr/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "android/**"
       - "firmware/**"
+      # the app's tests check the Aero and Iridium example and hostile records here
+      - "tests/sdr/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 
@@ -119,11 +125,15 @@ jobs:
           "$RUNNER_TEMP/adsb_test" "$RUNNER_TEMP/modes1.bin" > /dev/null
 
       # The app's UAT decoder and radiosonde front end, built for the runner with rs1729's decoders,
-      # on recordings from the pinned sources: dump978's 1143 sample messages bit for bit, the RS
+      # on recordings from the pinned sources: dump978's 1143 sample frames through its frame
+      # decoder (no UAT signal generator is in the repository, so not as I/Q here), the RS
       # repository's RS41 and DFM recordings decoded through kr-sonde as by the decoder alone, its
-      # iMet-1-AB named and left, and kr-sonde's scan. It leaves the PC builds the app's end-to-end
-      # unit tests run on. No radio; the radiosonde_auto_rx samples, unlicensed, are not used here.
-      - name: Native decoders on recordings (UAT, radiosondes)
+      # iMet-1-AB named and left, and kr-sonde's scan; kr-aero on JAERO's Aero-H recording (fetched
+      # at a pinned commit, its sha256 checked), as audio and placed in a dongle stream. It leaves
+      # the PC builds the app's end-to-end unit tests run on. No radio; the radiosonde_auto_rx
+      # samples, unlicensed, are not used here. (With ffmpeg on the runner, kr-aero's 600 bps test
+      # on JAERO's Opus recording runs too; without it, that one test is skipped.)
+      - name: Native decoders on recordings (UAT, radiosondes, Inmarsat Aero)
         run: |
           sh android/native/fetch-sources.sh
           sh android/native/test/run-native-tests.sh
@@ -151,6 +161,8 @@ jobs:
           KR_KEY_PASSWORD: ${{ secrets.KR_KEY_PASSWORD }}
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
+          # The NDK installed above, not the runner image's own (ANDROID_NDK_HOME is a newer one)
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           builds=""
           for d in firmware/build_c5 firmware/build_s3; do
             [ -f "$d/flasher_args.json" ] && builds="$builds $PWD/$d"

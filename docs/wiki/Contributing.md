@@ -149,7 +149,7 @@ What this means for a contribution:
 
 `kismet/datasource_esp32c5.h` makes the Kismet server understand the source type `esp32c5`. `kismet/capture_esp32c5/` is the C helper. Both are written to become part of Kismet itself, which is why they are GPL, and why the helper is built the way Kismet builds its own capture helpers.
 
-No Kismet release has them yet. `add-to-kismet.sh` copies them into a Kismet source tree at commit cfe427074. It then makes the edits a merge into Kismet would make:
+No Kismet release has them yet. `add-to-kismet.sh` copies them into a Kismet source tree at `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`). It then makes the edits a merge into Kismet would make:
 
 - it registers the source type in `kismet_server.cc`;
 - it adds the build and install rules to `Makefile.in`;

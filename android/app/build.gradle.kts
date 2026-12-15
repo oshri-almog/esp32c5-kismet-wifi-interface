@@ -84,6 +84,10 @@ android {
 tasks.withType<Test>().configureEach {
     val host = (project.findProperty("kr.hostdir") as String?)?.let { file(it) } ?: rootProject.file("native/build/host")
     if (host.isDirectory) systemProperty("kr.hostdir", host.absolutePath)
+    // iridium-sniffer's --kr-json lines of the PC build on recordings (IridiumContractTest): the
+    // native tests' (native/build/host/iridium), or a directory of them given as kr.iridiumdir
+    val iridium = (project.findProperty("kr.iridiumdir") as String?)?.let { file(it) } ?: File(host, "iridium")
+    if (iridium.isDirectory) systemProperty("kr.iridiumdir", iridium.absolutePath)
     // The native I/Q writer built for the PC as a JNI library (native/test/jni_host.c), which the
     // app's own Kotlin loads as libkrnative.so: its tests run over the real native code
     val jni = File(host, "jni")

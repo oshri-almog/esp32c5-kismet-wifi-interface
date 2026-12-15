@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mike Kershaw / Dragorn <dragorn@kismetwireless.net>
+Date: Fri, 6 Nov 2026 00:05:05 -0500
+Subject: [PATCH 4/4] core: guard the external io pointer (backport of the io
+ part of 08a4db1a)
+
+The probe of a source definition without type= cancels the losing probes while their io
+may be replaced: kis_datasource::close_source_async read io_ twice without a lock, raced its
+reset and crashed Kismet now and then at start. Only the external io part of upstream
+08a4db1a ("core: fix crashes, races and parsing bugs from the c++ review"): io_ is read
+through get_io() and replaced through swap_io(), under io_ptr_mutex.
+
+(backported from commit 08a4db1a8174b1416054f45f9993af1fa5e332cb)
+---
+ kis_datasource.cc | 41 ++++++++++++++++++++++++++---------------
+ kis_external.cc   | 39 ++++++++++++++++++++++++---------------
+ kis_external.h    | 19 +++++++++++++++++--
+ 3 files changed, 67 insertions(+), 32 deletions(-)
+
+diff --git a/kis_datasource.cc b/kis_datasource.cc
+index 374df1cc8..0e6f7bd0b 100644
+--- a/kis_datasource.cc
++++ b/kis_datasource.cc
+@@ -587,18 +587,23 @@ void kis_datasource::connect_remote(std::string in_definition, kis_datasource* i
+     // Unlock before attaching sockets
+     lk.unlock();
+ 
+-    if (io_ != nullptr) {
+-        io_->stop();
+-    }
+-
+     // Inherit the incoming io mode
+-    io_ = in_remote->move_io(shared_from_this());
++    auto io = in_remote->move_io(shared_from_this());
++
++    auto old_io = swap_io(io);
++    if (old_io != nullptr)
++        old_io->stop();
+ 
+     // Inherit the incoming closure
+     closure_cb = in_remote->move_closure_cb();
+ 
++    if (io == nullptr) {
++        trigger_error("remote capture connection closed before it could be attached");
++        return;
++    }
++
+     // Set the remote address
+-    set_int_source_remote_ip(io_->remote_addresss());
++    set_int_source_remote_ip(io->remote_addresss());
+ 
+     // Send an opensource
+     send_open_source(get_source_definition(), 0, in_cb);
+@@ -721,7 +726,9 @@ bool kis_datasource::begin_graceful_close() {
+ 
+     auto grace = close_grace_ms.load();
+ 
+-    if (grace == 0 || io_ == nullptr || io_->stopped() || cancelled)
++    auto io = get_io();
++
++    if (grace == 0 || io == nullptr || io->stopped() || cancelled)
+         return false;
+ 
+     if (!Globalreg::globalreg->kismet_config->fetch_opt_bool("datasource_graceful_close", true))
+@@ -799,11 +806,13 @@ void kis_datasource::abort_graceful_close(const std::string& in_reason,
+ }
+ 
+ void kis_datasource::close_source_async(std::function<void (void)> in_callback) {
+-    if (io_ == nullptr || (io_ != nullptr && io_->strand().running_in_this_thread())) {
++    auto io = get_io();
++
++    if (io == nullptr || io->strand().running_in_this_thread()) {
+         close_external_impl();
+         in_callback();
+     } else {
+-        boost::asio::post(io_->strand(),
++        boost::asio::post(io->strand(),
+                 std::packaged_task<void()>([this, in_callback]() mutable {
+                     close_external_impl();
+                     in_callback();
+@@ -813,10 +822,12 @@ void kis_datasource::close_source_async(std::function<void (void)> in_callback)
+ }
+ 
+ void kis_datasource::close_external() {
+-    if (io_ == nullptr || (io_ != nullptr && io_->strand().running_in_this_thread())) {
++    auto io = get_io();
++
++    if (io == nullptr || io->strand().running_in_this_thread()) {
+         close_external_impl();
+     } else {
+-        auto ft = boost::asio::post(io_->strand(),
++        auto ft = boost::asio::post(io->strand(),
+                 std::packaged_task<void()>([this]() mutable {
+                     close_external_impl();
+                 }));
+@@ -4096,10 +4107,10 @@ bool kis_datasource::launch_ipc() {
+         return false;
+     }
+ 
+-    if (io_ != nullptr) {
+-        io_->stop();
+-        io_->close();
+-        io_.reset();
++    auto old_io = swap_io(nullptr);
++    if (old_io != nullptr) {
++        old_io->stop();
++        old_io->close();
+     }
+ 
+     set_int_source_ipc_pid(-1);
+diff --git a/kis_external.cc b/kis_external.cc
+index d44d71277..b5a440114 100644
+--- a/kis_external.cc
++++ b/kis_external.cc
+@@ -443,17 +443,20 @@ bool kis_external_interface::attach_tcp_socket(tcp::socket& socket) {
+ 
+     cancelled = false;
+ 
+-    io_ = std::make_shared<kis_external_tcp>(shared_from_this(), socket);
+-    io_->start_read();
++    auto io = std::make_shared<kis_external_tcp>(shared_from_this(), socket);
++    swap_io(io);
++    io->start_read();
+ 
+     return true;
+ }
+ 
+ void kis_external_interface::close_external() {
+-    if (io_ == nullptr || (io_ != nullptr && io_->strand().running_in_this_thread())) {
++    auto io = get_io();
++
++    if (io == nullptr || io->strand().running_in_this_thread()) {
+         close_external_impl();
+     } else {
+-        auto ft = boost::asio::post(io_->strand(),
++        auto ft = boost::asio::post(io->strand(),
+                 std::packaged_task<void()>([this]() mutable {
+                     close_external_impl();
+                 }));
+@@ -484,10 +487,9 @@ void kis_external_interface::close_external_impl() {
+     // Under ext_mutex, which the ping timer takes; the datasource destructor waits for it
+     timetracker->cancel_timer(ping_timer_id);
+ 
+-    if (io_ != nullptr) {
+-        io_->close();
+-        io_.reset();
+-    }
++    auto io = swap_io(nullptr);
++    if (io != nullptr)
++        io->close();
+ 
+     if (closure_cb != nullptr) {
+         lk.unlock();
+@@ -714,9 +716,10 @@ bool kis_external_interface::run_ipc() {
+ 
+     ipctracker->register_ipc(ipc);
+ 
+-    io_ = std::make_shared<kis_external_ipc>(shared_from_this(), ipc, ipc_in, ipc_out);
++    auto io = std::make_shared<kis_external_ipc>(shared_from_this(), ipc, ipc_in, ipc_out);
++    swap_io(io);
+ 
+-    io_->start_read();
++    io->start_read();
+ 
+     return true;
+ }
+@@ -853,14 +856,16 @@ void kis_external_interface::start_write(const char *data, size_t len) {
+     if (cancelled)
+         return;
+ 
+-    if (io_ == nullptr) {
++    auto io = get_io();
++
++    if (io == nullptr) {
+         throw(std::runtime_error("kis_external tried to write with no io handler"));
+     }
+ 
+-    if (io_->stopped())
++    if (io->stopped())
+         return;
+ 
+-    io_->write(data, len);
++    io->write(data, len);
+ }
+ 
+ bool kis_external_interface::dispatch_rx_packet_v3(std::shared_ptr<boost::asio::streambuf> buffer, uint16_t command,
+@@ -1325,9 +1330,13 @@ void kis_external_interface::handle_packet_http_response_v3(uint32_t in_seqno,
+ 
+ void kis_external_interface::handle_packet_http_auth_request_v3(uint32_t in_seqno,
+         uint16_t code, const std::string_view& in_content) {
+-    if (io_->is_remote() && !allow_remote_web_auth_) {
++    auto io = get_io();
++    if (io == nullptr)
++        return;
++
++    if (io->is_remote() && !allow_remote_web_auth_) {
+         _MSG_ERROR("Remotely connected handler from {} requested a web auth token, which "
+-                "is blocked by the current Kismet config", io_->remote_addresss());
++                "is blocked by the current Kismet config", io->remote_addresss());
+         trigger_error("Remote handlers can not request web auth tokens, check your Kismet "
+                 "configuration");
+     } else {
+diff --git a/kis_external.h b/kis_external.h
+index 073b8081f..6b0361d54 100644
+--- a/kis_external.h
++++ b/kis_external.h
+@@ -331,8 +331,9 @@ public:
+         if (io_ == nullptr) {
+             _MSG_DEBUG("IO was already null!  uhoh!");
+         }
+-        auto io_ref = io_;
+-        io_ = nullptr;
++        auto io_ref = swap_io(nullptr);
++        if (io_ref == nullptr)
++            return nullptr;
+         io_ref->attach_interface(newif);
+         return io_ref;
+     }
+@@ -525,7 +526,21 @@ protected:
+ 
+     void start_write(const char *data, size_t len);
+ 
++    // io_ may be replaced from outside the strand; off-strand code copies it through
++    // get_io().  io_ptr_mutex guards only the pointer and is never held across io calls.
+     std::shared_ptr<kis_external_io> io_;
++    kis_mutex io_ptr_mutex;
++
++    std::shared_ptr<kis_external_io> get_io() {
++        std::lock_guard<kis_mutex> lk(io_ptr_mutex);
++        return io_;
++    }
++
++    std::shared_ptr<kis_external_io> swap_io(std::shared_ptr<kis_external_io> in_io) {
++        std::lock_guard<kis_mutex> lk(io_ptr_mutex);
++        io_.swap(in_io);
++        return in_io;
++    }
+ 
+ 
+     // Pipe IPC

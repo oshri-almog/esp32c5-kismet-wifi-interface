@@ -18,22 +18,23 @@ The `kismet/` folder is licensed GPL-2.0-or-later, like Kismet, so that it can b
 
 ## The Kismet commit
 
-The source was developed and tested against one Kismet commit:
+The project builds one Kismet commit (the source was developed and tested at `cfe427074`, then moved to this release; see [How It Works](How-It-Works)):
 
 | | |
 |---|---|
-| Commit | `cfe427074` (`cfe427074b7ffcfcbc055a123c1df3b3cde60d59`) |
-| Title | "Merge branch 'shrout1-ble-uuid-manufacturer-data'" |
-| Date | 16 September 2026 |
+| Release | `kismet-2026-10-R1` (`361328d9702457e7ba27b2be796a196180e765e8`), then the upstream fixes in `kismet/patches/` |
+| Title | "Bump versioning for release 2026-10-R1" |
+| Date | 29 October 2026 |
 
 ```bash
 git clone https://github.com/kismetwireless/kismet.git ~/src/kismet
-git -C ~/src/kismet checkout cfe427074
+git -C ~/src/kismet checkout kismet-2026-10-R1
+git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
 ```
 
 Git reports a "detached HEAD": the tree is on a fixed commit, not on a branch. That is what you want.
 
-A Kismet built from git names its version after the build date and the commit. The test Pi's build printed `Kismet 2026.09.0-cfe427074`: year, month, `0`, then the start of the commit hash. A build made in another month shows another date, and git may abbreviate the hash to a different length (the Docker build printed `cfe42707`). The commit part is what tells you which source you built.
+A Kismet built from git names its version after the build date and the commit. The R1 Docker image, built on 2026-11-29, prints `Kismet 2026.10.R1-9ea2ca0e9`. Builds of the earlier commit the project used, `cfe427074`, were named after the build date instead: the test Pi's printed `Kismet 2026.09.0-cfe427074` (year, month, `0`, then the start of the commit hash), and git may abbreviate the hash to a different length (an earlier Docker build printed `cfe42707`). The commit part is what tells you which source you built, except on R1: its `version.c` names `9ea2ca0e9`, the commit before the release's version bump, so every R1 build prints that, whatever was applied; `git -C kismet rev-parse --short HEAD` (`361328d97`) and `git -C kismet status` tell you the source there.
 
 Kismet's own documentation is at [kismetwireless.net](https://www.kismetwireless.net/docs/readme/intro/kismet/). The source tree has no `docs/` folder, and its `README.OLD` describes an older Kismet; do not follow it.
 
@@ -55,7 +56,7 @@ Newer commits have not been tested. To try one, first return the tree to Kismet'
    git -C ~/src/kismet checkout <commit>
    ```
 
-3. Run `add-to-kismet.sh`, `configure`, `make` and `make install` as for `cfe427074`, in the sections below.
+3. Run `add-to-kismet.sh`, `configure`, `make` and `make install` as for `kismet-2026-10-R1`, in the sections below.
 
 Cloning Kismet again into another folder works too, and keeps the tested tree as it is.
 
@@ -65,7 +66,7 @@ What can go wrong:
 - Each of the capture framework fixes (below) is skipped without a word when Kismet already has it, and skipped with a note when the code it replaces has changed, such as `capture_framework.c: cf_commit_packet has changed, its metadata leak not fixed`. The login and Host header fixes are recognised only as this script applies them, so a Kismet that fixed the login its own way gets the note `capture_framework.c: the websocket login has changed, it still goes in the URI`. The script carries on either way.
 - The C helper is built on Kismet's capture framework. If a newer Kismet changes that framework, the helper may no longer compile.
 
-For the Docker image, the same choice is the build argument `KISMET_REF`, for example `--build-arg KISMET_REF=<commit>`. Changing it rebuilds Kismet from the start. See [Docker Reference](Docker-Reference).
+For the Docker image, the same choice is the build argument `KISMET_REF`, for example `--build-arg KISMET_REF=<commit> --build-arg KISMET_PATCHES=`: the empty `KISMET_PATCHES` leaves out `kismet/patches/`, which are made against `kismet-2026-10-R1` and may not apply to another commit. Changing `KISMET_REF` rebuilds Kismet from the start. See [Docker Reference](Docker-Reference).
 
 ## What add-to-kismet.sh changes
 
@@ -82,15 +83,19 @@ Every change it makes, in the Kismet tree:
 | `datasource_esp32c5.h` | Copied in; on later runs, only when this project's copy differs |
 | `capture_esp32c5/capture_esp32c5.c`, `capture_esp32c5/Makefile.in` | Copied into a new folder; on later runs, likewise only when they differ |
 | `phy_itsg5.h`, `phy_itsg5.cc`, `its_decode.h`, `its_decode.c`, `http_data/js/kismet.ui.itsg5.js` | The ITSG5 phy, its decoder and its web UI module, copied in; on later runs, likewise only when they differ |
-| `kismet_server.cc` | Includes `datasource_esp32c5.h` and registers the `esp32c5` source type, right after Kismet's CatSniffer Zigbee source. Includes `phy_itsg5.h` and registers the ITSG5 phy after Kismet's last phy, the radiation one, so that Kismet's own phys keep their numbers |
+| `adsb_ext_records.h`, `phy_adsb_ext.h`, `phy_adsb_ext.cc`, `http_data/js/kismet.ui.adsb_ext.js` | The ADS-B phy's extension (aircraft from the Android app's UAT, VDL2, ACARS, HFDL, FLARM-band and SATCOM records) and its web UI module, copied in; likewise only when they differ |
+| `phy_adsb.h`, `phy_adsb.cc` | The extension's hooks: an include and a member in `phy_adsb.h`, its construction in `phy_adsb.cc`; and a fix to phy_adsb's parsed-JSON path, which refused an ICAO address given as a string and threw on one given as a number |
+| `radiosonde_records.h`, `phy_radiosonde.h`, `phy_radiosonde.cc`, `http_data/js/kismet.ui.radiosonde.js` | The RADIOSONDE phy and its web UI module, copied in; likewise only when they differ |
+| `phy_iridium.h`, `phy_iridium.cc`, `http_data/js/kismet.ui.iridium.js` | The IRIDIUM phy (satellites and each source's Iridium activity) and its web UI module, copied in; likewise only when they differ |
+| `kismet_server.cc` | Includes `datasource_esp32c5.h` and registers the `esp32c5` source type, right after Kismet's CatSniffer Zigbee source. Includes `phy_itsg5.h` and registers the ITSG5 phy after Kismet's last phy, the radiation one, so that Kismet's own phys keep their numbers; then the RADIOSONDE phy after it, and the IRIDIUM phy after that |
 | `configure.ac` | Always builds the helper, which needs only a serial port, so there is no platform test and no new dependency. Adds `capture_esp32c5/Makefile` to the generated files and a `ESP32-C5: yes` line to the summary |
-| `Makefile.in` | A build rule for `capture_esp32c5/kismet_cap_esp32c5`, a line in `make clean`, and install lines copied from both of the CatSniffer helper's install blocks, the plain one and the setuid one (see "Installing" below). The phy's two objects, `its_decode.c.o` and `phy_itsg5.cc.o`, in the `kismet` program's list |
+| `Makefile.in` | A build rule for `capture_esp32c5/kismet_cap_esp32c5`, a line in `make clean`, and install lines copied from both of the CatSniffer helper's install blocks, the plain one and the setuid one (see "Installing" below). The phy's two objects, `its_decode.c.o` and `phy_itsg5.cc.o`, in the `kismet` program's list, and `phy_adsb_ext.cc.o`, `phy_radiosonde.cc.o` and `phy_iridium.cc.o` |
 | `.gitignore` | Ignores the built helper |
 | `capture_framework.c` | Seven upstream bug fixes (next section) |
 | `capture_framework.h` | Three fields that the login fix needs, and one that the Host header fix needs |
 | `configure` | Regenerated with `aclocal -I m4 && autoconf` when `configure.ac` is newer than it (`autoconf` alone fails with "possibly undefined macro: AC_DEFINE") |
 
-It prints a line for each file it copies and each edit it makes, so a file changed several times is listed several times. A first run on a clean `cfe427074` tree:
+It prints a line for each file it copies and each edit it makes, so a file changed several times is listed several times. A first run on a clean `kismet-2026-10-R1` tree with `kismet/patches/` applied:
 
 ```text
   copied datasource_esp32c5.h
@@ -126,6 +131,28 @@ It prints a line for each file it copies and each edit it makes, so a file chang
   edited capture_framework.c
   edited capture_framework.c
   edited capture_framework.h
+  copied adsb_ext_records.h
+  copied phy_adsb_ext.h
+  copied phy_adsb_ext.cc
+  copied http_data/js/kismet.ui.adsb_ext.js
+  edited phy_adsb.h
+  edited phy_adsb.h
+  edited phy_adsb.cc
+  edited Makefile.in
+  edited phy_adsb.cc
+  copied radiosonde_records.h
+  copied phy_radiosonde.h
+  copied phy_radiosonde.cc
+  copied http_data/js/kismet.ui.radiosonde.js
+  edited kismet_server.cc
+  edited kismet_server.cc
+  edited Makefile.in
+  copied phy_iridium.h
+  copied phy_iridium.cc
+  copied http_data/js/kismet.ui.iridium.js
+  edited kismet_server.cc
+  edited kismet_server.cc
+  edited Makefile.in
   regenerating configure (needs autoconf and automake)
 Done. Now: cd /home/pi/src/kismet && ./configure && make
 ```
@@ -139,21 +166,55 @@ git -C ~/src/kismet status --short
 ```text
  M .gitignore
  M Makefile.in
+ M alertracker.cc
+ M bluetooth_parsers/btle_adtypes.cc
+ M bluetooth_parsers/btle_battery.cc
+ M bluetooth_parsers/btle_continuity.cc
+ M bluetooth_parsers/btle_sensor.cc
  M capture_framework.c
  M capture_framework.h
  M configure
  M configure.ac
+ M devicetracker.cc
+ M devicetracker_component.cc
+ M devicetracker_component_v2.cc
+ M devicetracker_httpd.cc
+ M kis_datasource.cc
+ M kis_dlt_radiotap.cc
+ M kis_external.cc
+ M kis_external.h
  M kismet_server.cc
+ M phy_80211_components.cc
+ M phy_80211_dissectors.cc
+ M phy_adsb.cc
+ M phy_adsb.h
+ M phy_bluetooth.cc
+ M phy_btle.cc
+ M trackedelement.cc
+ M trackedelement.h
+ M uav_parsers/opendroneid.cc
+?? adsb_ext_records.h
 ?? capture_esp32c5/
 ?? datasource_esp32c5.h
+?? http_data/js/kismet.ui.adsb_ext.js
+?? http_data/js/kismet.ui.iridium.js
 ?? http_data/js/kismet.ui.itsg5.js
+?? http_data/js/kismet.ui.radiosonde.js
 ?? its_decode.c
 ?? its_decode.h
+?? phy_adsb_ext.cc
+?? phy_adsb_ext.h
+?? phy_iridium.cc
+?? phy_iridium.h
 ?? phy_itsg5.cc
 ?? phy_itsg5.h
+?? phy_radiosonde.cc
+?? phy_radiosonde.h
+?? radiosonde_records.h
+?? wire_order.h
 ```
 
-That output, and the status, are from the current script on a clean `cfe427074` tree, in a container of the project's image build; a second run printed only its `Done.` line.
+That output, and the status, are from the current script on a clean `kismet-2026-10-R1` tree with `kismet/patches/` applied, in a container of the project's image build (2026-12-15); a second run printed only its `Done.` line. The status also lists what the patches change: `alertracker.cc`, the `bluetooth_parsers/` and `uav_parsers/` files, `devicetracker*.cc`, `kis_datasource.cc`, `kis_dlt_radiotap.cc`, `kis_external.*`, `phy_80211_*.cc`, `phy_bluetooth.cc`, `phy_btle.cc`, `trackedelement.*` and the new `wire_order.h`; the script itself changes `phy_adsb.h` and `phy_adsb.cc` (the ADS-B extension's hooks), `kismet_server.cc` and `Makefile.in`.
 
 Running the script again is safe: every edit is skipped when it is already there, a file is copied only when its content differs from the tree's copy, and `configure` is regenerated only when `configure.ac` is newer than it. A second run changes no file and prints only its `Done.` line. That is how an updated helper gets into the tree without rebuilding more than it has to ("Rebuilding after a helper change" below). On the test Pi (2026-10-02), a run after updating this project printed only the two helper files it copied and the framework edits that were new, `datasource_esp32c5.h` kept its time, and a second run changed nothing.
 
@@ -210,7 +271,7 @@ A run that applies a fix changes `capture_framework.c`, and the login and Host h
 
 ## Dependencies
 
-What Kismet's `configure` at `cfe427074` does when a package is missing, with the Debian and Ubuntu package names:
+What Kismet's `configure` does when a package is missing (checked at the earlier commit `cfe427074`, not yet again at R1), with the Debian and Ubuntu package names:
 
 | Package | What it is for | If it is missing |
 |---|---|---|
@@ -374,7 +435,7 @@ Once the whole tree has been built, `make -C capture_esp32c5` in it builds only 
 | `lib/pkgconfig/` | `kismet.pc` |
 
 - **Config files are never replaced.** An existing file stays, with the message `<file> already exists; it will not be automatically replaced.` `make forceconfigs` overwrites them all with Kismet's stock versions. Keep your own settings in `kismet_site.conf`, which `make install` never creates or touches ([Kismet Configuration](Kismet-Configuration)).
-- **The helper must sit next to `kismet`.** Kismet starts capture helpers only from its own `bin` folder (`helper_binary_path=%B`). A missing helper shows as `Unable to find driver for '<definition>'` for a source without `type=`. With `type=esp32c5`, Kismet at this commit does not say so: it stops at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace.
+- **The helper must sit next to `kismet`.** Kismet starts capture helpers only from its own `bin` folder (`helper_binary_path=%B`). A missing helper shows as `Unable to find driver for '<definition>'` for a source without `type=`. Kismet as the project builds it (R1 with `kismet/patches/`) adds `The closest matching driver said: Capture tool not installed` to that line, and with `type=esp32c5` logs `ERROR: Data source '<definition>' failed to launch: Capture tool not installed` and keeps running. At `cfe427074`, Kismet did not say so: with `type=esp32c5` it stopped at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace.
 - **`DESTDIR`** is honoured, for staging an install elsewhere. The Docker build uses `make install DESTDIR=/out INSTUSR=root INSTGRP=root SUIDGROUP=root`.
 
 ### Owners, groups and the kismet group
@@ -451,8 +512,8 @@ Kismet compiles with debug information and `make install` copies the programs as
 
 | Command | Prints | Exit status |
 |---|---|---|
-| `kismet --version` | `Kismet 2026.09.0-cfe427074` (test Pi) | 1 (Kismet always exits 1 here) |
-| `kismet_cap_esp32c5 --version` | The same version without the word `Kismet`, for example `2026.09.0-cfe427074` | 0 |
+| `kismet --version` | `Kismet 2026.09.0-cfe427074` (test Pi, earlier commit `cfe427074`; R1 prints for example `Kismet 2026.10.R1-9ea2ca0e9`) | 1 (Kismet always exits 1 here) |
+| `kismet_cap_esp32c5 --version` | The same version without the word `Kismet`, for example `2026.09.0-cfe427074`, or `2026.10.R1-9ea2ca0e9` on R1 | 0 |
 | `kismet_cap_esp32c5 --list` | The boards it can see, on stderr, hence `2>&1` | 2 |
 | `kismet_cap_esp32c5 --help` | The usage of Kismet's capture framework, with the remote capture options | 255 |
 
@@ -566,7 +627,7 @@ git -C ~/src/kismet clean -xfd
 | `does not look like a Kismet source tree` | The script was given the wrong path | Give it the top folder of the Kismet clone |
 | The script fails because `aclocal` or `autoconf` is not found | autoconf or automake is missing | `sudo apt-get install autoconf automake`, then run the script again |
 | The script stops after `regenerating configure` with `configure.ac:83: error: possibly undefined macro: AC_DEFINE` (and the same for `AC_MSG_WARN` and `AC_MSG_ERROR`) | pkg-config is missing, so `aclocal` cannot find its macros | `sudo apt-get install pkg-config`, then run the script again |
-| `anchor not found, Kismet has changed: ...` | The tree is on a Kismet commit the script does not know | Check out `cfe427074`, or see "Trying a newer Kismet" |
+| `anchor not found, Kismet has changed: ...` | The tree is on a Kismet commit the script does not know | Check out `kismet-2026-10-R1` and apply `kismet/patches/`, or see "Trying a newer Kismet" |
 | `configure: error: Package requirements (librtlsdr) were not met` | No librtlsdr, and `--disable-librtlsdr` not given | Add `--disable-librtlsdr` |
 | `Package requirements (libmosquitto) were not met` | No `libmosquitto-dev` | Install it, or add `--disable-mosquitto` |
 | `Package requirements (libwebsockets >= 3.1.0) were not met` | No `libwebsockets-dev` | Install it |
@@ -578,8 +639,8 @@ git -C ~/src/kismet clean -xfd
 | `/usr/bin/install: cannot change ownership of '...': Operation not permitted` | `make install` as a normal user without the variables: it tries to make root the owner | Pass `INSTUSR`, `INSTGRP` and `SUIDGROUP`; see "Owners, groups and the kismet group" |
 | `/usr/bin/install: invalid group 'kismet'` | `make install` as root, with no `kismet` group | See "Owners, groups and the kismet group" |
 | A source fails with `Unable to find driver for '<definition>'` | `kismet_cap_esp32c5` is not in the same `bin` folder as `kismet`, or the definition is one the helper does not accept ([Install on Linux](Install-on-Linux)) | Install both from the same tree with the same prefix |
-| Kismet stops at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace | A source with `type=esp32c5`, while `kismet_cap_esp32c5` is not in the same `bin` folder as `kismet` | Install both from the same tree with the same prefix |
+| `ERROR: Data source '<definition>' failed to launch: Capture tool not installed` (at `cfe427074`, Kismet stopped at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace instead) | A source with `type=esp32c5`, while `kismet_cap_esp32c5` is not in the same `bin` folder as `kismet` | Install both from the same tree with the same prefix |
 | `IPC cannot run binary ...` | Installed with `make suidinstall`, and the user is not in `kismet` | Add the user to `kismet` and log in again, or use `make install` |
-| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every start | Upstream Kismet at this commit | Nothing; it is harmless |
+| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every start | Upstream Kismet at `cfe427074`, the commit the project built before; R1 does not log it | Nothing; it is harmless |
 
 More on [Troubleshooting](Troubleshooting).

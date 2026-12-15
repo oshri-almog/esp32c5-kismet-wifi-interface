@@ -1,0 +1,50 @@
+# Hostile and malformed Iridium records, for the Kismet side of the Iridium contract (contract.md)
+# and the app's own check (IridiumAdapter.problem, which must refuse every one of them before it
+# reaches Kismet). Each line: {"type", "tag", "json"}. Before each a line says what a consumer must
+# make of it (contract-hostile.md has the reasons):
+#     # expect STATUS -- why
+# STATUS is reject (no device, nothing kept: the whole record, not a field of it) or
+# ignore (a type the consumer does not take). All identities are test identities.
+
+# expect reject -- the ACARS text, which the contract never carries
+{"type": "satcom", "tag": "h01", "json": {"link":"iridium","registration":"TEST01","direction":"air_to_ground","flight":"TST001","label":"H1","mode":"2","block_id":"1","more":false,"freq_khz":1625865,"level_db":20.65,"text":"TEST TEXT NEVER SENT"}}
+# expect reject -- a ring alert's page: a TMSI
+{"type": "iridium_sat", "tag": "h02", "json": {"sat_id":120,"beam_id":7,"source":"ira","frames":1,"freq_khz":1626262,"level_db":24.85,"tmsi":"7E570001"}}
+# expect reject -- a flight in a block to the aircraft (the flight is only in the aircraft's own blocks)
+{"type": "satcom", "tag": "h03", "json": {"link":"iridium","registration":"TEST02","direction":"ground_to_air","flight":"TST002","label":"SA","mode":"2","more":false,"freq_khz":1625639,"level_db":22.91}}
+# expect reject -- a registration that is text, not an identifier
+{"type": "satcom", "tag": "h04", "json": {"link":"iridium","registration":"<script>alert(1)</script>","direction":"air_to_ground","label":"H1","mode":"2","more":false,"freq_khz":1625865,"level_db":20.65}}
+# expect reject -- a registration longer than ACARS's 7 characters
+{"type": "satcom", "tag": "h05", "json": {"link":"iridium","registration":"TEST0123456789","direction":"air_to_ground","label":"H1","mode":"2","more":false,"freq_khz":1625865,"level_db":20.65}}
+# expect reject -- a frequency outside the Iridium band
+{"type": "satcom", "tag": "h06", "json": {"link":"iridium","registration":"TEST01","direction":"air_to_ground","label":"H1","mode":"2","more":false,"freq_khz":1090000,"level_db":20.65}}
+# expect reject -- registration missing
+{"type": "satcom", "tag": "h07", "json": {"link":"iridium","direction":"air_to_ground","label":"H1","mode":"2","more":false,"freq_khz":1625865,"level_db":20.65}}
+# expect reject -- another link than iridium
+{"type": "satcom", "tag": "h08", "json": {"link":"inmarsat","registration":"TEST01","direction":"air_to_ground","label":"H1","mode":"2","more":false,"freq_khz":1625865,"level_db":20.65}}
+# expect reject -- a position in a satcom record (the contract has none: no position from ACARS)
+{"type": "satcom", "tag": "h09", "json": {"link":"iridium","registration":"TEST01","direction":"air_to_ground","label":"H1","mode":"2","more":false,"freq_khz":1625865,"level_db":20.65,"lat":0.5,"lon":0.5}}
+# expect reject -- a satellite id outside 0-127
+{"type": "iridium_sat", "tag": "h10", "json": {"sat_id":300,"beam_id":7,"source":"ira","frames":1,"freq_khz":1626262,"level_db":24.85}}
+# expect reject -- beam 0 (beams are 1-48)
+{"type": "iridium_sat", "tag": "h11", "json": {"sat_id":120,"beam_id":0,"source":"ira","frames":1,"freq_khz":1626262,"level_db":24.85}}
+# expect reject -- a position from a broadcast (only ring alerts give the satellite's)
+{"type": "iridium_sat", "tag": "h12", "json": {"sat_id":121,"beam_id":23,"source":"ibc","frames":1,"freq_khz":1625354,"level_db":22.42,"lat":-0.2,"lon":0.6,"alt_km":780}}
+# expect reject -- lat and lon without alt_km
+{"type": "iridium_sat", "tag": "h13", "json": {"sat_id":120,"beam_id":7,"source":"ira","frames":1,"freq_khz":1626262,"level_db":24.85,"lat":0.39,"lon":-0.29}}
+# expect reject -- an altitude no satellite flies at: a beam's centre on the ground, not the satellite
+{"type": "iridium_sat", "tag": "h14", "json": {"sat_id":120,"beam_id":7,"source":"ira","frames":1,"freq_khz":1626262,"level_db":24.85,"lat":0.39,"lon":-0.29,"alt_km":0}}
+# expect reject -- frames 0
+{"type": "iridium_sat", "tag": "h15", "json": {"sat_id":120,"beam_id":7,"source":"ira","frames":0,"freq_khz":1626262,"level_db":24.85}}
+# expect reject -- a level that is not a number
+{"type": "iridium_sat", "tag": "h16", "json": {"sat_id":120,"beam_id":7,"source":"ira","frames":1,"freq_khz":1626262,"level_db":"loud"}}
+# expect reject -- uplink levels without uplink bursts
+{"type": "iridium_activity", "tag": "h17", "json": {"interval_s":60,"bursts_dl":0,"bursts_ul":0,"bursts_other":0,"ul_level_db_max":19.4,"ul_level_db_mean":19.4,"ira":0,"ibc":0,"acars":0,"satellites":0}}
+# expect reject -- a handset's frequency and level: nothing of any one burst is in an activity record
+{"type": "iridium_activity", "tag": "h18", "json": {"interval_s":60,"bursts_dl":3,"bursts_ul":1,"bursts_other":0,"ul_level_db_max":19.4,"ul_level_db_mean":19.4,"dl_level_db_max":30.5,"ira":1,"ibc":1,"acars":0,"satellites":2,"ul_freq_khz":1625940}}
+# expect reject -- center_khz without span_khz
+{"type": "iridium_activity", "tag": "h19", "json": {"interval_s":60,"center_khz":1625500,"bursts_dl":0,"bursts_ul":0,"bursts_other":0,"ira":0,"ibc":0,"acars":0,"satellites":0}}
+# expect reject -- not a JSON object
+{"type": "satcom", "tag": "h20", "json": ["TEST01","H1"]}
+# expect ignore -- a type the contract does not have (voice)
+{"type": "iridium_voc", "tag": "h21", "json": {"sat_id":120,"data":"00ff"}}

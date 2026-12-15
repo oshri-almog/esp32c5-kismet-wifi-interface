@@ -252,7 +252,7 @@ On Linux both remote helpers also look, before each connection, whether another 
 
 A capture helper alone cannot add a source type to Kismet. The server needs a builder for the type compiled in and registered in `kismet_server.cc`. A stock Kismet refuses these sources. Its code has a message for each case: a definition with `type=esp32c5` gets `Unable to find datasource for 'esp32c5'`, and a remote helper's source is refused with `Kismet could not find a datasource driver for incoming remote source 'esp32c5' defined as '<definition>'` in Kismet's log. This applies to remote capture too: even when every board is on another machine, the Kismet server must be the patched one.
 
-No Kismet release includes the source yet, so Kismet is built from source at commit `cfe427074`, the commit the source was developed against. [`kismet/add-to-kismet.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/add-to-kismet.sh) prepares the tree:
+No Kismet release includes the source yet, so Kismet is built from source at `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`). The source was developed and checked at `cfe427074`; the project now builds R1. [`kismet/add-to-kismet.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/add-to-kismet.sh) prepares the tree:
 
 1. Copies `datasource_esp32c5.h`, the `capture_esp32c5/` directory and the ITSG5 phy's files (`phy_itsg5.h`, `phy_itsg5.cc`, `its_decode.h`, `its_decode.c` and `http_data/js/kismet.ui.itsg5.js`) into the tree.
 2. Includes and registers the builder in `kismet_server.cc`, and the ITSG5 phy after Kismet's last phy, so that Kismet's own phys keep their numbers; adds the phy's two objects to the `kismet` binary in `Makefile.in`.

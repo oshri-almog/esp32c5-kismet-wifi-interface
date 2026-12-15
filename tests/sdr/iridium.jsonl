@@ -1,0 +1,46 @@
+# Iridium records (satcom, iridium_sat, iridium_activity) as the Android app's Iridium preset sends
+# them, for tools/sdr_replay.py --source rtladsb --channel 1625.500000MHz. Every one is real output:
+# the PC build of the app's iridium-sniffer and patch (--kr-json) on a synthetic bench recording of
+# test identities (satellites 120-123 near 0N 0E, registrations TEST01 and TEST02, flight TST001;
+# 2.4 MS/s at 1625.5 MHz, 12 dB SNR in 40 kHz), through the app's adapter. The recording's ring
+# alerts also page a test TMSI and its ACARS carry a text: neither is in any record. The activity
+# record covers the whole 20 s recording (the source stopped at its end). Pick them with --tag.
+
+# ex01: satellite 121 beam 23 from a broadcast, no position
+{"type": "iridium_sat", "tag": "ex01", "json": {"sat_id":121,"beam_id":23,"source":"ibc","freq_khz":1625354,"level_db":22.42,"frames":1}}
+
+# ex02: satellite 123 beam 12 from a ring alert, with its position
+{"type": "iridium_sat", "tag": "ex02", "json": {"sat_id":123,"beam_id":12,"source":"ira","freq_khz":1626268,"level_db":25.8,"lat":-0.71,"lon":-0.8,"alt_km":778,"frames":1}}
+
+# ex03: satellite 120 beam 7 from a ring alert, with its position
+{"type": "iridium_sat", "tag": "ex03", "json": {"sat_id":120,"beam_id":7,"source":"ira","freq_khz":1626262,"level_db":24.85,"lat":0.39,"lon":-0.29,"alt_km":781,"frames":1}}
+
+# ex04: satellite 122 beam 41 from a broadcast, no position
+{"type": "iridium_sat", "tag": "ex04", "json": {"sat_id":122,"beam_id":41,"source":"ibc","freq_khz":1624604,"level_db":21.9,"frames":1}}
+
+# ex05: satellite 121 beam 23 from a ring alert, with its position
+{"type": "iridium_sat", "tag": "ex05", "json": {"sat_id":121,"beam_id":23,"source":"ira","freq_khz":1626275,"level_db":26.12,"lat":-0.19,"lon":0.61,"alt_km":781,"frames":1}}
+
+# ex06: satellite 122 beam 41 from a ring alert, with its position
+{"type": "iridium_sat", "tag": "ex06", "json": {"sat_id":122,"beam_id":41,"source":"ira","freq_khz":1626280,"level_db":21.77,"lat":0.8,"lon":0.1,"alt_km":781,"frames":1}}
+
+# ex07: satellite 123 beam 12 from a broadcast, no position
+{"type": "iridium_sat", "tag": "ex07", "json": {"sat_id":123,"beam_id":12,"source":"ibc","freq_khz":1625354,"level_db":24.38,"frames":1}}
+
+# ex08: satellite 120 beam 7 from a broadcast, no position
+{"type": "iridium_sat", "tag": "ex08", "json": {"sat_id":120,"beam_id":7,"source":"ibc","freq_khz":1624604,"level_db":26.26,"frames":1}}
+
+# ex09: an aircraft's uplink ACARS block: registration, flight, label H1
+{"type": "satcom", "tag": "ex09", "json": {"link":"iridium","registration":"TEST01","direction":"air_to_ground","flight":"TST001","label":"H1","mode":"2","block_id":"1","more":false,"freq_khz":1625865,"level_db":20.65}}
+
+# ex10: an aircraft's uplink ACARS block: registration, flight, label H1
+{"type": "satcom", "tag": "ex10", "json": {"link":"iridium","registration":"TEST01","direction":"air_to_ground","flight":"TST001","label":"H1","mode":"2","block_id":"1","more":false,"freq_khz":1625865,"level_db":19.04}}
+
+# ex11: a downlink ACARS block to an aircraft: no flight
+{"type": "satcom", "tag": "ex11", "json": {"link":"iridium","registration":"TEST02","direction":"ground_to_air","label":"SA","mode":"2","block_id":"A","more":false,"freq_khz":1625639,"level_db":22.91}}
+
+# ex12: a downlink ACARS block to an aircraft: no flight
+{"type": "satcom", "tag": "ex12", "json": {"link":"iridium","registration":"TEST02","direction":"ground_to_air","label":"SA","mode":"2","block_id":"A","more":false,"freq_khz":1625639,"level_db":23.7}}
+
+# ex13: the activity of the recording: bursts by direction, what was decoded
+{"type": "iridium_activity", "tag": "ex13", "json": {"interval_s":19,"center_khz":1625500,"span_khz":2400,"bursts_dl":185,"bursts_ul":162,"bursts_other":0,"ul_level_db_max":24.77,"ul_level_db_mean":21.27,"dl_level_db_max":27.94,"ira":108,"ibc":54,"acars":11,"satellites":4}}

@@ -176,7 +176,7 @@ With compose, put `ESP32C5_DEMO=its` and `ESP32C5_NGV=on` in `.env`, or in front
    [esp32c5-kismet] Kismet starts with 1 source(s)
    ```
 
-   followed by Kismet's own start-up messages. Among them, three lines that look alarming are normal: `ERROR: Tried to re-register duplicate alert FLIPPERZERO` appears at every start of this Kismet version, `ROOTUSER` warns that Kismet runs as root (it does, inside the container), and `LOGDISABLED` appears under compose, which turns logging off.
+   followed by Kismet's own start-up messages. Among them, two lines that look alarming are normal: `ROOTUSER` warns that Kismet runs as root (it does, inside the container), and `LOGDISABLED` appears under compose, which turns logging off. Images of `cfe427074`, the commit the project built before R1, also logged `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every start; it is harmless.
 
 2. **Data Sources** (in the web UI's menu) lists one source, `demo`, of type `esp32c5`, running. Its hardware reads `ESP32-C5`: a fake board has no MAC to show. That is what Kismet reports through its REST API, which the tests checked; of the web UI, only the V2X tab and the V2X device details were looked at, in headless Edge (row `its` below).
    - Wi-Fi: Kismet hops 42 channels at 5 hops a second, so one pass takes about 8.4 s. The source's channel field keeps showing `6` while it hops: Kismet shows a hopping source's start channel. Each packet's channel is the real one.

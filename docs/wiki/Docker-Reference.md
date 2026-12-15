@@ -35,7 +35,7 @@ The tag `v0.1.0` made exactly the release-tag row: `0.1.0`, `0.1`, `latest` and 
 
 ### Kismet version inside
 
-`kismet --version` prints `Kismet <year>.<month>.0-<commit>`: Kismet builds its version from the **build date** and the short commit hash. An image built on 2 October 2026 prints `Kismet 2026.10.0-cfe42707`, and its `kismet_cap_esp32c5 --version` prints `2026.10.0-cfe42707`; one built in September printed `2026.09.0-cfe42707`. So two images of the same Kismet commit can show different versions. The Kismet commit is `cfe427074` (`cfe427074b7ffcfcbc055a123c1df3b3cde60d59`, 16 September 2026), because no Kismet release includes this source yet.
+`kismet --version` prints `Kismet <version>-<commit>`, the version Kismet's build gives itself and the short hash of the tree it was built from. The image's Kismet is the release `kismet-2026-10-R1` (`361328d9702457e7ba27b2be796a196180e765e8`) with the upstream fixes in `kismet/patches/`, plus this source, because no Kismet release includes this source yet. An image built from it on 29 November 2026 prints `Kismet 2026.10.R1-9ea2ca0e9`, and its `kismet_cap_esp32c5 --version` prints `2026.10.R1-9ea2ca0e9` (`9ea2ca0e9` is not a hash of the tree you built: R1's `version.c` names the commit before the release's version bump, so every R1 build prints it, patched or not; the checkout itself is `361328d97`). Images of the earlier commit the project built, `cfe427074`, printed a version made from the build date instead, such as `Kismet 2026.10.0-cfe42707` for one built on 2 October 2026, so two images of that commit could show different versions.
 
 | Command | Exit status |
 |---|---|
@@ -69,7 +69,7 @@ Everything runs as root: the image sets no `USER`. Kismet raises its `ROOTUSER` 
 
 | Stage | Built from | What it does |
 |---|---|---|
-| `build` | `DEBIAN` | Installs the build tools, clones Kismet at `KISMET_REF`, applies `kismet/add-to-kismet.sh` with stand-ins for the helper's source and for the files of the ITSG5 phy, the ADSB phy's extension and the RADIOSONDE phy, configures and compiles Kismet, applies the script again with their real files and compiles what they change, builds the real helper, installs everything into `/out`, strips debug information, and works out which Debian packages the programs need at run time. |
+| `build` | `DEBIAN` | Installs the build tools, clones Kismet at `KISMET_REF`, applies `kismet/patches/` (unless `KISMET_PATCHES` is empty), then `kismet/add-to-kismet.sh` with stand-ins for the helper's source and for the files of the ITSG5 phy, the ADSB phy's extension and the RADIOSONDE and IRIDIUM phys, configures and compiles Kismet, applies the script again with their real files and compiles what they change, builds the real helper, installs everything into `/out`, strips debug information, and works out which Debian packages the programs need at run time. |
 | `kismet` | `DEBIAN` | Installs only those run-time packages, copies `/out`, the site configuration and the entrypoint, and checks that `kismet` and `kismet_cap_esp32c5` both start. Declares the volumes, the port and the entrypoint. |
 | `demo` | `kismet` | Adds `python3` and the fake board, and sets `ESP32C5_DEMO=wifi`. |
 | last, unnamed | `kismet` | Makes a plain `docker build` produce the Kismet image, not the demo. |
@@ -87,7 +87,8 @@ Run both from the repository root: the build context is the whole repository, fi
 |---|---|---|
 | `DEBIAN` | `debian:trixie-slim` | Base image of the `build` and `kismet` stages. |
 | `KISMET_REPO` | `https://github.com/kismetwireless/kismet.git` | Where Kismet is cloned from. |
-| `KISMET_REF` | `cfe427074` | The Kismet commit to build. If a commit has moved the lines `add-to-kismet.sh` edits, the build stops with `anchor not found, Kismet has changed: ...`. |
+| `KISMET_REF` | `361328d9702457e7ba27b2be796a196180e765e8` (the commit of the tag `kismet-2026-10-R1`, pinned by its id so that a moved tag cannot change the build) | The Kismet commit (or tag) to build. If a commit has moved the lines `add-to-kismet.sh` edits, the build stops with `anchor not found, Kismet has changed: ...`. |
+| `KISMET_PATCHES` | `yes` | Anything but empty applies the upstream fixes in `kismet/patches/` (made after `kismet-2026-10-R1`; its `README.md` lists them) before `add-to-kismet.sh`. Set it empty (`--build-arg KISMET_PATCHES=`) with another `KISMET_REF`: the patches are made against the release and may not apply elsewhere. |
 | `JOBS` | empty | Parallel compilers for Kismet. Empty: worked out from memory, as below. |
 
 Pass them with `--build-arg`, for example `--build-arg JOBS=2`.
@@ -98,7 +99,7 @@ Some files need more than 1.5 GB. On the 8 GB Pi, one Kismet file (`phy_80211.cc
 
 <!-- VERIFY: a Docker build on a 2 GB Pi, with and without swap -->
 
-**Build arguments and the cache.** Changing `JOBS`, `KISMET_REF`, `KISMET_REPO` or `DEBIAN` from one build to the next misses Docker's cache from that point, so Kismet compiles again. A test showed it for `JOBS`: after a build without it, a build with `--build-arg JOBS=2` started over at the build stage's package install. Keep `JOBS` at one value, or unset.
+**Build arguments and the cache.** Changing `JOBS`, `KISMET_REF`, `KISMET_REPO`, `KISMET_PATCHES` or `DEBIAN` from one build to the next misses Docker's cache from that point, so Kismet compiles again. So does a change to `kismet/patches/*.patch`, which the image copies in just before Kismet's clone. A test showed it for `JOBS`: after a build without it, a build with `--build-arg JOBS=2` started over at the build stage's package install. Keep `JOBS` at one value, or unset.
 
 ### Build and run-time packages
 
@@ -109,13 +110,14 @@ Some files need more than 1.5 GB. On the 8 GB Pi, one Kismet file (`phy_80211.cc
 
 ### What a change rebuilds
 
-Kismet is built first with stand-ins for the helper's source and for the ITSG5 phy, the ADSB phy's extension and the RADIOSONDE phy, so that the long Kismet layer stays cached while only the helper or one of those changes.
+Kismet is built first with stand-ins for the helper's source and for the ITSG5 phy, the ADSB phy's extension and the RADIOSONDE and IRIDIUM phys, so that the long Kismet layer stays cached while only the helper or one of those changes.
 
 | Changed | What rebuilds |
 |---|---|
 | `kismet/capture_esp32c5/capture_esp32c5.c` | The helper, its install, the strip and package steps, and the run-time stage; when you build the demo, the whole demo stage too. Kismet stays cached. |
 | `kismet/phy_itsg5.h`, `kismet/phy_itsg5.cc`, `kismet/its_decode.h`, `kismet/its_decode.c`, `kismet/http_data/js/kismet.ui.itsg5.js` | The phy layer: those files, `kismet_server.cc`, which includes the phy's header, and the link of `kismet`, with as many compilers as the Kismet build; then everything after it, as for the helper. The rest of Kismet stays cached. On the Windows PC the phy layer took about 1 to 1.5 minutes. |
-| `kismet/phy_adsb_ext.h`, `kismet/phy_adsb_ext.cc`, `kismet/adsb_ext_records.h`, `kismet/http_data/js/kismet.ui.adsb_ext.js`, `kismet/phy_radiosonde.h`, `kismet/phy_radiosonde.cc`, `kismet/radiosonde_records.h`, `kismet/http_data/js/kismet.ui.radiosonde.js` | The same phy layer: the files that changed, and what includes their headers (`kismet_server.cc`; `phy_adsb.cc` and `datasource_rtladsb.cc` for the extension, through `phy_adsb.h`), and the link of `kismet`; then everything after it. Not timed: `docker/Dockerfile` has not been built with these files yet ([Aircraft and Radiosondes](Aircraft-and-Radiosondes#what-has-been-checked-and-what-has-not)). |
+| `kismet/phy_adsb_ext.h`, `kismet/phy_adsb_ext.cc`, `kismet/adsb_ext_records.h`, `kismet/http_data/js/kismet.ui.adsb_ext.js`, `kismet/phy_radiosonde.h`, `kismet/phy_radiosonde.cc`, `kismet/radiosonde_records.h`, `kismet/http_data/js/kismet.ui.radiosonde.js`, `kismet/phy_iridium.h`, `kismet/phy_iridium.cc`, `kismet/http_data/js/kismet.ui.iridium.js` | The same phy layer: the files that changed, and what includes their headers (`kismet_server.cc`; `phy_adsb.cc` and `datasource_rtladsb.cc` for the extension, through `phy_adsb.h`; the IRIDIUM phy's records are read by `adsb_ext_records.h`), and the link of `kismet`; then everything after it. Not timed. |
+| `kismet/patches/*.patch` | Everything from the clone of Kismet on: they are copied in before it and applied right after the checkout, so Kismet compiles again from the start. |
 | `kismet/datasource_esp32c5.h`, `kismet/add-to-kismet.sh`, `kismet/capture_esp32c5/Makefile.in` | Everything from applying `add-to-kismet.sh` on: Kismet compiles again. |
 | `docker/entrypoint.sh`, `docker/kismet_site.conf` | The run-time stage's copy and check; when you build the demo, the whole demo stage too. |
 | `tools/fake_board.py` | Only the demo stage's copy of it. |
@@ -492,9 +494,9 @@ Result: 22 of 22 passed, `ALL OK`, in about 2 minutes on each of GitHub's amd64 
 
 ## Kismet messages you will see in container logs
 
-These come from Kismet at commit `cfe427074`, not from this project:
+These come from Kismet at `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`), not from this project:
 
-- `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every start. Harmless; do not treat "ERROR" lines alone as a failure.
+- `ERROR: Tried to re-register duplicate alert FLIPPERZERO` at every start, at `cfe427074` only (the commit the project built before R1; R1 does not log it). Harmless; do not treat "ERROR" lines alone as a failure.
 - `ALERT: ROOTUSER Kismet is running as root`: the container runs as root.
 - `INFO: (HTTPD) Could not read session data file, skipping loading saved sessions.` on a new `kismet-home` volume.
 - `Launching remote capture server on 127.0.0.1 3501`: the legacy port, on loopback.

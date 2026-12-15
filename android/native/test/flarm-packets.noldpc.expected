@@ -1,0 +1,33 @@
+adsl_icao {"protocol":"adsl","address":"f00001","address_type":"icao","icao":true,"amt":5,"relayed":false,"protocol_version":1,"band":"M","time_qs":12,"flight_state":"airborne","aircraft_category":4,"emergency":1,"lat":0.049997,"lon":0.069995,"gs_ms":30.00,"alt_wgs84_m":500,"vert_rate_ms":1.500,"track_deg":45.0,"sil":0,"sda":0,"nic":0,"nac_p":5,"gva":2,"nac_v":2,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+adsl_flarm {"protocol":"adsl","address":"ee0001","address_type":"flarm","icao":false,"amt":6,"relayed":false,"protocol_version":1,"band":"M","time_qs":12,"flight_state":"airborne","aircraft_category":4,"emergency":1,"lat":0.059996,"lon":0.059996,"gs_ms":31.00,"alt_wgs84_m":510,"vert_rate_ms":1.500,"track_deg":54.8,"sil":0,"sda":0,"nic":0,"nac_p":5,"gva":2,"nac_v":2,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+adsl_random_relayed {"protocol":"adsl","address":"5a5a01","address_type":"random","icao":false,"amt":0,"relayed":true,"protocol_version":1,"band":"M","time_qs":12,"flight_state":"airborne","aircraft_category":4,"emergency":1,"lat":0.049997,"lon":0.069995,"gs_ms":30.00,"alt_wgs84_m":500,"vert_rate_ms":-2.500,"track_deg":45.0,"sil":0,"sda":0,"nic":0,"nac_p":5,"gva":2,"nac_v":2,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+adsl_nofix {"protocol":"adsl","address":"0e0002","address_type":"ogn","icao":false,"amt":7,"relayed":false,"protocol_version":1,"band":"M","time_qs":12,"flight_state":"ground","aircraft_category":4,"emergency":1,"sil":0,"sda":0,"nic":0,"nac_p":5,"gva":2,"nac_v":2,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+adsl_key3 {"protocol":"adsl","address":"f00005","address_type":"icao","icao":true,"amt":5,"relayed":false,"protocol_version":1,"band":"M","time_qs":12,"flight_state":"airborne","aircraft_category":4,"emergency":1,"lat":0.049997,"lon":0.069995,"gs_ms":30.00,"alt_wgs84_m":500,"vert_rate_ms":1.500,"track_deg":45.0,"sil":0,"sda":0,"nic":0,"nac_p":5,"gva":2,"nac_v":2,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+adsl_stopped {"protocol":"adsl","address":"f00007","address_type":"icao","icao":true,"amt":5,"relayed":false,"protocol_version":1,"band":"M","time_qs":12,"flight_state":"airborne","aircraft_category":4,"emergency":1,"lat":0.049997,"lon":0.069995,"gs_ms":0.00,"alt_wgs84_m":500,"vert_rate_ms":1.500,"sil":0,"sda":0,"nic":0,"nac_p":5,"gva":2,"nac_v":2,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+adsl_manufacturer {"protocol":"adsl","address":"123456","address_type":"manufacturer","icao":false,"amt":12,"relayed":false,"protocol_version":1,"band":"M","time_qs":12,"flight_state":"airborne","aircraft_category":4,"emergency":1,"lat":0.049997,"lon":0.069995,"gs_ms":30.00,"alt_wgs84_m":500,"vert_rate_ms":1.500,"track_deg":45.0,"sil":0,"sda":0,"nic":0,"nac_p":5,"gva":2,"nac_v":2,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+adsl_payload5 withheld payload
+adsl_key1 withheld key
+adsl_version2 withheld version
+adsl_ecm rejected not_adsl
+adsl_badcrc rejected crc
+adsl_short rejected length
+ldr_icao {"protocol":"adsl","address":"f00004","address_type":"icao","icao":true,"amt":5,"relayed":false,"protocol_version":1,"band":"O-LDR","time_qs":12,"flight_state":"airborne","aircraft_category":4,"emergency":1,"lat":0.349999,"lon":0.369998,"gs_ms":40.00,"alt_wgs84_m":1200,"vert_rate_ms":-2.000,"track_deg":199.7,"sil":0,"sda":0,"nic":0,"nac_p":5,"gva":2,"nac_v":2,"freq_khz":869525,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+ldr_badcrc8 rejected crc8
+famp_v7 {"protocol":"flarm","address":"ee0002","address_type":"flarm","icao":false,"stealth":false,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+famp_stealth {"protocol":"flarm","address":"ee0003","address_type":"flarm","icao":false,"stealth":true,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+famp_icao {"protocol":"flarm","address":"f00003","address_type":"icao","icao":true,"stealth":false,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+famp_random {"protocol":"flarm","address":"3b3b01","address_type":"random","icao":false,"stealth":false,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}
+famp_notrack withheld notrack
+famp_v6 withheld not_v7
+famp_type1 withheld not_v7
+famp_badcrc rejected crc
+ogn_glider rejected unverified
+ogn_icao rejected unverified
+ogn_stealth rejected unverified
+ogn_random_relayed rejected unverified
+ogn_encrypted rejected unverified
+ogn_other rejected unverified
+ogn_onebit rejected unverified
+ogn_badparity rejected parity
+ogn_sevenbits rejected unverified
+ogn_topcodes rejected unverified

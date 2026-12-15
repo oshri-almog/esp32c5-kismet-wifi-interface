@@ -8,7 +8,9 @@ package io.github.oshrialmog.kismetremote.esp
 
 private val START_MARKER = "<<START>>".toByteArray(Charsets.US_ASCII)
 private val PCAP_MAGIC_VER = byteArrayOf(0xD4.toByte(), 0xC3.toByte(), 0xB2.toByte(), 0xA1.toByte(), 2, 0, 4, 0)
-private const val MARKER_TAIL = 9 + 1 + 16 + 2 - 1  // "<<START>> " + 16 nonce characters + "\r\n", less one
+// "<<START>> " + 16 nonce characters + " NGV=CAND" + "\r\n", less one: kept between reads, a marker may be split
+private const val MARKER_TAIL = 9 + 1 + 16 + 9 + 2 - 1
+private val NGV_WORD = " NGV=".toByteArray(Charsets.US_ASCII)
 
 const val PCAP_GLOBAL_HDR_LEN = 24
 const val PCAP_REC_HDR_LEN = 16
@@ -67,9 +69,16 @@ class ByteQueue {
     fun takeAll(): ByteArray = copy(0, size).also { clear() }
 }
 
-/** Finds the start marker in a stream that may hold boot messages or stale capture data. */
+/**
+ * Finds the start marker in a stream that may hold boot messages or stale capture data. A marker
+ * may end with the NGV detector's answer ([ngvAnswer]); any other word after the nonce makes it
+ * no marker.
+ */
 class MarkerScanner {
     val buf = ByteQueue()
+    /** The NGV detector's answer in the last marker found: "CAND" ..., null for none */
+    var ngvAnswer: String? = null
+        private set
 
     /** The bytes after the marker line, or null. With a nonce only that marker is accepted. */
     fun feed(data: ByteArray, nonce: String?): ByteArray? {
@@ -79,6 +88,7 @@ class MarkerScanner {
             val m = findMarker(pos) ?: break
             if (nonce == null || m.nonce == nonce) {
                 val rest = buf.copy(m.end, buf.size)
+                ngvAnswer = m.ngv
                 buf.clear()
                 return rest
             }
@@ -88,30 +98,39 @@ class MarkerScanner {
         return null
     }
 
-    private class Match(val nonce: String?, val end: Int)
+    private class Match(val nonce: String?, val ngv: String?, val end: Int)
 
-    /** The regex <<START>>(?: ([0-9A-Za-z]{1,16}))?\r?\n, from pos on. */
+    /** The regex <<START>>(?: ([0-9A-Za-z]{1,16})(?: NGV=(OFF|CAND|ALL|NO))?)?\r?\n, from pos on (board.py's MARKER_RE). */
     private fun findMarker(from: Int): Match? {
         var at = from
         while (at + START_MARKER.size <= buf.size) {
             if (!buf.startsWith(START_MARKER, at)) { at++; continue }
             var q = at + START_MARKER.size
             var nonce: String? = null
+            var ngv: String? = null
             if (q < buf.size && buf[q] == 0x20) {
                 var n = q + 1
                 while (n < buf.size && n - (q + 1) < 16 && isNonceByte(buf[n])) n++
                 if (n > q + 1) {
                     nonce = String(buf.copy(q + 1, n), Charsets.US_ASCII)
                     q = n
+                    // " NGV=" and one of the answers, or nothing of it
+                    if (buf.startsWith(NGV_WORD, q)) {
+                        val w = q + NGV_WORD.size
+                        NGV_ANSWERS.firstOrNull { buf.startsWith(it.toByteArray(Charsets.US_ASCII), w) }?.let {
+                            ngv = it
+                            q = w + it.length
+                        }
+                    }
                 }
             }
             if (q < buf.size && buf[q] == 0x0D) q++
-            if (q < buf.size && buf[q] == 0x0A) return Match(nonce, q + 1)
+            if (q < buf.size && buf[q] == 0x0A) return Match(nonce, ngv, q + 1)
             // a nonce that did not end in a line end: the regex tries the marker without one
             if (nonce != null) {
                 var q2 = at + START_MARKER.size
                 if (q2 < buf.size && buf[q2] == 0x0D) q2++
-                if (q2 < buf.size && buf[q2] == 0x0A) return Match(null, q2 + 1)
+                if (q2 < buf.size && buf[q2] == 0x0A) return Match(null, null, q2 + 1)
             }
             at++
         }
@@ -120,9 +139,33 @@ class MarkerScanner {
 }
 
 /**
- * Does a new stream start at [at]: "<<START>>", optionally " " and 1 to 16 letters or digits,
- * optionally "\r", then "\n" and the first 8 bytes of a PCAP global header? 1 if it does, 0 if not,
- * -1 when the buffer ends while it still could.
+ * The NGV detector's answer at [at], where a marker's nonce ends: (offset after it, answer) for
+ * " NGV=" and OFF, CAND, ALL or NO, (at, null) for none; (0, null) when another word is there, so no
+ * marker; (-1, null) when the buffer ends while it still could be one. board.py's ngv_answer_at()
+ * and the C helper's.
+ */
+fun ngvAnswerAt(buf: ByteQueue, at: Int): Pair<Int, String?> {
+    val n = buf.size
+    if (at >= n) return -1 to null
+    if (buf[at] != 0x20) return at to null
+    var q = at
+    for (c in NGV_WORD) {
+        if (q >= n) return -1 to null
+        if (buf[q] != c.toInt()) return 0 to null
+        q++
+    }
+    var end = q
+    while (end < n && buf[end] in 0x41..0x5A) end++  // A-Z: the word runs to the line end
+    if (end >= n) return (if (end - q <= 4) -1 else 0) to null
+    val word = String(buf.copy(q, end), Charsets.US_ASCII)
+    return if (word in NGV_ANSWERS) end to word else 0 to null
+}
+
+/**
+ * Does a new stream start at [at]: "<<START>>", optionally " " and 1 to 16 letters or digits (and
+ * then optionally the NGV detector's answer, " NGV=" and OFF, CAND, ALL or NO), optionally "\r",
+ * then "\n" and the first 8 bytes of a PCAP global header? 1 if it does, 0 if not, -1 when the
+ * buffer ends while it still could.
  */
 fun signatureAt(buf: ByteQueue, at: Int): Int {
     val n = buf.size
@@ -139,6 +182,10 @@ fun signatureAt(buf: ByteQueue, at: Int): Int {
         while (count < 16 && q < n && isNonceByte(buf[q])) { q++; count++ }
         if (q >= n) return -1
         if (count == 0) return 0
+        val after = ngvAnswerAt(buf, q).first
+        if (after <= 0) return if (after < 0) -1 else 0
+        q = after
+        if (q >= n) return -1
     }
     if (buf[q] == 0x0D) {
         q++

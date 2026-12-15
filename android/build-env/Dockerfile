@@ -5,14 +5,14 @@
 #       sh /src/android/build-env/build.sh /src
 #
 # build.sh copies the sources to /work (WORK), so the read-only checkout is never written, fetches
-# the native sources (libusb, librtlsdr, rtl_433, dump978, rs1729's decoders) at the versions
-# native/sources.env pins, bundles the firmware builds it finds, runs the native decoders' tests
-# on a PC build of them (gcc) and the unit tests, and leaves the APK in /out. CI
+# the native sources (libusb, librtlsdr, rtl_433, dump978, rs1729's decoders, the aircraft
+# decoders and their libraries: every one is in native/sources.env) at the versions it pins, bundles the firmware builds it finds, runs the native decoders' tests
+# on a PC build of them (gcc, and g++ for kr-aero) and the unit tests, and leaves the APK in /out. CI
 # (.github/workflows/android.yml) runs the same build.sh on GitHub's Ubuntu runner instead.
 FROM eclipse-temurin:17-jdk-jammy
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends unzip git curl ca-certificates python3 rsync patch gcc libc6-dev \
+ && apt-get install -y --no-install-recommends unzip git curl ca-certificates python3 rsync patch gcc g++ libc6-dev \
  && rm -rf /var/lib/apt/lists/*
 
 ENV ANDROID_HOME=/opt/android-sdk

@@ -93,6 +93,16 @@ class RtlNative private constructor(private var handle: Long) : AutoCloseable {
         @JvmStatic external fun nativeUatStats(h: Long): LongArray
         @JvmStatic external fun nativeUatClose(h: Long)
 
+        // native/flarm.c
+        @JvmStatic external fun nativeOpenFlarm(fd: Int, gain: Int, ppm: Int, centre: Long, channels: LongArray): Long
+        @JvmStatic external fun nativeFlarmOpenPlayback(centre: Long, channels: LongArray): Long
+        @JvmStatic external fun nativeFlarmFeed(h: Long, buf: ByteArray, len: Int)
+        @JvmStatic external fun nativeFlarmLastError(): String
+        @JvmStatic external fun nativeFlarmTunerType(h: Long): Int
+        @JvmStatic external fun nativeFlarmPoll(h: Long): Array<String>?
+        @JvmStatic external fun nativeFlarmStats(h: Long): LongArray
+        @JvmStatic external fun nativeFlarmClose(h: Long)
+
         // native/iqsrc.c
         @JvmStatic external fun nativeIqOpen(fd: Int, freq: Long, rate: Int, gain: Int, ppm: Int, bias: Boolean): Long
         @JvmStatic external fun nativeIqOpenFile(path: String, rate: Int): Long
@@ -110,7 +120,7 @@ class RtlNative private constructor(private var handle: Long) : AutoCloseable {
 
 /**
  * Something the app's native library decodes in the app's own process, fed by a dongle or, in a
- * debug build, by a recording ([feed]): ADS-B and UAT. Each record as the native side made it.
+ * debug build, by a recording ([feed]): ADS-B, UAT and the FLARM band. Each record as the native side made it.
  */
 interface InProcessDecoder : AutoCloseable {
     val tunerName: String
@@ -260,6 +270,58 @@ class UatReceiver private constructor(private var handle: Long) : InProcessDecod
             val h = RtlNative.nativeUatOpenPlayback()
             if (h == 0L) throw IOException(RtlNative.nativeUatLastError().ifEmpty { "cannot start the UAT decoder" })
             return UatReceiver(h)
+        }
+    }
+}
+
+/**
+ * A dongle in the FLARM band with the native decoder (native/flarm.c): ADS-L (M-band and O-band
+ * LDR), OGNTP and the FLARM clear header, on up to four channels within 800 kHz of [centre]. One
+ * JSON record a packet, its "protocol" "adsl", "ogn" or "flarm"; what may not be sent (NoTrack,
+ * encrypted, FLARM positions) never leaves the native side. Locked as [RtlNative] is.
+ */
+class FlarmReceiver private constructor(private var handle: Long) : InProcessDecoder {
+    override val tunerName: String
+        @Synchronized get() = if (handle == 0L) "closed" else RtlNative.tunerName(RtlNative.nativeFlarmTunerType(handle))
+
+    @Synchronized
+    override fun poll(): Array<String> = if (handle == 0L) emptyArray() else RtlNative.nativeFlarmPoll(handle) ?: emptyArray()
+
+    /**
+     * Bytes of samples, records, records dropped, the last read error, bytes clipped, sum of
+     * squares, packets withheld (privacy), OGN packets left unverified (no LDPC in the app), CRC failures.
+     */
+    @Synchronized
+    override fun stats(): LongArray = if (handle == 0L) LongArray(STATS) else RtlNative.nativeFlarmStats(handle)
+
+    @Synchronized
+    override fun feed(buf: ByteArray, len: Int) {
+        if (handle != 0L) RtlNative.nativeFlarmFeed(handle, buf, len)
+    }
+
+    @Synchronized
+    override fun close() {
+        val h = handle
+        handle = 0
+        if (h != 0L) RtlNative.nativeFlarmClose(h)
+    }
+
+    companion object {
+        const val RATE = 2_000_000
+        const val STATS = 9
+
+        /** [centre] and [channels] in Hz, as [RtlPresets.flarmCentre] and [RtlPresets.flarmChannels] give them. */
+        fun open(fd: Int, centre: Long, channels: LongArray, gainTenths: Int = AdsbReceiver.AUTO_GAIN, ppm: Int = 0): FlarmReceiver {
+            val h = RtlNative.nativeOpenFlarm(fd, gainTenths, ppm, centre, channels)
+            if (h == 0L) throw IOException(RtlNative.nativeFlarmLastError().ifEmpty { "cannot open the dongle" })
+            return FlarmReceiver(h)
+        }
+
+        /** No dongle: [feed] gives the samples (a debug build's playback), recorded at [centre]. */
+        fun openPlayback(centre: Long, channels: LongArray): FlarmReceiver {
+            val h = RtlNative.nativeFlarmOpenPlayback(centre, channels)
+            if (h == 0L) throw IOException(RtlNative.nativeFlarmLastError().ifEmpty { "cannot start the FLARM-band decoder" })
+            return FlarmReceiver(h)
         }
     }
 }

@@ -44,15 +44,30 @@ The source of this app's programs
 The GPL programs in this APK (see "What is in the app") are built from:
 
 - the repository ${repo_url:-of this app}, at $at:
-  its android/native/ holds the app's native code, the patch and the build files;
+  its android/native/ holds the app's native code, the patches (patches/), the glib
+  shims (glibshim/, hfdl/glib/) and the build files;
 - these upstream sources, which android/native/fetch-sources.sh fetches, unchanged but
-  for the patch named:
+  for the patches named:
 
   libusb    $LIBUSB_REPO at $LIBUSB_REF
   rtl-sdr   $RTLSDR_REPO at $RTLSDR_REF (patches/rtl-sdr-open-fd.patch)
   rtl_433   $RTL433_REPO at $RTL433_REF
   dump978   $DUMP978_REPO at $DUMP978_REF
   RS        $RS_REPO at $RS_REF
+  dumpvdl2  $DUMPVDL2_REPO at $DUMPVDL2_REF (its glib calls: glibshim/)
+  libacars  $LIBACARS_REPO at $LIBACARS_REF
+  acarsdec  $ACARSDEC_REPO at $ACARSDEC_REF
+  cJSON     $CJSON_REPO at $CJSON_REF
+  dumphfdl  $DUMPHFDL_REPO at $DUMPHFDL_REF (with hfdl/glib, the app's)
+  liquid-dsp $LIQUIDDSP_REPO at $LIQUIDDSP_REF
+  libconfig $LIBCONFIG_REPO at $LIBCONFIG_REF
+  iridium-sniffer
+            $IRIDIUM_REPO at $IRIDIUM_REF
+            (patches/iridium-sniffer-kr.patch)
+  FFTW      $FFTW_URL, SHA-256 $FFTW_SHA256
+            (patches/fftw-cmake-neon.patch)
+  jaero_dsp $AERO_REPO at $AERO_REF
+            (its jaero_dsp/ only: JAERO's DSP, MIT, and libcorrect, BSD-3-Clause)
 
 A build of the repository's CI publishes this source next to the APK (the android-app-source
 artifact). The GPL versions 2 and 3 entitle you to it.

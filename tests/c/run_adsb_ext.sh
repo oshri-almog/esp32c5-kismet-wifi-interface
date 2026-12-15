@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Builds and runs tests/c/test_adsb_ext.cc: the records of the ADS-B phy's extension,
-# kismet/adsb_ext_records.h (the heard-via names, the MAC namespaces, the uat978 parser), on their
-# own, with no Kismet build: only a C++20 compiler and a Kismet source tree, for its
-# nlohmann/json.hpp. The record files are tests/sdr/uat978.jsonl and uat978_hostile.jsonl.
+# kismet/adsb_ext_records.h (the heard-via names, the MAC namespaces, the uat978 parser and those of
+# the other aircraft links: vdl2, acars, hfdl, hfdl_gs, adsl, ogn, flarm, satcom, iridium_sat and
+# iridium_activity), on their own, with no Kismet build: only a C++20 compiler and a Kismet source
+# tree, for its nlohmann/json.hpp. The record files are tests/sdr/'s uat978, airband, hfdl, flarm,
+# aero and iridium .jsonl and their _hostile.jsonl.
 #
 #     tests/c/run_adsb_ext.sh KISMET_TREE
 #

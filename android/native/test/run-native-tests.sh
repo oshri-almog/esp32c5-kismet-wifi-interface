@@ -1,17 +1,31 @@
 #!/bin/sh
 # The app's native decoders on a PC, with no phone, no dongle and no radio (nothing transmits):
 #
-#   UAT          test/uat_synth turns dump978's sample data (its 1143 messages, downlink and
-#                uplink) into I/Q at 2.083334 MS/s. The app's UAT decoder (../uat.c, built here as
-#                uat_test) must print every message bit for bit, as dump978 built from the same
-#                source prints them; its "uat978" records must keep to the contract (its values,
-#                ranges and rules: check.py, which must refuse a record outside them). Frames made
-#                for the fields dump978's uat_decode.c reads wrongly or by DO-282A alone (check.py
-#                uat-craft) must come out as DO-282B gives them. The same again under
-#                AddressSanitizer and UBSan, the samples split as the dongle's buffers come
-#                (256 KiB), as the debug playback's (208332 bytes) and at random: the frames must
-#                not depend on it. A noise sweep follows, for the record, which must never decode a
-#                wrong message.
+#   UAT          dump978's sample data (its 1143 messages, downlink and uplink, as text) goes
+#                into the app's UAT frame decoder (../uat.c, built here as uat_test -t): its
+#                "uat978" records must keep to the contract (its values, ranges and rules:
+#                check.py, which must refuse a record outside them), under AddressSanitizer and
+#                UBSan too. Frames made for the fields dump978's uat_decode.c reads wrongly or by
+#                DO-282A alone (check.py uat-craft: frame bytes, no modulator) must come out as
+#                DO-282B gives them. No UAT signal generator is in the repository: only with
+#                UAT_SYNTH (a synthesiser of your own) does the demodulator run on I/Q of the same
+#                messages, which it must print bit for bit as dump978 built from the same source
+#                does, the samples split as the dongle's buffers come (256 KiB), as the debug
+#                playback's (208332 bytes) and at random, then a noise sweep for the record, which
+#                must never decode a wrong message.
+#   FLARM band   test/flarm_test (../flarm.c: ADS-L, OGNTP, the FLARM clear header) on packet
+#                fixtures (test/flarm-packets.txt, test identities near 0N 0E): each packet's
+#                record, or the reason it is withheld (NoTrack, FLARM V6 and other types, OGN
+#                encrypted and non-position packets, ADS-L payloads other than Traffic, reserved
+#                keys and versions) or refused (CRC, parity), as flarm-packets.noldpc.expected
+#                gives them for the app's build (which has no OGN LDPC: OGN is never sent), and,
+#                when test/ogn-ldpc-table.sh can fetch SoftRF's table, as flarm-packets.expected
+#                gives them with it; the records must keep to the contract (flarm_contract.py,
+#                which must refuse a record outside it). Then noise, under ASan and UBSan, in
+#                random chunks: no record; and channels closer than 200 kHz are refused. With
+#                FLARM_IQ naming a directory of recordings (NAME.cu8 at 2 MS/s, NAME.args the
+#                decoder's options, NAME.records the count; none are committed), each must give
+#                its count, the same in any chunks.
 #   Dongle code  test/dongle_test, over a simulated dongle (test/stub: no USB): the I/Q writer's
 #                bias-T, its dropped and discarded samples and its idle writer; a detach and a new
 #                pipe that do not wait for a decoder that stopped reading; its waits on a clock
@@ -37,12 +51,56 @@
 #                option kr-sonde does not know is named, by --check too, and so is a value it
 #                cannot read whole or that is out of range; --check refuses --help, -h and a
 #                second --check, with which every run would end at once.
+#   Airband     the glib shim dumpvdl2 is built with (test/glibshim_test, under the sanitizers);
+#                dumpvdl2 and acarsdec, built as the app builds them (programs/CMakeLists.txt, with
+#                cmake; skipped without it), on their own test recordings made the dongle's 8-bit
+#                I/Q (test/airband_iq): dumpvdl2's VDL2 recording must give the two frames its CI
+#                expects, as it does from the 16-bit original; acarsdec's four-channel recording,
+#                amplitude-modulated onto four channels at 960 kS/s, must give at least the
+#                messages acarsdec takes from the audio itself (when built with libsndfile).
+#                The JSON lines go to fixtures/ for the app's JVM tests, which make records of
+#                them through the app's adapters and hold every record to the contracts.
+#   HFDL         dumphfdl (../hfdl, the same CMake build as the APK's, for the PC: CMake needed,
+#                else skipped) must start, name its version and libacars', and load the APK's
+#                system table; with HFDL_TEST_IQ naming a recording (8-bit unsigned I/Q at
+#                250 kS/s, centred on 8901 kHz: no HFDL recording is in the repository or
+#                fetched), it decodes it on the preset's 15 channels, as the app runs it (the
+#                samples on its stdin), and leaves the lines in work/hfdl.jsonl and the recording
+#                in fixtures/ for the app's JVM tests (EndToEndTest.hfdlFromARecording, through
+#                HfdlAdapter to Kismet's records); HFDL_TEST_PDUS, if given, is the number of
+#                PDUs it must decode.
+#   Iridium      iridium-sniffer (third_party, with patches/iridium-sniffer-kr.patch) and FFTW
+#                built with CMake, as build-native.sh builds them for the phone: --kr-json must
+#                refuse every output that carries content (voice, pages, ACARS text, the web map,
+#                the feeds: exit 2), and read the app's samples from stdin (-f -), its first line
+#                its start line, and nothing but bursts, ring alerts, broadcasts, ACARS fields and
+#                stats ever. CMake is the system's, else the Android SDK's (with its Ninja), as
+#                build-native.sh takes it; skipped when there is neither.
+#   Aero         kr-aero (../kraero.cpp, with JAERO's DSP and libcorrect, built here as for the app)
+#                on JAERO's own sample recordings (fetched at a pinned commit, checked by SHA-256,
+#                read with stb_vorbis, fetched the same way): its Aero-H (10500 bps) recording as
+#                audio (kr-aero's test mode: JAERO's own front end) must give at least 150
+#                messages; its first minute placed in an RTL dongle's stream (test/aeromix) on a
+#                channel of the plan, kr-aero's whole path (filter bank, search for the dongle's
+#                error, demodulator fed I/Q) the same messages, nearly all of them, on 1 thread as
+#                on 4; under AddressSanitizer and UBSan, as built for speed. Every line kept to its
+#                fields and ranges, and no text (check.py aero-json). With ffmpeg, its P-channel
+#                (600 bps) recording, which is Opus, the same way on two P-channels. Noise gives no
+#                message; an option it cannot take is refused, and why said, by --check too.
 #   SOURCES.txt  in a git checkout made for the test, the APK's pointer to its source must name
 #                the commit only when android/ has no changes of its own.
 #   Local only   with SONDE_SAMPLES naming a directory of radiosonde_auto_rx's sample recordings
 #                (rs41_96k_float.bin ...; they carry no licence, so they are never committed or
 #                fetched here), the same for RS41, DFM, M10, M20, iMet-4, iMet-54 and MTS-01, four
-#                and three to a stream: several channels at once.
+#                and three to a stream: several channels at once. With IRIDIUM_SAMPLES naming a
+#                directory with gr-iridium's prbs15-2M-20dB.sigmf-data (no licence of its own: local
+#                only), iridium-sniffer --kr-json must give a burst line for every frame its own
+#                RAW output has, and its lines go to OUT/iridium (*.kr.jsonl) for the app's
+#                IridiumContractTest. With AERO_SAMPLES naming a
+#                directory of synthetic Inmarsat Aero recordings (NAME.cu8, at 1.536 MS/s centred
+#                on 1545.6 MHz, with NAME.json, the messages in them), kr-aero must decode every
+#                message in each, and none that is not (check.py aero-manifest). They are made
+#                outside this repository and never committed.
 #
 # The builds and the recordings go to OUT (build/host by default), where the app's JVM tests find
 # them (app/build.gradle.kts: kr.hostdir) for their end-to-end runs through the app's framework.
@@ -60,7 +118,11 @@ bin=$OUT/bin
 work=$OUT/work
 fx=$OUT/fixtures
 mkdir -p "$bin" "$work" "$fx" "$OUT/obj"
-[ -d "$tp/dump978" ] && [ -d "$tp/RS" ] || sh "$here/fetch-sources.sh"
+# fetch-sources.sh does nothing for a source already at its pinned version: run it when one is
+# missing (a tree fetched before a source was added) and it fetches that one
+for src in dump978 RS dumpvdl2 acarsdec dumphfdl iridium-sniffer fftw inmarsat-sniffer; do
+    [ -d "$tp/$src" ] || { sh "$here/fetch-sources.sh"; break; }
+done
 failed=0
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; failed=$((failed + 1)); }
@@ -74,7 +136,6 @@ $CC -O2 -Wall -Wextra -Wno-unused-parameter -I"$tp/dump978" -I"$tp/dump978/fec" 
     "$here/test/uat_test.c" $d978 "$tp/dump978/uat_decode.c" -lm -lpthread
 # shellcheck disable=SC2086
 $CC -O2 -w -I"$tp/dump978" -I"$tp/dump978/fec" -o "$bin/dump978" "$tp/dump978/dump978.c" $d978 -lm
-$CC -O2 -Wall -o "$bin/uat_synth" "$here/test/uat_synth.c" -lm
 # AddressSanitizer and UBSan, where the compiler has them
 san=""
 if echo 'int main(void) { return 0; }' | $CC -x c -fsanitize=address,undefined -o "$OUT/obj/san_probe" - 2> /dev/null; then
@@ -131,42 +192,23 @@ done
 $CC -O3 -w -o "$bin/libimet4iq.so" "$RS/imet/imet4iq.c" -lm
 $CC -Ofast -w -o "$bin/libdft_detect.so" "$RS/scan/dft_detect.c" -lm
 
-echo "== UAT: dump978's sample data through the app's decoder"
+echo "== UAT: dump978's sample data through the app's frame decoder"
+# The frames as dump978 printed them, into what the app makes of a frame the demodulator found
+# (uat_test -t): no I/Q, as no UAT signal generator is in the repository
 zcat "$tp/dump978/sample-data.txt.gz" | sed 's/;.*/;/' > "$work/uat_msgs.txt"
 total=$(wc -l < "$work/uat_msgs.txt")
 down=$(grep -c '^-' "$work/uat_msgs.txt")
-"$bin/uat_synth" 1 4 60 15000 < "$work/uat_msgs.txt" > "$fx/uat.cu8"
-"$bin/uat_test" -r "$fx/uat.cu8" > "$work/uat_raw.txt" 2> /dev/null
-"$bin/dump978" < "$fx/uat.cu8" > "$work/dump978.txt"
-if cmp -s "$work/uat_raw.txt" "$work/dump978.txt"; then
-    pass "the app's UAT decoder prints what dump978 prints ($(wc -l < "$work/dump978.txt") frames)"
+echo "messages: $total in the sample data ($down downlink)"
+cp "$work/uat_msgs.txt" "$fx/uat_frames.txt"
+"$bin/uat_test" -t "$work/uat_msgs.txt" > "$fx/uat_frames.jsonl" 2> /dev/null
+echo "$down" > "$fx/uat_frames.expected"
+if $PY "$here/test/check.py" uat-json "$fx/uat_frames.jsonl" "$down"; then pass "uat978 records of dump978's sample frames"; else fail "uat978 records of dump978's sample frames"; fi
+if "$bin/uat_test_san" -t "$work/uat_msgs.txt" > "$work/uat_frames_san.jsonl" 2> "$work/uat_frames_san.err" &&
+    cmp -s "$work/uat_frames_san.jsonl" "$fx/uat_frames.jsonl"; then
+    pass "the same under AddressSanitizer and UBSan"
 else
-    fail "the app's UAT decoder and dump978 differ"
+    fail "UAT frames${san:+ under the sanitizers}: $(grep -m1 -E 'ERROR|runtime error' "$work/uat_frames_san.err" || echo "not as without them")"
 fi
-sort "$work/uat_msgs.txt" > "$work/a"
-sed 's/;.*/;/' "$work/uat_raw.txt" | sort > "$work/b"
-same=$(comm -12 "$work/a" "$work/b" | wc -l)
-missing=$(comm -23 "$work/a" "$work/b" | wc -l)
-extra=$(comm -13 "$work/a" "$work/b" | wc -l)
-echo "messages: $total in the sample data ($down downlink), $same decoded bit for bit, $missing missing, $extra extra"
-if [ "$same" -eq "$total" ] && [ "$extra" -eq 0 ]; then pass "UAT round trip $same/$total"; else fail "UAT round trip $same/$total"; fi
-echo "UAT: the same, split as the dongle, the playback and at random would split it${san:+ (AddressSanitizer, UBSan)}"
-for c in 262144 208332 65536 0:1 0:2 0:3; do
-    size=${c%%:*}
-    seed=${c#*:}
-    [ "$seed" = "$c" ] && seed=1
-    label=$size
-    [ "$size" = 0 ] && label="random (seed $seed)"
-    if "$bin/uat_test_san" -r -c "$size" -s "$seed" "$fx/uat.cu8" > "$work/uat_chunk.txt" 2> "$work/uat_chunk.err" &&
-        cmp -s "$work/uat_chunk.txt" "$work/dump978.txt"; then
-        pass "UAT in chunks of $label bytes: as dump978"
-    else
-        fail "UAT in chunks of $label bytes: $(grep -m1 -E 'ERROR|runtime error' "$work/uat_chunk.err" || echo "not as dump978")"
-    fi
-done
-"$bin/uat_test" "$fx/uat.cu8" > "$fx/uat.jsonl" 2> /dev/null
-echo "$down" > "$fx/uat.expected"
-if $PY "$here/test/check.py" uat-json "$fx/uat.jsonl" "$down"; then pass "uat978 records"; else fail "uat978 records"; fi
 # ... and the check holds a record to the contract's values and ranges, not its field names alone:
 # each of these values alone is outside it
 good='{"address":"a66ef1","address_qualifier":0,"address_type":"adsb_icao","icao":true,"relay":"none","payload_type":1,"freq_khz":978000,"rs_errors":0,"lat":37.45338,"lon":-122.096429,"nic":9,"alt_baro_ft":1000,"airground":"airborne_subsonic","ns_vel_kt":-99,"ew_vel_kt":65,"gs_kt":118,"track_deg":146,"vert_rate_fpm":-192,"vert_rate_src":"geo","utc_coupled":true,"emitter_category":1,"emitter_category_code":"A1","squawk":"1200","emergency":0,"uat_version":2,"sil":3,"transmit_mso":12,"nac_p":9,"nac_v":1,"nic_baro":1,"uat_in":true,"es_in":false,"acas":true,"acas_ra_active":false,"ident":false,"atc_services":false,"alt_secondary_geo_ft":1100}'
@@ -189,31 +231,165 @@ $PY "$here/test/check.py" uat-json "$work/uat_bad.jsonl" 1 > /dev/null || { took
 if [ "$took" -eq 0 ]; then pass "check.py holds a uat978 record to the contract's values, ranges and rules"; else fail "check.py took a uat978 record outside the contract"; fi
 # The sample data has version-2 mode-status flags (68 frames with UAT IN and 1090ES IN), read above
 # as DO-282B gives them; for the other fields uat_decode.c reads wrongly or by DO-282A alone, which
-# it does not set (no ground target, no ADS-R, no code 37-39 in a call sign), frames are made, through
-# the same synthesis and decoder (and dump978, which must find them too)
+# it does not set (no ground target, no ADS-R, no code 37-39 in a call sign), frames are made
+# (check.py uat-craft: frame bytes, as dump978 prints a frame; no modulator) for the frame decoder
 $PY "$here/test/check.py" uat-craft "$work/uat_crafted.txt"
-"$bin/uat_synth" 1 4 60 15000 < "$work/uat_crafted.txt" > "$work/uat_crafted.cu8"
-"$bin/uat_test_san" "$work/uat_crafted.cu8" > "$work/uat_crafted.jsonl" 2> "$work/uat_crafted.err" || true
+"$bin/uat_test_san" -t "$work/uat_crafted.txt" > "$work/uat_crafted.jsonl" 2> "$work/uat_crafted.err" || true
 if $PY "$here/test/check.py" uat-crafted "$work/uat_crafted.jsonl"; then
     pass "UAT frames made for DO-282B's fields: as DO-282B gives them"
 else
     fail "UAT frames made for DO-282B's fields$(grep -m1 -E 'ERROR|runtime error' "$work/uat_crafted.err" | sed 's/^/: /')"
 fi
-echo "noise sweep (amplitude 60, -40 kHz off): the app's decoder against dump978's own, and no wrong downlink"
-for s in 6 10 14 18 22; do
-    "$bin/uat_synth" 1 "$s" 60 -40000 < "$work/uat_msgs.txt" > "$work/sweep.cu8"
-    "$bin/uat_test" -r "$work/sweep.cu8" > "$work/sweep_app.txt" 2> /dev/null
-    "$bin/dump978" < "$work/sweep.cu8" > "$work/sweep_dump978.txt"
-    sed 's/;.*/;/' "$work/sweep_app.txt" | sort > "$work/c"
-    ok=$(comm -12 "$work/a" "$work/c" | wc -l)
-    down=$(comm -13 "$work/a" "$work/c" | grep -c '^-' || true)
-    up=$(comm -13 "$work/a" "$work/c" | grep -c '^+' || true)
-    same_as=$(cmp -s "$work/sweep_app.txt" "$work/sweep_dump978.txt" && echo "as dump978" || echo "NOT as dump978")
-    awk -v s="$s" -v ok="$ok" -v t="$total" -v d="$down" -v u="$up" -v m="$same_as" 'BEGIN { printf "  sigma %2d (%.1f dB a sample): %4d of %d decoded, %s; wrong: %d downlink, %d uplink (dropped by the app)\n", s, 10*log(3600/(2*s*s))/log(10), ok, t, m, d, u }'
-    [ "$down" -eq 0 ] || fail "UAT decoded $down wrong downlink messages at sigma $s"
-    cmp -s "$work/sweep_app.txt" "$work/sweep_dump978.txt" || fail "UAT at sigma $s: the app's decoder and dump978 differ"
+# The demodulator (dump978's, in uat.c) on I/Q of the same messages, only where a UAT baseband
+# synthesiser is given (UAT_SYNTH: a program that writes 8-bit I/Q at 2.083334 MS/s of messages in
+# dump978's text form, with the arguments SEED SIGMA AMPLITUDE OFFSET_HZ). None is in the
+# repository: a UAT signal generator could feed a transmitter.
+if [ -n "${UAT_SYNTH:-}" ] && [ -x "$UAT_SYNTH" ]; then
+    echo "== UAT: the demodulator on I/Q of the sample data (UAT_SYNTH, local only)"
+    "$UAT_SYNTH" 1 4 60 15000 < "$work/uat_msgs.txt" > "$fx/uat.cu8"
+    "$bin/uat_test" -r "$fx/uat.cu8" > "$work/uat_raw.txt" 2> /dev/null
+    "$bin/dump978" < "$fx/uat.cu8" > "$work/dump978.txt"
+    if cmp -s "$work/uat_raw.txt" "$work/dump978.txt"; then
+        pass "the app's UAT decoder prints what dump978 prints ($(wc -l < "$work/dump978.txt") frames)"
+    else
+        fail "the app's UAT decoder and dump978 differ"
+    fi
+    sort "$work/uat_msgs.txt" > "$work/a"
+    sed 's/;.*/;/' "$work/uat_raw.txt" | sort > "$work/b"
+    same=$(comm -12 "$work/a" "$work/b" | wc -l)
+    missing=$(comm -23 "$work/a" "$work/b" | wc -l)
+    extra=$(comm -13 "$work/a" "$work/b" | wc -l)
+    echo "messages: $total in the sample data ($down downlink), $same decoded bit for bit, $missing missing, $extra extra"
+    if [ "$same" -eq "$total" ] && [ "$extra" -eq 0 ]; then pass "UAT round trip $same/$total"; else fail "UAT round trip $same/$total"; fi
+    echo "UAT: the same, split as the dongle, the playback and at random would split it${san:+ (AddressSanitizer, UBSan)}"
+    for c in 262144 208332 65536 0:1 0:2 0:3; do
+        size=${c%%:*}
+        seed=${c#*:}
+        [ "$seed" = "$c" ] && seed=1
+        label=$size
+        [ "$size" = 0 ] && label="random (seed $seed)"
+        if "$bin/uat_test_san" -r -c "$size" -s "$seed" "$fx/uat.cu8" > "$work/uat_chunk.txt" 2> "$work/uat_chunk.err" &&
+            cmp -s "$work/uat_chunk.txt" "$work/dump978.txt"; then
+            pass "UAT in chunks of $label bytes: as dump978"
+        else
+            fail "UAT in chunks of $label bytes: $(grep -m1 -E 'ERROR|runtime error' "$work/uat_chunk.err" || echo "not as dump978")"
+        fi
+    done
+    "$bin/uat_test" "$fx/uat.cu8" > "$fx/uat.jsonl" 2> /dev/null
+    echo "$down" > "$fx/uat.expected"
+    if $PY "$here/test/check.py" uat-json "$fx/uat.jsonl" "$down"; then pass "uat978 records from I/Q"; else fail "uat978 records from I/Q"; fi
+    "$UAT_SYNTH" 1 4 60 15000 < "$work/uat_crafted.txt" > "$work/uat_crafted.cu8"
+    "$bin/uat_test_san" "$work/uat_crafted.cu8" > "$work/uat_crafted_iq.jsonl" 2> /dev/null || true
+    if $PY "$here/test/check.py" uat-crafted "$work/uat_crafted_iq.jsonl"; then pass "crafted UAT frames from I/Q"; else fail "crafted UAT frames from I/Q"; fi
+    echo "noise sweep (amplitude 60, -40 kHz off): the app's decoder against dump978's own, and no wrong downlink"
+    for s in 6 10 14 18 22; do
+        "$UAT_SYNTH" 1 "$s" 60 -40000 < "$work/uat_msgs.txt" > "$work/sweep.cu8"
+        "$bin/uat_test" -r "$work/sweep.cu8" > "$work/sweep_app.txt" 2> /dev/null
+        "$bin/dump978" < "$work/sweep.cu8" > "$work/sweep_dump978.txt"
+        sed 's/;.*/;/' "$work/sweep_app.txt" | sort > "$work/c"
+        ok=$(comm -12 "$work/a" "$work/c" | wc -l)
+        down=$(comm -13 "$work/a" "$work/c" | grep -c '^-' || true)
+        up=$(comm -13 "$work/a" "$work/c" | grep -c '^+' || true)
+        same_as=$(cmp -s "$work/sweep_app.txt" "$work/sweep_dump978.txt" && echo "as dump978" || echo "NOT as dump978")
+        awk -v s="$s" -v ok="$ok" -v t="$total" -v d="$down" -v u="$up" -v m="$same_as" 'BEGIN { printf "  sigma %2d (%.1f dB a sample): %4d of %d decoded, %s; wrong: %d downlink, %d uplink (dropped by the app)\n", s, 10*log(3600/(2*s*s))/log(10), ok, t, m, d, u }'
+        [ "$down" -eq 0 ] || fail "UAT decoded $down wrong downlink messages at sigma $s"
+        cmp -s "$work/sweep_app.txt" "$work/sweep_dump978.txt" || fail "UAT at sigma $s: the app's decoder and dump978 differ"
+    done
+    rm -f "$work/sweep.cu8"
+else
+    rm -f "$fx/uat.cu8" "$fx/uat.jsonl" "$fx/uat.expected"
+    echo "UAT: no UAT_SYNTH, the demodulator's tests on I/Q are skipped (the frame decoder's ran above)"
+fi
+
+echo "== FLARM band: packet fixtures and noise through the app's decoder"
+# shellcheck disable=SC2086
+$CC -O2 -Wall -Wextra -Wno-unused-parameter -Werror -o "$bin/flarm_test" "$here/test/flarm_test.c" -lm -lpthread
+# shellcheck disable=SC2086
+$CC -O1 -Wall -Wextra -Wno-unused-parameter $san -o "$bin/flarm_test_san" "$here/test/flarm_test.c" -lm -lpthread
+# the fixtures for the app's JVM tests (EndToEndTest), which run them through FlarmAdapter
+cp "$here/test/flarm-packets.txt" "$here/test/flarm-packets.noldpc.expected" "$fx/"
+"$bin/flarm_test_san" -p "$here/test/flarm-packets.txt" > "$work/flarm_packets.txt" 2> "$work/flarm_packets.err" || true
+if cmp -s "$work/flarm_packets.txt" "$here/test/flarm-packets.noldpc.expected"; then
+    pass "FLARM-band packet fixtures, as the app is built (no OGN LDPC): $(grep -c ' {' "$work/flarm_packets.txt") records, $(grep -c ' withheld ' "$work/flarm_packets.txt") withheld, $(grep -c ' rejected ' "$work/flarm_packets.txt") refused"
+else
+    fail "FLARM-band packet fixtures: $(diff "$here/test/flarm-packets.noldpc.expected" "$work/flarm_packets.txt" | grep -m1 '^[<>]' || grep -m1 -E 'ERROR|runtime error' "$work/flarm_packets.err")"
+fi
+if grep -q '"protocol":"ogn"' "$work/flarm_packets.txt"; then fail "an OGN record from a build without the LDPC"; fi
+ldpc_h=$OUT/obj/ogn_ldpc_table.h
+if sh "$here/test/ogn-ldpc-table.sh" "$ldpc_h" > /dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    $CC -O1 -Wall -Wextra -Wno-unused-parameter $san -DKR_OGN_LDPC -I"$OUT/obj" -o "$bin/flarm_test_ldpc" \
+        "$here/test/flarm_test.c" -lm -lpthread
+    "$bin/flarm_test_ldpc" -p "$here/test/flarm-packets.txt" > "$work/flarm_packets_ldpc.txt" 2> "$work/flarm_packets_ldpc.err" || true
+    if cmp -s "$work/flarm_packets_ldpc.txt" "$here/test/flarm-packets.expected"; then
+        pass "FLARM-band packet fixtures with OGN's LDPC (SoftRF's table, host only)"
+    else
+        fail "FLARM-band packet fixtures with OGN's LDPC: $(diff "$here/test/flarm-packets.expected" "$work/flarm_packets_ldpc.txt" | grep -m1 '^[<>]')"
+    fi
+    sed -n 's/^[a-z0-9_]* {/{/p' "$work/flarm_packets_ldpc.txt" > "$work/flarm_records.jsonl"
+else
+    echo "SKIP: OGN's LDPC table (no network for test/ogn-ldpc-table.sh): the OGN fixtures with it"
+    sed -n 's/^[a-z0-9_]* {/{/p' "$work/flarm_packets.txt" > "$work/flarm_records.jsonl"
+fi
+if $PY "$here/test/flarm_contract.py" "$work/flarm_records.jsonl" > "$work/flarm_contract.txt"; then
+    pass "FLARM-band records keep to the contract ($(tail -1 "$work/flarm_contract.txt"))"
+else
+    fail "FLARM-band records outside the contract: $(head -1 "$work/flarm_contract.txt")"
+fi
+# ... and the check refuses a record outside it: each of these changes alone
+good='{"protocol":"ogn","address":"0e0001","address_type":"ogn","icao":false,"relay_count":0,"emergency":false,"stealth":false,"lat":0.060007,"lon":0.080013,"fix_quality":1,"fix_3d":true,"time_s":30,"dop":1.2,"alt_msl_m":900,"gs_ms":30.1,"track_deg":119.9,"climb_ms":-0.5,"turn_dps":3.0,"aircraft_type":1,"aircraft_type_name":"glider","fec_corrected":0,"freq_khz":868200,"level_dbfs":-40.0,"snr_db":30.0,"freq_err_khz":0.0}'
+echo "$good" > "$work/flarm_good.jsonl"
+if $PY "$here/test/flarm_contract.py" "$work/flarm_good.jsonl" > /dev/null; then took=0; else took=1; fail "flarm_contract.py refuses the contract's own record"; fi
+for bad in '"stealth":true' '"address":"0E0001"' '"address_type":"icao"' '"relay_count":4' '"fix_3d":false' \
+    '"aircraft_type":2' '"dop":0.5' '"freq_khz":900000' '"freq_err_khz":75.0' '"protocol":"famp"' '"fec_corrected":7'; do
+    key=${bad%%:*}
+    echo "$good" | sed "s/$key:[^,}]*/$bad/" > "$work/flarm_bad.jsonl"
+    if $PY "$here/test/flarm_contract.py" "$work/flarm_bad.jsonl" > /dev/null; then took=1; echo "  flarm_contract.py took $bad"; fi
 done
-rm -f "$work/sweep.cu8"
+for extra in '"text":"hello"' '"no_track":true' '"payload":"00ff"'; do
+    echo "$good" | sed "s/}\$/,$extra}/" > "$work/flarm_bad.jsonl"
+    if $PY "$here/test/flarm_contract.py" "$work/flarm_bad.jsonl" > /dev/null; then took=1; echo "  flarm_contract.py took $extra"; fi
+done
+if [ "$took" -eq 0 ]; then pass "flarm_contract.py holds a record to the contract's values, ranges and rules"; else fail "flarm_contract.py took a record outside the contract"; fi
+# noise alone, in random chunks, under ASan and UBSan: nothing may come out of it
+$PY -c "import random, sys; r = random.Random(7); sys.stdout.buffer.write(bytes(min(255, max(0, int(round(127.5 + r.gauss(0, 30))))) for _ in range(8000000)))" > "$work/flarm_noise.cu8"
+for c in "-C 868862500 -c 868200000,868400000,869525000" "-C 916600000 -c 916200000"; do
+    # shellcheck disable=SC2086
+    if "$bin/flarm_test_san" -k 0 -s 5 $c "$work/flarm_noise.cu8" > "$work/flarm_noise.jsonl" 2> "$work/flarm_noise.err" &&
+        [ ! -s "$work/flarm_noise.jsonl" ]; then
+        pass "FLARM band, noise ($c): no record"
+    else
+        fail "FLARM band, noise ($c): $(grep -m1 -E 'ERROR|runtime error' "$work/flarm_noise.err" || wc -l < "$work/flarm_noise.jsonl") "
+    fi
+done
+rm -f "$work/flarm_noise.cu8"
+# channels nearer than 200 kHz would each send the same packet (one is taken 60 kHz off): refused
+if "$bin/flarm_test" -C 868862500 -c 868200000,868250000 /dev/null > /dev/null 2> "$work/flarm_close.err"; then
+    fail "FLARM band: channels 50 kHz apart were taken"
+elif grep -q "closer than 200 kHz" "$work/flarm_close.err"; then
+    pass "FLARM band: channels closer than 200 kHz are refused"
+else
+    fail "FLARM band, channels 50 kHz apart: $(head -1 "$work/flarm_close.err")"
+fi
+if [ -n "${FLARM_IQ:-}" ]; then
+    for f in "$FLARM_IQ"/*.cu8; do
+        n=$(basename "$f" .cu8)
+        [ -f "$FLARM_IQ/$n.args" ] && [ -f "$FLARM_IQ/$n.records" ] || continue
+        args=$(cat "$FLARM_IQ/$n.args")
+        want=$(cat "$FLARM_IQ/$n.records")
+        # shellcheck disable=SC2086
+        "$bin/flarm_test" $args "$f" > "$work/flarm_iq.jsonl" 2> /dev/null
+        # shellcheck disable=SC2086
+        "$bin/flarm_test_san" -k 0 -s 9 $args "$f" > "$work/flarm_iq_r.jsonl" 2> "$work/flarm_iq_r.err" || true
+        got=$(wc -l < "$work/flarm_iq.jsonl")
+        if [ "$got" -eq "$want" ] && $PY "$here/test/flarm_contract.py" "$work/flarm_iq.jsonl" > /dev/null &&
+            [ "$(sort "$work/flarm_iq.jsonl")" = "$(sort "$work/flarm_iq_r.jsonl")" ]; then
+            pass "FLARM band, $n: $got records, in any chunks"
+        else
+            fail "FLARM band, $n: $got records ($want expected)"
+        fi
+    done
+fi
 
 echo "== the dongle code over a simulated dongle"
 for t in iq uat adsb tcp; do
@@ -529,6 +705,233 @@ for args in "--max-channels 8 --snr 0 --timeout 120 --first-frame 30" "--usable 
 done
 if [ "$ok" = 1 ]; then pass "kr-sonde reads each value whole and in its range"; else fail "kr-sonde's option values"; fi
 
+# CMake: the system's, else the Android SDK's, which comes with Ninja (and there may be no make)
+if ! command -v cmake > /dev/null 2>&1; then
+    sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+    for c in "$sdk/cmake/${CMAKE_VERSION:-3.22.1}/bin" "$sdk"/cmake/*/bin; do
+        if [ -n "$sdk" ] && [ -x "$c/cmake" ]; then
+            PATH="$c:$PATH"
+            break
+        fi
+    done
+fi
+gen=""
+if ! command -v make > /dev/null 2>&1 && command -v ninja > /dev/null 2>&1; then gen="-G Ninja"; fi
+
+echo "== airband: dumpvdl2's and acarsdec's test recordings through the app's builds of them"
+$CC -O2 -Wall -o "$bin/airband_iq" "$here/test/airband_iq.c" -lm
+# the glib shim dumpvdl2 is built with, under the sanitizers where there are any
+# shellcheck disable=SC2086
+$CC -O1 -Wall -Wextra $san -I"$here/glibshim" -o "$bin/glibshim_test" "$here/test/glibshim_test.c" "$here/glibshim/glibshim.c" -lpthread
+if "$bin/glibshim_test" > "$work/glibshim.txt" 2>&1; then pass "airband: the glib shim's queue and byte array"; else fail "airband: the glib shim ($(head -3 "$work/glibshim.txt"))"; fi
+if command -v cmake > /dev/null 2>&1; then
+    gen=""
+    command -v ninja > /dev/null 2>&1 && gen="-G Ninja"
+    # shellcheck disable=SC2086
+    cmake -S "$here/programs" -B "$OUT/airband" $gen -DCMAKE_BUILD_TYPE=Release > "$work/airband_cmake.log" 2>&1 &&
+        cmake --build "$OUT/airband" --target dumpvdl2 acarsdec -j "${JOBS:-2}" >> "$work/airband_cmake.log" 2>&1 &&
+        cp "$OUT/airband/libdumpvdl2.so" "$OUT/airband/libacarsdec.so" "$bin/" || fail "airband: the build (see $work/airband_cmake.log)"
+    if [ -x "$bin/libdumpvdl2.so" ]; then
+        V=$tp/dumpvdl2/test/vdl2_model_16b_1050kHz.wav
+        "$bin/airband_iq" s16 < "$V" > "$fx/vdl2_model.cu8"
+        vdl() { "$bin/libdumpvdl2.so" --iq-file "$1" --sample-format "$2" --centerfreq 136975000 --output "decoded:$3:file:path=-" 136975000; }
+        vdl "$V" S16_LE json > "$work/vdl2_s16.jsonl" 2> /dev/null || true
+        vdl "$fx/vdl2_model.cu8" U8 json > "$fx/vdl2_model.jsonl" 2> /dev/null || true
+        vdl "$fx/vdl2_model.cu8" U8 text > "$work/vdl2_u8.txt" 2> /dev/null || true
+        # dumpvdl2's CI: its two frames (a TAF and a METAR, X.25 data to an aircraft) end in these
+        # octets, which the text output dumps in hex
+        ci=$(grep -Ec '20 2d 52 41 20 42 52 20 4f 56 43 30 30 35 0a|20 53 4c 50 31 33 35 0a' "$work/vdl2_u8.txt" || true)
+        want=$(grep -c '^{' "$work/vdl2_s16.jsonl" || true)
+        got=$(grep -c '^{' "$fx/vdl2_model.jsonl" || true)
+        if [ "$want" -ge 2 ] && [ "$got" -ge "$want" ] && [ "$ci" = 2 ]; then
+            pass "airband: dumpvdl2's recording as 8-bit I/Q, $got frames (from 16 bits: $want), its CI's 2 among them"
+        else
+            fail "airband: dumpvdl2's recording ($want frames from 16 bits, $got from 8, $ci of its CI's 2)"
+        fi
+    fi
+    if [ -x "$bin/libacarsdec.so" ]; then
+        A=$tp/acarsdec/test.wav
+        # its four channels on four frequencies around the dongle's centre, 225-275 kHz apart:
+        # acarsdec's channel filter (a sum over each 1/12000 s) lets a neighbour 25 kHz away
+        # through only about 28 dB down, which costs this recording its weakest message when its
+        # channels are the preset's neighbours
+        "$bin/airband_iq" am 960000 131687500 131325000 131550000 131825000 132050000 < "$A" > "$fx/acars_test.cu8"
+        "$bin/libacarsdec.so" -T --output json:file:path=- --iqfile file="$fx/acars_test.cu8",sr=960000,format=U8 -c 131.6875 \
+            131.325 131.550 131.825 132.050 > "$fx/acars_test.jsonl" 2> /dev/null || true
+        got=$(grep -c '^{' "$fx/acars_test.jsonl" || true)
+        # the floor: what acarsdec takes from the audio itself (a reference build with libsndfile),
+        # else the count this test first saw
+        floor=${ACARS_TEST_MESSAGES:-0}
+        if pkg-config --exists sndfile 2> /dev/null; then
+            ACD=$tp/acarsdec
+            # shellcheck disable=SC2046
+            if $CC -O2 -w -DHAVE_CJSON -DWITH_SNDFILE -include strings.h -include netinet/in.h -I"$tp/cJSON" -o "$bin/acarsdec_snd" \
+                "$ACD/acars.c" "$ACD/acarsdec.c" "$ACD/label.c" "$ACD/msk.c" "$ACD/soundfile.c" "$ACD/output.c" "$ACD/netout.c" \
+                "$ACD/fileout.c" "$ACD/lib.c" "$ACD/statsd.c" "$ACD/iqfile.c" "$tp/cJSON/cJSON.c" $(pkg-config --cflags --libs sndfile) -lm -lpthread 2> "$work/acarsdec_snd.log"; then
+                "$bin/acarsdec_snd" --output json:file:path=- --sndfile "$A" > "$work/acars_snd.jsonl" 2> /dev/null || true
+                floor=$(grep -c '^{' "$work/acars_snd.jsonl" || true)
+            fi
+        fi
+        if [ "$got" -gt 0 ] && [ "$got" -ge "$floor" ]; then
+            pass "airband: acarsdec's recording as AM I/Q at 960 kS/s, $got messages (from the audio: $floor)"
+        else
+            fail "airband: acarsdec's recording, $got messages (from the audio: $floor)"
+        fi
+    fi
+else
+    echo "no cmake: dumpvdl2 and acarsdec are not checked"
+fi
+
+echo "== Inmarsat Aero: kr-aero on JAERO's sample recordings"
+# kr-aero (../kraero.cpp) with JAERO's DSP and libcorrect (third_party/inmarsat-sniffer/jaero_dsp),
+# as programs/CMakeLists.txt builds them for the app. The recordings and stb_vorbis (to read them)
+# are fetched here at pinned commits and checked by their SHA-256 (MIT: JAERO; stb_vorbis public
+# domain or MIT); without the network, or a C++ compiler, these tests are skipped
+CXX=${CXX:-c++}
+JAERO_REF=1d4e515921244aec1d85a03f5f38b4e7818fdbe6
+JAERO_H_SHA=9f57c17f90da372e16aba8ec3707c5b9ff1337583a7f4bc194824f9dfc5b57aa
+JAERO_P_SHA=96b8331f3745885e2af873a56c5a1f927534d112adfe12925ea1ae3929ba8235
+STB_REF=033efa1bcb750136ac98e997d53833b758e0089b
+STB_SHA=97a8febc738e6a29fafc8d8bc557c7f17ad3db7ba6544485f59395cc6008b764
+am=$OUT/aero-material
+mkdir -p "$am" "$OUT/obj/aero" "$OUT/obj/aero_san"
+pinned() { # URL SHA256 FILE: fetched once, and only ever used with that hash
+    if [ ! -f "$3" ] || [ "$(sha256sum "$3" | cut -d' ' -f1)" != "$2" ]; then
+        rm -f "$3"
+        curl -fsSL --retry 3 -o "$3.part" "$1" 2> /dev/null && mv "$3.part" "$3" || { rm -f "$3.part"; return 1; }
+    fi
+    [ "$(sha256sum "$3" | cut -d' ' -f1)" = "$2" ]
+}
+if ! command -v "$CXX" > /dev/null 2>&1; then
+    echo "no C++ compiler ($CXX): kr-aero's tests are skipped"
+else
+    JD=$tp/inmarsat-sniffer/jaero_dsp
+    jsrc="DSP aerol mskdemodulator oqpskdemodulator coarsefreqestimate fftrwrapper fftwrapper jfft jconvolutionalcodec"
+    for f in "$JD"/libcorrect/src/convolutional/*.c; do
+        o=c_$(basename "$f" .c).o
+        $CC -O3 -w -UNDEBUG -I"$JD/libcorrect/include" -c "$f" -o "$OUT/obj/aero/$o"
+        # shellcheck disable=SC2086
+        $CC -O1 -w -UNDEBUG $san -I"$JD/libcorrect/include" -c "$f" -o "$OUT/obj/aero_san/$o"
+    done
+    for f in $jsrc; do
+        $CXX -std=c++17 -O3 -w -UNDEBUG -I"$JD" -I"$JD/libcorrect/include" -c "$JD/$f.cpp" -o "$OUT/obj/aero/j_$f.o"
+        # shellcheck disable=SC2086
+        $CXX -std=c++17 -O1 -w -UNDEBUG $san -I"$JD" -I"$JD/libcorrect/include" -c "$JD/$f.cpp" -o "$OUT/obj/aero_san/j_$f.o"
+    done
+    aflags="-std=c++17 -Wall -Wextra -Wno-unused-parameter -UNDEBUG -I$JD -I$JD/libcorrect/include"
+    # shellcheck disable=SC2086
+    $CXX -O3 $aflags -o "$bin/libkraero.so" "$here/kraero.cpp" "$OUT"/obj/aero/*.o -lm -lpthread
+    # shellcheck disable=SC2086
+    $CXX -O1 $aflags $san -o "$bin/kraero_san" "$here/kraero.cpp" "$OUT"/obj/aero_san/*.o -lm -lpthread
+    $CC -O2 -Wall -Wextra -o "$bin/aeromix" "$here/test/aeromix.c" -lm
+    KA=$bin/libkraero.so
+    KAS=$bin/kraero_san
+
+    # its options: each refused (status 2, an error line saying why) or taken, under --check, which
+    # reads nothing; --check refuses --help and a second --check, with which every run would end at once
+    ok=1
+    for c in "--channels 1546137300:8400|C-channel voice" "--channels 1547000000:600|outside" "--rate 2048000|--rate" \
+        "--rate 1536000x|--rate" "--search 60000|--search" "--threads 0|--threads" "--threads 9|--threads" \
+        "--offset|--offset" "--stats -1|--stats" "--channels 1545.114134M:700|--channels" "--channels ,|--channels" \
+        "--audio 48000:8400|--audio" "--bogus|unknown option" "--help|--help" "-h|-h" "--check|--check twice"; do
+        args=${c%%|*}
+        want=${c#*|}
+        # shellcheck disable=SC2086
+        "$KAS" --check $args < /dev/null > "$work/aero_check.out" 2> "$work/aero_check.err" && st=0 || st=$?
+        if [ "$st" != 2 ] || ! grep -q '^{"kr":"error","message":".*'"$(printf '%s' "$want" | sed 's/[][\.*^$-]/\\&/g')" "$work/aero_check.out" ||
+            ! grep -q '^kr-aero: ' "$work/aero_check.err"; then
+            ok=0
+            echo "  $args: status $st, $(head -c 200 "$work/aero_check.out")"
+        fi
+    done
+    for args in "" "--no-10500" "--channels 1545114134:600,1545124261:1200 --search 20000 --offset -1500" \
+        "--channels 1545.114134M:600 --stats 0 --threads 1" "--rate 3072000"; do
+        # shellcheck disable=SC2086
+        "$KAS" --check $args < /dev/null > "$work/aero_check.out" 2>&1 && st=0 || st=$?
+        [ "$st" = 0 ] && [ ! -s "$work/aero_check.out" ] || { ok=0; echo "  $args: status $st, $(head -c 200 "$work/aero_check.out")"; }
+    done
+    "$KA" --help 2> "$work/aero_help.txt" && grep -q -- "--channels" "$work/aero_help.txt" || { ok=0; echo "  --help"; }
+    if [ "$ok" = 1 ]; then pass "kr-aero refuses what it cannot take, and says why"; else fail "kr-aero's options"; fi
+
+    # noise only (10 s): nothing decoded, nothing broken (under AddressSanitizer and UBSan, where
+    # the compiler has them)
+    head -c 30720000 /dev/urandom | "$KAS" --stats 5 > "$work/aero_noise.kr" 2> "$work/aero_noise.err" && st=0 || st=$?
+    if [ "$st" = 0 ] && [ "$(grep -c '"msg"' "$work/aero_noise.kr")" = 0 ] &&
+        grep -q '^{"kr":"stats","seconds":10,' "$work/aero_noise.kr" && $PY "$here/test/check.py" aero-json "$work/aero_noise.kr" 0 > /dev/null; then
+        pass "kr-aero on noise: no message"
+    else
+        fail "kr-aero on noise: status $st$(grep -m1 -E 'ERROR|runtime error' "$work/aero_noise.err" | sed 's/^/: /')"
+    fi
+
+    jaero=https://raw.githubusercontent.com/jontio/JAERO/$JAERO_REF/samples
+    if command -v sha256sum > /dev/null 2>&1 && command -v curl > /dev/null 2>&1 &&
+        pinned "https://raw.githubusercontent.com/nothings/stb/$STB_REF/stb_vorbis.c" "$STB_SHA" "$am/stb_vorbis.c" &&
+        pinned "$jaero/10.5k_sample.ogg" "$JAERO_H_SHA" "$am/10.5k_sample.ogg"; then
+        $CC -O2 -w -c "$am/stb_vorbis.c" -o "$OUT/obj/stb_vorbis.o"
+        $CC -O2 -Wall -Wextra -o "$bin/ogg2s16" "$here/test/ogg2s16.c" "$OUT/obj/stb_vorbis.o" -lm
+        # JAERO's Aero-H (10500 bps) recording: 4 minutes of a receiver's audio at 44.1 kHz, the
+        # channel near 6 kHz; to 48 kHz, the rate JAERO's demodulator takes
+        "$bin/ogg2s16" "$am/10.5k_sample.ogg" 48000 > "$work/aeroh.s16" 2> /dev/null
+        "$KA" --audio 48000:10500:6000 < "$work/aeroh.s16" > "$work/aeroh_audio.kr"
+        # 159 messages (117 ACARS) when this was written; the decoder's own front end, as JAERO's
+        if $PY "$here/test/check.py" aero-json "$work/aeroh_audio.kr" 150 110; then pass "kr-aero on JAERO's Aero-H recording"; else fail "kr-aero on JAERO's Aero-H recording"; fi
+        # the same recording's first 60 s placed in the dongle's stream on an Aero-H channel of the
+        # plan (1546.0053 MHz, 405.3 kHz above the centre): kr-aero's whole path (its filter bank,
+        # its search for the dongle's error, the demodulator fed I/Q) must find what the audio
+        # gives, nothing it does not (it can miss the first seconds, while it locks: 36 of 36 when
+        # this was written, 34 before the search's ties went to the nearer offset), on 1 thread
+        # as on 4, the same
+        head -c 5760000 "$work/aeroh.s16" > "$work/aeroh60.s16"
+        "$KA" --audio 48000:10500:6000 < "$work/aeroh60.s16" > "$work/aeroh60_audio.kr"
+        "$bin/aeromix" -t 60 "$work/aeroh60.s16:6000:405300:9000" > "$fx/aero.cu8"
+        "$KA" < "$fx/aero.cu8" > "$fx/aero.kr"
+        "$KA" --threads 1 < "$fx/aero.cu8" > "$work/aero_t1.kr"
+        if $PY "$here/test/check.py" aero-json "$fx/aero.kr" 25 && $PY "$here/test/check.py" aero-same "$work/aeroh60_audio.kr" "$fx/aero.kr" 0.85; then
+            pass "kr-aero's I/Q path on the Aero-H recording, as its audio"
+        else
+            fail "kr-aero's I/Q path on the Aero-H recording"
+        fi
+        grep '"msg"' "$fx/aero.kr" | sort > "$work/a"
+        grep '"msg"' "$work/aero_t1.kr" | sort > "$work/b"
+        if cmp -s "$work/a" "$work/b"; then pass "kr-aero on 1 thread and on 4: the same messages"; else fail "kr-aero on 1 thread and on 4 differ"; fi
+        grep -c '"msg"' "$fx/aero.kr" > "$fx/aero.expected"
+        # the same, a minute of it under AddressSanitizer and UBSan (JAERO's code as well)
+        if "$KAS" --audio 48000:10500:6000 < "$work/aeroh60.s16" > "$work/aeroh_san.kr" 2> "$work/aeroh_san.err" &&
+            cmp -s "$work/aeroh60_audio.kr" "$work/aeroh_san.kr"; then
+            pass "kr-aero on the Aero-H recording${san:+ under AddressSanitizer and UBSan}: as built for speed"
+        else
+            fail "kr-aero on the Aero-H recording${san:+ under AddressSanitizer and UBSan}$(grep -m1 -E 'ERROR|runtime error' "$work/aeroh_san.err" | sed 's/^/: /')"
+        fi
+    else
+        echo "JAERO's recordings or stb_vorbis could not be fetched: kr-aero's tests on them are skipped"
+    fi
+    # JAERO's P-channel (600 bps) recording is Opus, which only ffmpeg here reads (a damaged
+    # stream): with ffmpeg, its two channels (1 and 6 kHz in the audio: 11 and 4 messages when this
+    # was written) by the audio, and placed on two P-channels of the plan (10 and 3 of them: the
+    # I/Q path loses the first message of a channel while it finds the dongle's error and locks);
+    # and the same with the search 10 times as wide (--search 30000, for a dongle or a HackRF
+    # without a TCXO), which must find the same offset, not one a channel spacing away
+    if command -v ffmpeg > /dev/null 2>&1 && pinned "$jaero/600bps_sample.ogg" "$JAERO_P_SHA" "$am/600bps_sample.ogg"; then
+        ffmpeg -nostdin -loglevel error -i "$am/600bps_sample.ogg" -f s16le -ac 1 -ar 48000 -y "$work/aerop.s16" 2> /dev/null || true
+        "$KA" --audio 48000:600:1000 < "$work/aerop.s16" > "$work/aerop1_audio.kr"
+        "$KA" --audio 48000:600:6000 < "$work/aerop.s16" > "$work/aerop6_audio.kr"
+        "$bin/aeromix" "$work/aerop.s16:1000:-485866:1500" "$work/aerop.s16:6000:-440712:1500" > "$work/aerop.cu8"
+        "$KA" --no-10500 < "$work/aerop.cu8" > "$work/aerop.kr"
+        "$KA" --no-10500 --search 30000 < "$work/aerop.cu8" > "$work/aerop_wide.kr"
+        cat "$work/aerop1_audio.kr" "$work/aerop6_audio.kr" > "$work/aerop_audio.kr"
+        if $PY "$here/test/check.py" aero-json "$work/aerop1_audio.kr" 10 10 && $PY "$here/test/check.py" aero-json "$work/aerop6_audio.kr" 4 4 &&
+            $PY "$here/test/check.py" aero-same "$work/aerop_audio.kr" "$work/aerop.kr" 0.75 &&
+            $PY "$here/test/check.py" aero-offset "$work/aerop_wide.kr" 200 &&
+            $PY "$here/test/check.py" aero-same "$work/aerop_audio.kr" "$work/aerop_wide.kr" 0.75; then
+            pass "kr-aero on JAERO's P-channel recording, by its audio and its I/Q path"
+        else
+            fail "kr-aero on JAERO's P-channel recording"
+        fi
+    else
+        echo "no ffmpeg (or no recording): JAERO's P-channel recording is not tried"
+    fi
+fi
+
 echo "== the APK's pointer to its source (SOURCES.txt)"
 # A commit is the APK's source only when android/ had no changes of its own: in a checkout made
 # here (git), SOURCES.txt must name the commit when clean, and say it is not the source when a file
@@ -604,6 +1007,127 @@ if [ -n "${SONDE_SAMPLES:-}" ]; then
         [ "$t" = DFM ] && superset=--superset
         # shellcheck disable=SC2086
         if $PY "$here/test/check.py" sonde "$work/$n.ref" "$work/mix$m.kr" "$t" $((w + o)) $superset; then pass "auto_rx sample $n"; else fail "auto_rx sample $n"; fi
+    done
+fi
+
+echo "== HFDL: dumphfdl, built as the APK's"
+if command -v cmake > /dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    cmake -S "$here/hfdl" -B "$OUT/hfdl" $gen -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 > "$work/hfdl-cmake.log" 2>&1 &&
+        cmake --build "$OUT/hfdl" --target dumphfdl --parallel "${JOBS:-2}" > "$work/hfdl-build.log" 2>&1 ||
+        { tail -20 "$work/hfdl-build.log" "$work/hfdl-cmake.log" 2> /dev/null; fail "dumphfdl builds for the PC"; }
+    hf=$OUT/hfdl/libdumphfdl.so
+    if [ -x "$hf" ]; then
+        # the versions sources.env pins (DUMPHFDL_REF, LIBACARS_REF), not a number written here
+        hfv=$(sed -n 's/^DUMPHFDL_REF=v//p' "$here/sources.env"); lav=$(sed -n 's/^LIBACARS_REF=v//p' "$here/sources.env")
+        if [ -n "$hfv" ] && [ -n "$lav" ] && "$hf" --version 2>&1 | grep -qF "dumphfdl $hfv (libacars $lav)"; then
+            pass "dumphfdl names its version ($hfv, libacars $lav)"
+        else
+            fail "dumphfdl --version: $("$hf" --version 2>&1 | head -1), not dumphfdl $hfv (libacars $lav)"
+        fi
+        # the system table the APK carries, loaded; a window of the preset; no input: it ends
+        if : | "$hf" --iq-file - --sample-format CU8 --sample-rate 250000 --centerfreq 8901 \
+            --system-table "$tp/dumphfdl/etc/systable.conf" --output decoded:json:file:path=- 8885 8942 > "$work/hfdl-empty.jsonl" 2> "$work/hfdl-empty.log" &&
+            grep -q "System table loaded" "$work/hfdl-empty.log" && [ ! -s "$work/hfdl-empty.jsonl" ]; then
+            pass "dumphfdl takes the app's options and the system table"
+        else
+            fail "dumphfdl with the app's options"; tail -5 "$work/hfdl-empty.log"
+        fi
+        if [ -n "${HFDL_TEST_IQ:-}" ]; then
+            cp "$HFDL_TEST_IQ" "$fx/hfdl.cu8"
+            "$hf" --iq-file - --sample-format CU8 --sample-rate 250000 --centerfreq 8901.000 \
+                --system-table "$tp/dumphfdl/etc/systable.conf" --output decoded:json:file:path=- \
+                8825 8834 8843 8885 8886 8894 8912 8921 8927 8936 8939 8942 8948 8957 8977 < "$fx/hfdl.cu8" > "$work/hfdl.jsonl" 2> "$work/hfdl.log" || true
+            n=$(grep -c '"hfdl"' "$work/hfdl.jsonl" || true)
+            echo "HFDL: $n PDUs decoded from $HFDL_TEST_IQ"
+            echo "$n" > "$fx/hfdl.expected"
+            if [ -n "${HFDL_TEST_PDUS:-}" ]; then
+                if [ "$n" = "$HFDL_TEST_PDUS" ]; then pass "HFDL: $n PDUs, as expected"; else fail "HFDL: $n PDUs, not $HFDL_TEST_PDUS"; fi
+            elif [ "$n" -gt 0 ]; then pass "HFDL: $n PDUs"; else fail "HFDL: nothing decoded"; fi
+        else
+            rm -f "$fx/hfdl.cu8" "$fx/hfdl.expected"
+            echo "HFDL: no HFDL_TEST_IQ, no recording decoded"
+        fi
+    fi
+else
+    echo "HFDL: no cmake, dumphfdl not built (skipped)"
+fi
+if command -v cmake > /dev/null 2>&1 && [ -d "$tp/iridium-sniffer" ] && [ -d "$tp/fftw" ]; then
+    echo "== Iridium: iridium-sniffer --kr-json, with $(cmake --version | head -1)"
+    ib=$OUT/iridium-build
+    mkdir -p "$ib" "$OUT/iridium"
+    # FFTW 3.3.10 asks for CMake 3.0, which CMake 4 refuses without a policy minimum
+    if [ ! -f "$ib/fftw-install/lib/libfftw3f.a" ] && [ ! -f "$ib/fftw-install/lib64/libfftw3f.a" ]; then
+        # shellcheck disable=SC2086
+        { cmake -S "$tp/fftw" -B "$ib/fftw" $gen -DCMAKE_BUILD_TYPE=Release -DENABLE_FLOAT=ON -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TESTS=OFF -DDISABLE_FORTRAN=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DCMAKE_INSTALL_PREFIX="$ib/fftw-install" > "$ib/fftw.log" 2>&1 &&
+            cmake --build "$ib/fftw" --parallel "${JOBS:-2}" >> "$ib/fftw.log" 2>&1 &&
+            cmake --install "$ib/fftw" >> "$ib/fftw.log" 2>&1; } ||
+            { tail -20 "$ib/fftw.log"; fail "FFTW builds for iridium-sniffer (see $ib/fftw.log)"; }
+    fi
+    # shellcheck disable=SC2086
+    { cmake -S "$tp/iridium-sniffer" -B "$ib/sniffer" $gen -DCMAKE_BUILD_TYPE=Release -DFFTW_ROOT="$ib/fftw-install" \
+        -DFFTW_USE_STATIC_LIBS=ON -DENABLE_VOICE=OFF -DUSE_OPENCL=OFF -DUSE_VULKAN=OFF \
+        -DCMAKE_DISABLE_FIND_PACKAGE_HackRF=ON -DCMAKE_DISABLE_FIND_PACKAGE_BladeRF=ON -DCMAKE_DISABLE_FIND_PACKAGE_UHD=ON \
+        -DCMAKE_DISABLE_FIND_PACKAGE_SoapySDR=ON -DCMAKE_DISABLE_FIND_PACKAGE_SDRplay=ON -DCMAKE_DISABLE_FIND_PACKAGE_Sidekiq=ON \
+        -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON \
+        -DLIBACARS_LIB:STRING=OFF -DLIBACARS_INC:STRING=OFF -DLIBZMQ_LIB:STRING=OFF -DLIBZMQ_INC:STRING=OFF \
+        > "$ib/sniffer.log" 2>&1 &&
+        cmake --build "$ib/sniffer" --target iridium-sniffer --parallel "${JOBS:-2}" >> "$ib/sniffer.log" 2>&1; } ||
+        { tail -20 "$ib/sniffer.log"; fail "iridium-sniffer builds (see $ib/*.log)"; }
+    irs=$ib/sniffer/iridium-sniffer
+fi
+if [ -x "${irs:-}" ]; then
+    ircmd="-f - --format=cu8 -r 2400000 -c 1625500000 --kr-json"
+    # every output that carries content is refused, exit 2, before a sample is read
+    ok=1
+    for o in --voice --acars-json --parsed --position --web --gsmtap --save-bursts=/tmp/x --diagnostic \
+        --station=X --basestation --feed=udp://127.0.0.1:1 --acars-udp=127.0.0.1:1; do
+        st=0
+        # shellcheck disable=SC2086
+        "$irs" $ircmd "$o" < /dev/null > "$work/ir-refuse.out" 2> "$work/ir-refuse.err" || st=$?
+        # --voice is refused by the build itself (no voice codec): exit 1
+        if [ "$o" = --voice ]; then want=1; else want=2; fi
+        if [ "$st" != "$want" ] || [ -s "$work/ir-refuse.out" ]; then
+            echo "  $o: exit $st, $(tail -1 "$work/ir-refuse.err")"
+            ok=0
+        fi
+    done
+    if [ "$ok" = 1 ]; then pass "iridium-sniffer --kr-json refuses every output that carries content"; else fail "iridium-sniffer --kr-json's refusals"; fi
+    # the app's samples on stdin: 2 s of an idle dongle (silence), its start line first, and no
+    # line of a kind --kr-json does not make; on stderr, no waypoint database (--kr-json takes no
+    # position out of ACARS text), whose lines would fill the tail the app reports an exit by
+    # shellcheck disable=SC2086
+    head -c 9600000 /dev/zero | tr '\000' '\177' | HOME=$OUT/iridium "$irs" $ircmd > "$work/ir-idle.out" 2> "$work/ir-idle.err" || true
+    if head -1 "$work/ir-idle.out" | grep -q '^{"kr":"start","center_hz":1625500000,"rate":2400000,' &&
+        ! grep -v '^{"kr":"\(start\|burst\|ira\|ibc\|acars\|stats\)"' "$work/ir-idle.out" | grep -q . &&
+        ! grep -q waypoint "$work/ir-idle.err"; then
+        pass "iridium-sniffer reads stdin and prints only its --kr-json kinds"
+    else
+        fail "iridium-sniffer on stdin: $(head -2 "$work/ir-idle.out") $(tail -2 "$work/ir-idle.err")"
+    fi
+    if [ -n "${IRIDIUM_SAMPLES:-}" ] && [ -f "$IRIDIUM_SAMPLES/prbs15-2M-20dB.sigmf-data" ]; then
+        echo "== Iridium: gr-iridium's prbs15 recording (local only)"
+        P="-f $IRIDIUM_SAMPLES/prbs15-2M-20dB.sigmf-data --format=cf32 -r 2000000 -c 1622000000"
+        # shellcheck disable=SC2086
+        HOME=$OUT/iridium "$irs" $P > "$work/ir-prbs15.raw" 2> /dev/null || true
+        # shellcheck disable=SC2086
+        HOME=$OUT/iridium "$irs" $P --kr-json > "$OUT/iridium/prbs15.kr.jsonl" 2> /dev/null || true
+        raw=$(grep -c '^RAW: ' "$work/ir-prbs15.raw" || true)
+        kr=$(grep -c '^{"kr":"burst"' "$OUT/iridium/prbs15.kr.jsonl" || true)
+        if [ "$raw" -gt 0 ] && [ "$raw" = "$kr" ]; then pass "prbs15: $kr bursts, as many as its RAW output"; else fail "prbs15: $kr bursts, RAW $raw"; fi
+    fi
+else
+    echo "no cmake, iridium-sniffer and FFTW not fetched, or no iridium-sniffer built: the Iridium checks are skipped"
+fi
+
+if [ -n "${AERO_SAMPLES:-}" ] && [ -x "$bin/libkraero.so" ]; then
+    echo "== Inmarsat Aero: synthetic recordings (local only)"
+    for f in "$AERO_SAMPLES"/*.cu8; do
+        [ -f "$f" ] && [ -f "${f%.cu8}.json" ] || continue
+        "$bin/libkraero.so" < "$f" > "$work/aero_local.kr"
+        if $PY "$here/test/check.py" aero-manifest "${f%.cu8}.json" "$work/aero_local.kr"; then pass "kr-aero on $(basename "$f")"; else fail "kr-aero on $(basename "$f")"; fi
     done
 fi
 

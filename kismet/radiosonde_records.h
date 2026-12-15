@@ -319,10 +319,10 @@ inline status parse(const nlohmann::json& j, record& out) {
     }
 
     if ((v = field("alt_m")) != nullptr) {
-        // any finite altitude a frame could mean (radiosonde.md, 2026-11-24: no range kept), but
-        // not one past +/-10 000 km: such a value is a corrupt frame, would keep max_alt for good
-        // and, past 2^63, comes out of Kismet's JSON serializer as INT64_MIN
-        if (num(*v, d) && d >= -1e7 && d <= 1e7) {
+        // -1000 m to 60 000 m: below the Dead Sea shore to above any balloon's burst. One outside
+        // it is a corrupt frame, would keep max_alt for good and, past 2^63, comes out of Kismet's
+        // JSON serializer as INT64_MIN; it is dropped and the altitude is unknown
+        if (num(*v, d) && d >= -1000.0 && d <= 60000.0) {
             out.alt_m = d;
             out.have |= have_alt;
         } else {

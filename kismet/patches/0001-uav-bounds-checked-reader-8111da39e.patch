@@ -1,0 +1,807 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mike Kershaw / Dragorn <dragorn@kismetwireless.net>
+Date: Fri, 6 Nov 2026 16:34:39 -0500
+Subject: [PATCH 1/4] bluetooth, uav: bounds-checked reader for variable-length
+ advertisement fields
+
+Continuity, sensor, battery, Remote ID, broadcast audio and transport discovery parsing
+now walk their fields through one checked reader; decoded results are unchanged.
+
+(cherry picked from commit 8111da39ef90796dc4b554441c3206b06472593e)
+
+On kismet-2026-10-R1: wire_order.h, which this commit extends, came with 80ed6c03 ("core:
+decode wire fields the same way on big-endian hosts"), not in the release, and is added
+whole, as it is at 8111da39e. Nothing else of 80ed6c03 is needed. It needs C++20, which
+Kismet's configure asks for and gcc 10 and later have.
+---
+ bluetooth_parsers/btle_adtypes.cc    |  61 +++++-----
+ bluetooth_parsers/btle_battery.cc    |  58 +++++----
+ bluetooth_parsers/btle_continuity.cc |  42 ++++---
+ bluetooth_parsers/btle_sensor.cc     |  57 +++++----
+ uav_parsers/opendroneid.cc           |  99 ++++++++-------
+ wire_order.h                         | 174 +++++++++++++++++++++++++++
+ 6 files changed, 351 insertions(+), 140 deletions(-)
+ create mode 100644 wire_order.h
+
+diff --git a/bluetooth_parsers/btle_adtypes.cc b/bluetooth_parsers/btle_adtypes.cc
+index 9c4443094..8e05e753a 100644
+--- a/bluetooth_parsers/btle_adtypes.cc
++++ b/bluetooth_parsers/btle_adtypes.cc
+@@ -21,6 +21,8 @@
+ #include <iterator>
+ #include <utility>
+ 
++#include "wire_order.h"
++
+ namespace btle_adtypes {
+ 
+ namespace {
+@@ -302,42 +304,40 @@ bool decode_public_broadcast(const uint8_t *data, size_t len, public_broadcast&
+     if (data == nullptr || len < 4 || get_le16(data) != uuid_public_broadcast)
+         return false;
+ 
+-    const uint8_t *meta = data + 4;
+-    const size_t meta_len = data[3];
++    kismet::wire_reader rd{data, len};
++    rd.skip(2);
++    const uint8_t features = *rd.u8();
++    const auto meta = rd.take(*rd.u8());
+ 
+-    if (meta_len > len - 4)
++    if (!meta)
+         return false;
+ 
+     public_broadcast r;
+-    r.features = data[2];
++    r.features = features;
+     r.encrypted = r.features & 0x01;
+     r.standard_quality = r.features & 0x02;
+     r.high_quality = r.features & 0x04;
+ 
+-    size_t offt = 0;
+-
+-    while (offt < meta_len) {
+-        const size_t ltv_len = meta[offt];
++    kismet::wire_reader mr{*meta};
+ 
++    while (const auto ltv_len = mr.u8()) {
+         /* Length 0 is an empty entry */
+-        if (ltv_len == 0) {
+-            offt++;
++        if (*ltv_len == 0)
+             continue;
+-        }
+ 
+-        if (ltv_len > meta_len - offt - 1)
++        const auto ltv = mr.take(*ltv_len);
++
++        if (!ltv)
+             return false;
+ 
+-        const uint8_t type = meta[offt + 1];
+-        const uint8_t *v = meta + offt + 2;
+-        const size_t vlen = ltv_len - 1;
++        const uint8_t type = (*ltv)[0];
++        const uint8_t *v = ltv->data() + 1;
++        const size_t vlen = ltv->size() - 1;
+ 
+         if (type == 0x03 && r.program_info.empty())
+             append_sanitized(r.program_info, v, vlen, max_program_info_len);
+         else if (type == 0x04 && vlen == 3 && r.language.empty())
+             append_sanitized(r.language, v, vlen, 3);
+-
+-        offt += 1 + ltv_len;
+     }
+ 
+     out = std::move(r);
+@@ -437,23 +437,27 @@ bool decode_transport_discovery(const uint8_t *data, size_t len, transport_disco
+         return false;
+ 
+     transport_discovery r;
+-    size_t offt = 0;
++    kismet::wire_reader rd{data, len};
+ 
+-    while (offt < len) {
+-        /* Org, flags, data length, data */
+-        if (len - offt < 3 || r.blocks.size() >= max_tds_blocks)
++    while (!rd.empty()) {
++        if (r.blocks.size() >= max_tds_blocks)
+             return false;
+ 
+-        tds_block b;
+-        b.org_id = data[offt];
+-        b.role = static_cast<tds_role>(data[offt + 1] & 0x03);
+-        b.data_incomplete = data[offt + 1] & 0x04;
+-        b.state = static_cast<tds_state>((data[offt + 1] >> 3) & 0x03);
+-        b.data_len = data[offt + 2];
++        /* Org, flags, data length, data */
++        const auto org = rd.u8();
++        const auto flags = rd.u8();
++        const auto data_len = rd.u8();
+ 
+-        if (b.data_len > len - offt - 3)
++        if (!org || !flags || !data_len || !rd.skip(*data_len))
+             return false;
+ 
++        tds_block b;
++        b.org_id = *org;
++        b.role = static_cast<tds_role>(*flags & 0x03);
++        b.data_incomplete = *flags & 0x04;
++        b.state = static_cast<tds_state>((*flags >> 3) & 0x03);
++        b.data_len = *data_len;
++
+         b.org_name = "unknown";
+         for (const auto& o : tds_orgs) {
+             if (o.id == b.org_id) {
+@@ -463,7 +467,6 @@ bool decode_transport_discovery(const uint8_t *data, size_t len, transport_disco
+         }
+ 
+         r.blocks.push_back(b);
+-        offt += 3 + (size_t) b.data_len;
+     }
+ 
+     out = std::move(r);
+diff --git a/bluetooth_parsers/btle_battery.cc b/bluetooth_parsers/btle_battery.cc
+index 90b4db832..a9fd8f496 100644
+--- a/bluetooth_parsers/btle_battery.cc
++++ b/bluetooth_parsers/btle_battery.cc
+@@ -17,6 +17,7 @@
+ */
+ 
+ #include "btle_battery.h"
++#include "wire_order.h"
+ 
+ namespace btle_battery {
+ 
+@@ -64,24 +65,28 @@ void set_main_from_parts(info& out) {
+ }
+ 
+ bool decode_apple_proximity(const uint8_t *p, size_t plen, info& out) {
+-    size_t offt = 0;
++    kismet::wire_reader r{p, plen};
+ 
+-    while (offt + 2 <= plen) {
+-        uint8_t type = p[offt];
+-        uint8_t tlv_len = p[offt + 1];
+-        const uint8_t *v = p + offt + 2;
++    while (true) {
++        const auto type = r.u8();
++        const auto tlv_len = r.u8();
+ 
+-        if (tlv_len > plen - offt - 2)
+-            return false;
++        if (!type || !tlv_len)
++            break;
++
++        const auto tlv = r.take(*tlv_len);
+ 
+-        offt += 2 + tlv_len;
++        if (!tlv)
++            return false;
+ 
+-        if (type != apple_proximity_type)
++        if (*type != apple_proximity_type)
+             continue;
+ 
+-        if (tlv_len < 6)
++        if (tlv->size() < 6)
+             return false;
+ 
++        const uint8_t *v = tlv->data();
++
+         const bool flipped = (v[3] & 0x20) == 0;
+         const uint8_t lo = v[4] & 0x0F;
+         const uint8_t hi = v[4] >> 4;
+@@ -105,18 +110,19 @@ bool decode_fast_pair(const uint8_t *p, size_t plen, info& out) {
+     if (plen <= 3)
+         return false;
+ 
+-    size_t offt = 1;
++    kismet::wire_reader r{p, plen};
++    r.skip(1);
+ 
+-    while (offt < plen) {
+-        const uint8_t field_len = p[offt] >> 4;
+-        const uint8_t field_type = p[offt] & 0x0F;
+-        offt++;
++    while (const auto hdr = r.u8()) {
++        const uint8_t field_len = *hdr >> 4;
++        const uint8_t field_type = *hdr & 0x0F;
++        const auto field = r.take(field_len);
+ 
+-        if (field_len > plen - offt)
++        if (!field)
+             return false;
+ 
+         if ((field_type == 3 || field_type == 4) && field_len >= 1 && field_len <= 3) {
+-            const uint8_t *b = p + offt;
++            const uint8_t *b = field->data();
+ 
+             out = info{};
+             out.source = "fast_pair";
+@@ -134,8 +140,6 @@ bool decode_fast_pair(const uint8_t *p, size_t plen, info& out) {
+ 
+             return out.main.known || out.case_.known;
+         }
+-
+-        offt += field_len;
+     }
+ 
+     return false;
+@@ -149,18 +153,24 @@ bool decode_bthome(const uint8_t *p, size_t plen, info& out) {
+     if ((p[0] & 0x01) || (p[0] >> 5) != 2)
+         return false;
+ 
+-    size_t offt = 1;
++    kismet::wire_reader r{p, plen};
++    r.skip(1);
++    auto id = r.u8();
+ 
+     /* Packet id */
+-    if (p[offt] == 0x00)
+-        offt += 2;
++    if (id == 0x00) {
++        r.skip(1);
++        id = r.u8();
++    }
++
++    const auto pct = r.u8();
+ 
+-    if (offt + 2 > plen || p[offt] != 0x01)
++    if (id != 0x01 || !pct)
+         return false;
+ 
+     out = info{};
+     out.source = "bthome";
+-    out.main = percent_level(p[offt + 1]);
++    out.main = percent_level(*pct);
+     return out.main.known;
+ }
+ 
+diff --git a/bluetooth_parsers/btle_continuity.cc b/bluetooth_parsers/btle_continuity.cc
+index fac48f7a3..5435d6e35 100644
+--- a/bluetooth_parsers/btle_continuity.cc
++++ b/bluetooth_parsers/btle_continuity.cc
+@@ -21,6 +21,8 @@
+ #include <arpa/inet.h>
+ #include <sys/socket.h>
+ 
++#include "wire_order.h"
++
+ namespace btle_continuity {
+ 
+ namespace {
+@@ -216,51 +218,53 @@ bool decode_manuf_data(const uint8_t *data, size_t len, info& out) {
+     if (data == nullptr || len < 4)
+         return false;
+ 
+-    const uint16_t company = (uint16_t) data[0] | ((uint16_t) data[1] << 8);
++    kismet::wire_reader r{data, len};
+ 
+-    if (company != apple_company_id)
++    if (r.le<uint16_t>() != apple_company_id)
+         return false;
+ 
+-    const uint8_t *p = data + 2;
+-    const size_t plen = len - 2;
+-    size_t offt = 0;
++    while (true) {
++        const auto type_r = r.u8();
++        auto tlv_len = r.u8();
++
++        if (!type_r || !tlv_len)
++            break;
+ 
+-    while (plen - offt >= 2) {
+-        const uint8_t type = p[offt];
+-        uint8_t tlv_len = p[offt + 1];
++        const uint8_t type = *type_r;
+ 
+         if (is_hap_type(type))
+-            tlv_len &= hap_length_mask;
++            *tlv_len &= hap_length_mask;
+ 
+-        if (tlv_len > plen - offt - 2)
+-            break;
++        const auto tlv = r.take(*tlv_len);
+ 
+-        const uint8_t *v = p + offt + 2;
+-        offt += 2 + (size_t) tlv_len;
++        if (!tlv)
++            break;
+ 
+         if (type == ibeacon_type || type == proximity_pairing_type || type == findmy_type)
+             continue;
+ 
++        const uint8_t *v = tlv->data();
++        const size_t vlen = tlv->size();
+         bool ok = false;
+ 
+         switch (static_cast<msg_type>(type)) {
+             case msg_type::nearby_info:
+-                ok = decode_nearby_info(v, tlv_len, out.nearby_info);
++                ok = decode_nearby_info(v, vlen, out.nearby_info);
+                 break;
+             case msg_type::nearby_action:
+-                ok = decode_nearby_action(v, tlv_len, out.nearby_action);
++                ok = decode_nearby_action(v, vlen, out.nearby_action);
+                 break;
+             case msg_type::homekit:
+-                ok = decode_homekit(v, tlv_len, out.homekit);
++                ok = decode_homekit(v, vlen, out.homekit);
+                 break;
+             case msg_type::airplay_target:
+-                ok = decode_airplay_target(v, tlv_len, out.airplay_target);
++                ok = decode_airplay_target(v, vlen, out.airplay_target);
+                 break;
+             case msg_type::airprint:
+-                ok = decode_airprint(v, tlv_len, out.airprint);
++                ok = decode_airprint(v, vlen, out.airprint);
+                 break;
+             case msg_type::tethering_source:
+-                ok = decode_tethering_source(v, tlv_len, out.tethering_source);
++                ok = decode_tethering_source(v, vlen, out.tethering_source);
+                 break;
+             default:
+                 ok = is_presence_type(type);
+diff --git a/bluetooth_parsers/btle_sensor.cc b/bluetooth_parsers/btle_sensor.cc
+index 6f4fe975a..d161f0f8e 100644
+--- a/bluetooth_parsers/btle_sensor.cc
++++ b/bluetooth_parsers/btle_sensor.cc
+@@ -20,6 +20,7 @@
+ #include <cstring>
+ 
+ #include "btle_sensor.h"
++#include "wire_order.h"
+ 
+ namespace btle_sensor {
+ 
+@@ -195,34 +196,41 @@ bool decode_xiaomi(const uint8_t *p, size_t plen, info& out) {
+     if (plen < 5)
+         return false;
+ 
+-    const uint16_t fc = le16(p);
++    kismet::wire_reader r{p, plen};
++    const uint16_t fc = *r.le<uint16_t>();
+ 
+     /* Encrypted, mesh, before v2, or no objects */
+     if ((fc & 0x0008) || (fc & 0x0080) || (fc >> 12) < 2 || !(fc & 0x0040))
+         return false;
+ 
+-    size_t offt = 5;
+-
+-    if (fc & 0x0010)
+-        offt += 6;
++    /* Product id, frame counter, then an optional MAC and capability byte(s); past
++     * the end means there are no objects */
++    r.skip(3);
++    bool overrun = (fc & 0x0010) && !r.skip(6);
+ 
+     if (fc & 0x0020) {
+-        if (offt >= plen)
++        const auto cap = overrun ? std::nullopt : r.u8();
++        if (!cap)
+             return false;
+-        if (p[offt] & 0x20)
+-            offt++;
+-        offt++;
++        if (*cap & 0x20)
++            overrun = !r.skip(1);
+     }
+ 
+-    while (offt <= plen && plen - offt >= 3) {
+-        const uint16_t id = le16(p + offt);
+-        const uint8_t olen = p[offt + 2];
+-        const uint8_t *v = p + offt + 3;
++    while (!overrun) {
++        const auto id_r = r.le<uint16_t>();
++        const auto olen_r = r.u8();
+ 
+-        if (olen > plen - offt - 3)
++        if (!id_r || !olen_r)
+             break;
+ 
+-        offt += 3 + olen;
++        const auto obj = r.take(*olen_r);
++
++        if (!obj)
++            break;
++
++        const uint16_t id = *id_r;
++        const uint8_t olen = *olen_r;
++        const uint8_t *v = obj->data();
+ 
+         if (id == 0x1004 && olen == 2) {
+             set_temperature(out, (int16_t) le16(v) / 10.0);
+@@ -284,26 +292,29 @@ bool decode_bthome(const uint8_t *p, size_t plen, info& out) {
+     if ((p[0] & 0x01) || (p[0] >> 5) != 2)
+         return false;
+ 
+-    size_t offt = 1;
++    kismet::wire_reader r{p, plen};
++    r.skip(1);
+ 
+-    while (offt < plen) {
+-        const uint8_t id = p[offt++];
++    while (const auto id_r = r.u8()) {
++        const uint8_t id = *id_r;
+         size_t olen = bthome_lengths[id];
+ 
+         if (olen == 0)
+             break;
+ 
+         if (olen == bthome_variable) {
+-            if (offt >= plen)
++            const auto vlen = r.u8();
++            if (!vlen)
+                 break;
+-            olen = p[offt++];
++            olen = *vlen;
+         }
+ 
+-        if (olen > plen - offt)
++        const auto obj = r.take(olen);
++
++        if (!obj)
+             break;
+ 
+-        const uint8_t *v = p + offt;
+-        offt += olen;
++        const uint8_t *v = obj->data();
+ 
+         switch (id) {
+             case 0x02:
+diff --git a/uav_parsers/opendroneid.cc b/uav_parsers/opendroneid.cc
+index 3af0adbcb..895349475 100644
+--- a/uav_parsers/opendroneid.cc
++++ b/uav_parsers/opendroneid.cc
+@@ -19,6 +19,7 @@
+ #include <cstring>
+ 
+ #include "opendroneid.h"
++#include "wire_order.h"
+ 
+ namespace odid {
+ 
+@@ -188,8 +189,9 @@ bool decode_service_info(const uint8_t *data, size_t len, uint8_t& counter,
+     if (len < 1 + message_len)
+         return false;
+ 
+-    counter = data[0];
+-    return decode_messages(data + 1, len - 1, out);
++    kismet::wire_reader r{data, len};
++    counter = *r.u8();
++    return decode_messages(r.rest().data(), r.remaining(), out);
+ }
+ 
+ }
+@@ -244,20 +246,25 @@ bool decode_messages(const uint8_t *data, size_t len, std::vector<message>& out)
+     }
+ 
+     /* Pack: header, message size, count, then count messages; packs don't nest */
+-    size_t msg_sz = data[1];
+-    size_t count = data[2];
++    kismet::wire_reader r{data, len};
++    r.skip(1);
++    const size_t msg_sz = *r.u8();
++    const size_t count = *r.u8();
+ 
+     if (msg_sz != message_len || count == 0 || count > max_pack_messages)
+         return false;
+ 
+-    if (len < 3 + (count * message_len))
++    auto msgs = r.take(count * message_len);
++
++    if (!msgs)
+         return false;
+ 
++    kismet::wire_reader mr{*msgs};
+     bool any = false;
+ 
+-    for (size_t i = 0; i < count; i++) {
++    while (auto mb = mr.take(message_len)) {
+         message m;
+-        if (decode_message(data + 3 + (i * message_len), message_len, m)) {
++        if (decode_message(mb->data(), mb->size(), m)) {
+             out.push_back(m);
+             any = true;
+         }
+@@ -268,78 +275,80 @@ bool decode_messages(const uint8_t *data, size_t len, std::vector<message>& out)
+ 
+ bool decode_ble_service_data(const uint8_t *data, size_t len, uint8_t& counter,
+         std::vector<message>& out) {
+-    if (data == nullptr || len < 3)
+-        return false;
++    kismet::wire_reader r{data, len};
+ 
+-    if (le16(data) != ble_service_uuid || data[2] != app_code)
++    if (r.le<uint16_t>() != ble_service_uuid || r.u8() != app_code)
+         return false;
+ 
+-    return decode_service_info(data + 3, len - 3, counter, out);
++    return decode_service_info(r.rest().data(), r.remaining(), counter, out);
+ }
+ 
+ bool decode_wifi_vendor_ie(const uint8_t *data, size_t len, uint8_t& counter,
+         std::vector<message>& out) {
+-    if (data == nullptr || len < 1 || data[0] != wifi_oui_type)
++    kismet::wire_reader r{data, len};
++
++    if (r.u8() != wifi_oui_type)
+         return false;
+ 
+-    return decode_service_info(data + 1, len - 1, counter, out);
++    return decode_service_info(r.rest().data(), r.remaining(), counter, out);
+ }
+ 
+ bool decode_nan_attributes(const uint8_t *data, size_t len, uint8_t& counter,
+         std::vector<message>& out) {
+-    if (data == nullptr)
+-        return false;
+-
+     /* Attributes are id, 16 bit length, body */
+-    size_t pos = 0;
+-    while (pos + 3 <= len) {
+-        uint8_t attr_id = data[pos];
+-        size_t attr_len = le16(data + pos + 1);
+-        const uint8_t *attr = data + pos + 3;
++    kismet::wire_reader r{data, len};
+ 
+-        if (attr_len > len - pos - 3)
+-            return false;
++    while (true) {
++        const auto attr_id = r.u8();
++        const auto attr_len = r.le<uint16_t>();
++
++        if (!attr_id || !attr_len)
++            break;
+ 
+-        pos += 3 + attr_len;
++        const auto attr = r.take(*attr_len);
++
++        if (!attr)
++            return false;
+ 
+         /* Service Descriptor Attribute */
+-        if (attr_id != 0x03 || attr_len < 9)
++        if (*attr_id != 0x03 || attr->size() < 9)
+             continue;
+ 
+-        if (std::memcmp(attr, nan_service_id, sizeof(nan_service_id)) != 0)
++        if (std::memcmp(attr->data(), nan_service_id, sizeof(nan_service_id)) != 0)
+             continue;
+ 
+         /* Service ID, instance ID, requestor instance ID, service control */
+-        uint8_t control = attr[8];
+-        size_t off = 9;
++        const uint8_t control = (*attr)[8];
++        kismet::wire_reader ar{attr->subspan(9)};
+ 
+         /* Optional fields in order: binding bitmap, matching filter, service
+-         * response filter, service info */
+-        if (control & 0x40)
+-            off += 2;
+-
+-        if (control & 0x04) {
+-            if (off >= attr_len)
++         * response filter, service info.  A field running past the attribute fails
++         * the list where a later length byte is needed, else skips the attribute. */
++        bool overrun = (control & 0x40) && !ar.skip(2);
++
++        for (const uint8_t filter_bit : { 0x04, 0x08 }) {
++            if (!(control & filter_bit))
++                continue;
++            const auto flen = overrun ? std::nullopt : ar.u8();
++            if (!flen)
+                 return false;
+-            off += 1 + attr[off];
++            overrun = !ar.skip(*flen);
+         }
+ 
+-        if (control & 0x08) {
+-            if (off >= attr_len)
+-                return false;
+-            off += 1 + attr[off];
+-        }
++        if (!(control & 0x10) || overrun)
++            continue;
++
++        const auto info_len = ar.u8();
+ 
+-        if (!(control & 0x10) || off >= attr_len)
++        if (!info_len)
+             continue;
+ 
+-        size_t info_len = attr[off];
+-        off++;
++        const auto info = ar.take(*info_len);
+ 
+-        if (info_len > attr_len - off)
++        if (!info)
+             return false;
+ 
+-        return decode_service_info(attr + off, info_len, counter, out);
++        return decode_service_info(info->data(), info->size(), counter, out);
+     }
+ 
+     return false;
+diff --git a/wire_order.h b/wire_order.h
+new file mode 100644
+index 000000000..c3132b02a
+--- /dev/null
++++ b/wire_order.h
+@@ -0,0 +1,174 @@
++/*
++    This file is part of Kismet
++
++    Kismet is free software; you can redistribute it and/or modify
++    it under the terms of the GNU General Public License as published by
++    the Free Software Foundation; either version 2 of the License, or
++    (at your option) any later version.
++
++    Kismet is distributed in the hope that it will be useful,
++      but WITHOUT ANY WARRANTY; without even the implied warranty of
++    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++    GNU General Public License for more details.
++
++    You should have received a copy of the GNU General Public License
++    along with Kismet; if not, write to the Free Software
++    Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
++*/
++
++#ifndef __WIRE_ORDER_H__
++#define __WIRE_ORDER_H__
++
++#include <array>
++#include <concepts>
++#include <cstddef>
++#include <cstdint>
++#include <optional>
++#include <span>
++
++// Wire-order loads and stores built from byte shifts, so they give the same answer on
++// any host byte order and never read through a misaligned or aliased pointer; gcc
++// folds them into a single load (plus bswap where needed).
++namespace kismet {
++
++template<std::unsigned_integral T>
++constexpr T load_le(std::span<const uint8_t, sizeof(T)> b) {
++    T r = 0;
++    for (std::size_t i = 0; i < sizeof(T); i++)
++        r |= static_cast<T>(b[i]) << (8 * i);
++    return r;
++}
++
++template<std::unsigned_integral T>
++constexpr T load_be(std::span<const uint8_t, sizeof(T)> b) {
++    T r = 0;
++    for (std::size_t i = 0; i < sizeof(T); i++)
++        r = static_cast<T>(r << 8) | b[i];
++    return r;
++}
++
++template<std::unsigned_integral T>
++constexpr void store_le(std::span<uint8_t, sizeof(T)> b, T v) {
++    for (std::size_t i = 0; i < sizeof(T); i++)
++        b[i] = static_cast<uint8_t>(v >> (8 * i));
++}
++
++template<std::unsigned_integral T>
++constexpr void store_be(std::span<uint8_t, sizeof(T)> b, T v) {
++    for (std::size_t i = 0; i < sizeof(T); i++)
++        b[sizeof(T) - 1 - i] = static_cast<uint8_t>(v >> (8 * i));
++}
++
++// Pointer forms for callers that have already checked the length
++template<std::unsigned_integral T>
++constexpr T load_le(const uint8_t *p) {
++    return load_le<T>(std::span<const uint8_t, sizeof(T)>{p, sizeof(T)});
++}
++
++template<std::unsigned_integral T>
++constexpr T load_be(const uint8_t *p) {
++    return load_be<T>(std::span<const uint8_t, sizeof(T)>{p, sizeof(T)});
++}
++
++template<std::unsigned_integral T>
++constexpr void store_le(uint8_t *p, T v) {
++    store_le<T>(std::span<uint8_t, sizeof(T)>{p, sizeof(T)}, v);
++}
++
++template<std::unsigned_integral T>
++constexpr void store_be(uint8_t *p, T v) {
++    store_be<T>(std::span<uint8_t, sizeof(T)>{p, sizeof(T)}, v);
++}
++
++// Bounds-checked cursor over received bytes.  A read either returns the next bytes and
++// moves past them, or fails and leaves the cursor where it was.
++class wire_reader {
++public:
++    constexpr wire_reader() = default;
++    constexpr explicit wire_reader(std::span<const uint8_t> b) : buf{b} {}
++    constexpr wire_reader(const uint8_t *p, std::size_t len) :
++        buf{p, p == nullptr ? 0 : len} {}
++
++    constexpr std::size_t remaining() const { return buf.size() - pos; }
++    constexpr bool empty() const { return pos == buf.size(); }
++    constexpr std::span<const uint8_t> rest() const { return buf.subspan(pos); }
++
++    constexpr std::optional<std::span<const uint8_t>> take(std::size_t n) {
++        if (n > remaining())
++            return std::nullopt;
++        auto r = buf.subspan(pos, n);
++        pos += n;
++        return r;
++    }
++
++    constexpr bool skip(std::size_t n) {
++        if (n > remaining())
++            return false;
++        pos += n;
++        return true;
++    }
++
++    constexpr std::optional<uint8_t> u8() {
++        if (empty())
++            return std::nullopt;
++        return buf[pos++];
++    }
++
++    template<std::unsigned_integral T>
++    constexpr std::optional<T> le() {
++        auto b = take(sizeof(T));
++        if (!b)
++            return std::nullopt;
++        return load_le<T>(b->template first<sizeof(T)>());
++    }
++
++    template<std::unsigned_integral T>
++    constexpr std::optional<T> be() {
++        auto b = take(sizeof(T));
++        if (!b)
++            return std::nullopt;
++        return load_be<T>(b->template first<sizeof(T)>());
++    }
++
++private:
++    std::span<const uint8_t> buf;
++    std::size_t pos = 0;
++};
++
++namespace endian_test {
++    constexpr std::array<uint8_t, 8> b{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
++
++    static_assert(load_le<uint16_t>(b.data()) == 0x0201);
++    static_assert(load_be<uint16_t>(b.data()) == 0x0102);
++    static_assert(load_le<uint32_t>(b.data()) == 0x04030201);
++    static_assert(load_be<uint32_t>(b.data()) == 0x01020304);
++    static_assert(load_le<uint64_t>(b.data()) == 0x0807060504030201ULL);
++    static_assert(load_be<uint64_t>(b.data()) == 0x0102030405060708ULL);
++    static_assert(load_le<uint8_t>(b.data() + 7) == 0x08);
++
++    constexpr bool round_trip() {
++        std::array<uint8_t, 8> o{};
++        store_le<uint32_t>(o.data(), 0xa1b2c3d4);
++        store_be<uint32_t>(o.data() + 4, 0xa1b2c3d4);
++        return o[0] == 0xd4 && o[3] == 0xa1 && o[4] == 0xa1 && o[7] == 0xd4 &&
++            load_le<uint32_t>(o.data()) == load_be<uint32_t>(o.data() + 4);
++    }
++    static_assert(round_trip());
++
++    constexpr bool reader() {
++        wire_reader r{b.data(), b.size()};
++        auto a = r.u8();
++        auto le = r.le<uint16_t>();
++        auto be = r.be<uint32_t>();
++        // Too few left: fails without moving
++        bool short_read = !r.le<uint16_t>() && !r.take(2) && !r.skip(2) && r.remaining() == 1;
++        auto last = r.u8();
++        return a == 0x01 && le == 0x0302 && be == 0x04050607 && short_read && last == 0x08 &&
++            r.empty() && !r.u8() && r.take(0) && wire_reader{nullptr, 4}.empty();
++    }
++    static_assert(reader());
++}
++
++}
++
++#endif

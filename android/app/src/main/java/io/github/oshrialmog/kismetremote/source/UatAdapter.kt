@@ -5,8 +5,8 @@ import org.json.JSONObject
 
 /**
  * The UAT decoder's records (native/uat.c) as Kismet gets them: JSON records of type "uat978" on
- * the dongle's rtladsb source, which Kismet's ADS-B phy, once extended for UAT (K2), turns into
- * aircraft. The native side writes them in the contract's form (the app's docs: the uat978 JSON
+ * the dongle's rtladsb source, which this project's ADS-B extension (kismet/phy_adsb_ext.cc)
+ * turns into aircraft. The native side writes them in the contract's form (the app's docs: the uat978 JSON
  * contract); here each is checked to hold to it, and to carry nothing else: identifiers,
  * positions and the aircraft's state, no free text, nothing of the uplink. The check is of each
  * field's name, JSON type, values or range, and of the rules that tie fields to the address

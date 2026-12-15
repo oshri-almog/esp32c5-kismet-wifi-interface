@@ -127,4 +127,27 @@ class DecoderProcessTest {
         assertEquals(null, d.watchdog(System.nanoTime() + 10_000_000_000L))
         assertEquals(1, d.starts)
     }
+
+    /** A line its handler fails on is that line's loss: the lines after it still arrive, and the program is not held on a full pipe */
+    @Test fun aLineTheHandlerFailsOnIsLeftOut() {
+        assumeTrue(shell)
+        val got = Collections.synchronizedList(mutableListOf<String>())
+        val logged = Collections.synchronizedList(mutableListOf<String>())
+        val d = DecoderProcess(
+            "test", listOf("/bin/sh", "-c", "echo one; echo bad; echo three; exec sleep 600"), HeldFeed(), log = { logged += it },
+        ) { line ->
+            // a checked exception, as Android's org.json.JSONException is (the JVM org.json's is a RuntimeException)
+            if (line == "bad") throw AdapterFailure("Forbidden numeric value: NaN")
+            got += line
+        }
+        d.start()
+        val until = System.currentTimeMillis() + 5000
+        while (got.size < 2 && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertEquals(listOf("one", "three"), got.toList())
+        assertTrue(logged.toString(), logged.any { it.contains("AdapterFailure") && !it.contains("bad") })
+        d.stop()
+    }
 }
+
+/** A checked exception (Exception, not RuntimeException), like Android's org.json.JSONException */
+private class AdapterFailure(message: String) : Exception(message)

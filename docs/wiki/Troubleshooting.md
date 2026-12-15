@@ -45,7 +45,7 @@ ERROR: Unable to find driver for 'esp32c5:mode=zigbee,channel=27'.  Make sure th
 - the definition is wrong in itself: a `mode=` that is not a radio, or a `channel=` the radio does not have;
 - the name is not one of the helper's: it must start with `esp32c5` in lower case, and a name such as `esp32c5foo` is not the helper's when no board can be found;
 - this Kismet was built without the esp32c5 source, so there is no helper to ask;
-- Kismet was built with the esp32c5 source, but `kismet_cap_esp32c5` is not in Kismet's `bin` directory (`helper_binary_path`): `make install` was not run, or `helper_binary_path=` in a config file replaced Kismet's directory. With `type=esp32c5`, Kismet instead stops at start: see ["kis_external tried to write with no io handler"](#kismet-stops-with-kis_external-tried-to-write-with-no-io-handler).
+- Kismet was built with the esp32c5 source, but `kismet_cap_esp32c5` is not in Kismet's `bin` directory (`helper_binary_path`): `make install` was not run, or `helper_binary_path=` in a config file replaced Kismet's directory. Kismet as the project builds it then ends the line with `The closest matching driver said: Capture tool not installed`, and with `type=esp32c5` it says `failed to launch: Capture tool not installed`; at `cfe427074` it stopped at start instead: see ["Capture tool not installed"](#capture-tool-not-installed).
 
 **Fix.**
 
@@ -117,14 +117,17 @@ The Python remote helper also refuses at startup, with exit code 2, two definiti
 In Docker the exclusive mode also holds between a container and the host, although each container makes its own device node, which the `flock` does not cover. On the test Raspberry Pi, opening a board from the host while the `kismet` container captured from it failed with `Device or resource busy`, and the container kept capturing. Between two containers it should hold the same way, since the exclusive mode belongs to the port and not to a device node, but that has not been tried. Three gaps remain: a program run with `sudo`, such as `sudo esptool`, is let through; `screen` and `minicom` are invisible to the check before connecting, as above; and so is the lock of a program in another container, or on the host when the helper runs in a container. Such a board is then listed by `--list` and offered, and its open fails with "already in use". On the test Pi, the Python remote helper's `--list` on the host listed the boards the `kismet` container was capturing from, so on a machine with a container, a board in that list is not proof that it is free.
 
 <a id="capture-tool-not-installed"></a>
+<a id="kismet-stops-with-kis_external-tried-to-write-with-no-io-handler"></a>
 
-### Kismet stops with "kis_external tried to write with no io handler"
+### "failed to launch: Capture tool not installed"
 
 ```text
-Uncaught exception "kis_external tried to write with no io handler"
+ERROR: Data source 'esp32c5-ttyACM0:type=esp32c5,name=c5' failed to launch: Capture tool not installed
 ```
 
-A source defined with `type=esp32c5` at start (with `-c`) makes Kismet stop with this line and a stack trace (exit status 134). One added later through the REST API (`add_source.cmd`) is refused with `ERROR: kis_external tried to write with no io handler` (HTTP 500), and Kismet keeps running. Kismet at this commit (`cfe427074`) never says that the helper is missing: its code has the reason `Capture tool not installed` for this case, but it fails while it reports that reason, so the text is never shown. Without `type=`, the same problem shows only as ["Unable to find driver"](#unable-to-find-driver-for-esp32c5), because Kismet keeps the probe's reason to itself.
+Kismet as the project builds it (`kismet-2026-10-R1` with `kismet/patches/`, the Docker image and the source build this wiki describes) logs this line for a source defined with `type=esp32c5` at start (with `-c`) and keeps running without that source. One added later through the REST API (`add_source.cmd`) is refused with HTTP 500 and `ERROR: unable to open '<definition>': Capture tool not installed`. Without `type=`, the same problem shows as ["Unable to find driver"](#unable-to-find-driver-for-esp32c5), which ends with `The closest matching driver said: Capture tool not installed`. All three were seen in the R1 image with `kismet_cap_esp32c5` deleted.
+
+At `cfe427074`, the commit the project built before, Kismet never said that the helper was missing: it failed while reporting that reason. A source with `type=esp32c5` at start made Kismet stop with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace (exit status 134); one added through the REST API was refused with `ERROR: kis_external tried to write with no io handler` (HTTP 500), and Kismet kept running; without `type=`, Kismet said only `Unable to find driver`, keeping the probe's reason to itself.
 
 **Cause.** Kismet runs capture helpers only from its own `bin` directory (`helper_binary_path`), and `kismet_cap_esp32c5` is not there.
 
@@ -143,7 +146,7 @@ FATAL: Remote side closed read pipe
 
 Started again, it runs.
 
-**Cause.** A race in Kismet at `cfe427074`, fixed upstream since: once a helper says a definition is its own, Kismet cancels the other helpers' probes, and can read a connection another thread has just closed. In the project's tests it happened about once in 15 to 120 starts without `type=` ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)).
+**Cause.** A race in Kismet at `cfe427074`, fixed upstream since; the R1 source built with `kismet/patches/` (the Docker image, and the source build this wiki describes) has that fix as `0004-external-io-race-08a4db1a-backport.patch`, while plain `kismet-2026-10-R1` without the patches does not: once a helper says a definition is its own, Kismet cancels the other helpers' probes, and can read a connection another thread has just closed. In the project's tests it happened about once in 15 to 120 starts without `type=` ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)).
 
 **Fix.** Start Kismet again. For sources in `kismet_site.conf`, or Kismet run as a service, add `type=esp32c5` to each definition, as this wiki's `source=` lines have it: Kismet then opens the source without the probe. The Docker image does so for the boards it finds.
 
@@ -682,7 +685,7 @@ See [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Suppor
 
 | What you see | Why it is fine |
 |---|---|
-| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Printed at every start of this Kismet version, with or without these boards |
+| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Printed at every start of Kismet at `cfe427074`, with or without these boards; R1 does not print it. Harmless |
 | `ALERT: ROOTUSER Kismet is running as root` in Docker | Kismet runs as root in the container |
 | `INFO: (HTTPD) Could not read session data file, skipping loading saved sessions.` | A fresh install, with no API keys yet |
 | `kismet --version` exits with 1 | Kismet does that by design |

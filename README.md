@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![kismet/: GPL-2.0-or-later](https://img.shields.io/badge/kismet%2F-GPL--2.0--or--later-blue.svg)](kismet/COPYING.md)
 ![Chip](https://img.shields.io/badge/chip-ESP32--C5-red)
-![Kismet](https://img.shields.io/badge/Kismet-cfe427074%2C%20built%20from%20source-orange)
+![Kismet](https://img.shields.io/badge/Kismet-2026--10--R1%2C%20built%20from%20source-orange)
 ![Kismet host](https://img.shields.io/badge/Kismet%20host-Linux%20%7C%20Raspberry%20Pi%20%7C%20Docker-lightgrey)
 ![Boards on](https://img.shields.io/badge/boards%20on-Linux%20%7C%20Windows-lightgrey)
 
@@ -23,7 +23,7 @@ Plug an ESP32-C5 board into the machine that runs Kismet, or into a Windows PC o
 | **Both Wi-Fi bands** | 42 channels: 1–14, 36–64, 100–144 and 149–177. Kismet hops them, and boards on the same radio hop the list from different starting points, so they are not on the same channel at once. |
 | **A normal Kismet source** | Source type `esp32c5`. Boards appear under *Data Sources* in Kismet's web UI, and their packets go into the device list, the logs and the REST API like any other source's. The tests checked this through the REST API; of the web UI, only the V2X tab and the V2X device details were looked at, in headless Edge. |
 | **Boards on another machine** | Kismet's remote capture feeds boards from wherever they are plugged in: the C helper `kismet_cap_esp32c5` from Linux, the Python remote helper from Windows or anything else with Python. |
-| **Boards on a phone** | The Android app, Kismet Remote, feeds boards and RTL-SDR dongles (as rtl_433, or ADS-B from aircraft) on a USB hub at the phone to a Kismet elsewhere, with the phone's GPS position on every packet, and flashes the firmware onto the boards. See [Android App](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/wiki/Android-App). |
+| **Boards on a phone** | The Android app, Kismet Remote, feeds boards and RTL-SDR dongles (as rtl_433; or aircraft on ADS-B, UAT, VDL2, VHF ACARS, the FLARM band, HFDL, Iridium and Inmarsat Aero; or radiosondes) on a USB hub at the phone to a Kismet elsewhere, with the phone's GPS position on every packet, and flashes the firmware onto the boards. See [Android App](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/wiki/Android-App). |
 | **Stable identity** | A board reports its MAC as its USB serial number. Its source keeps the same UUID when the port name changes, the board reboots or the helper reconnects, so Kismet does not collect duplicates. |
 | **Radio metadata** | Channel, frequency and signal with every packet: radiotap for Wi-Fi and ITS-G5, a signal block for 802.15.4, the LE pseudo-header for BLE. |
 | **Receive only** | The boards never transmit, except an 802.15.4 self-test you have to ask for by hand. Nothing ever transmits at 5.9 GHz. <!-- VERIFY: whether the ESP32-C5 802.15.4 driver sends automatic ACKs in promiscuous mode --> |
@@ -122,7 +122,8 @@ The first start pulls the published demo image, `ghcr.io/oshri-almog/esp32c5-kis
    sudo apt-get update
    sudo apt-get install -y build-essential git pkg-config autoconf automake python3 libwebsockets-dev zlib1g-dev libnl-3-dev libnl-genl-3-dev libcap-dev libpcap-dev libnm-dev libdw-dev libsqlite3-dev libsensors-dev libusb-1.0-0-dev libmosquitto-dev libpcre2-dev libssl-dev
    git clone https://github.com/kismetwireless/kismet.git ~/src/kismet
-   git -C ~/src/kismet checkout cfe427074
+   git -C ~/src/kismet checkout kismet-2026-10-R1
+   git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
    sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
    cd ~/src/kismet
    ./configure --prefix=$HOME/kismet-install --disable-python-tools --disable-librtlsdr --disable-ubertooth --disable-bladerf --disable-btgeiger
@@ -188,7 +189,7 @@ The wiki's source lives in [`docs/wiki/`](docs/wiki) in this repository; changes
 | [`firmware/`](firmware) | ESP-IDF 5.5 project for the board: one radio per boot, a line protocol over the native USB port |
 | [`kismet/`](kismet) | The Kismet side, GPL-2.0-or-later: `datasource_esp32c5.h` (the `esp32c5` source type for the server), `capture_esp32c5/` (the C helper `kismet_cap_esp32c5`), the ITSG5 phy for ITS-G5 (V2X: `phy_itsg5.cc` with its decoder `its_decode.c` and its web UI module in `http_data/`), and `add-to-kismet.sh`, which adds all of them to a Kismet source tree and fixes seven upstream bugs in Kismet's capture framework |
 | [`esp32c5_kismet/`](esp32c5_kismet) | The Python remote helper, `python -m esp32c5_kismet.remote`, for boards on Windows or any other OS with Python |
-| [`android/`](android) | The Android app, Kismet Remote (Kotlin): ESP32 boards and RTL-SDR dongles on a phone's USB hub as Kismet remote sources, and a firmware flasher. `android/native/` builds libusb, librtlsdr (with a patch to open a device from Android's file descriptor) and rtl_433 for it; `android/build-env/` is its build environment |
+| [`android/`](android) | The Android app, Kismet Remote (Kotlin): ESP32 boards and RTL-SDR dongles on a phone's USB hub as Kismet remote sources, and a firmware flasher. `android/native/` builds libusb, librtlsdr (with a patch to open a device from Android's file descriptor), rtl_433 and the app's other decoders for it; `android/build-env/` is its build environment |
 | [`docker/`](docker), [`compose.yaml`](compose.yaml) | The Docker image (Kismet with the C helper, and a demo target with the fake board) and its Compose file |
 | [`tools/fake_board.py`](tools/fake_board.py) | A fake board on a POSIX pseudo-terminal, for trying things without hardware |
 | [`tests/`](tests) | Offline tests of the Python remote helper, a C test harness for the C helper, the ITS-G5 decoder's tests, Kismet end-to-end tests for both helpers with the fake board, and a Docker smoke test |
@@ -203,7 +204,7 @@ The wiki's source lives in [`docs/wiki/`](docs/wiki) in this repository; changes
 ## Requirements
 
 - **Boards:** ESP32-C5 boards connected by their native USB port (USB-Serial-JTAG, USB ID `303a:1001`), with at least 2 MB of flash. For several boards, a powered USB hub.
-- **Kismet server:** Linux. Either Kismet built from source at commit `cfe427074` with `kismet/add-to-kismet.sh` applied (needs `autoconf`, `automake` and `python3` besides Kismet's own build dependencies, and about 1.5 GB of memory per compile job), or Docker on amd64 or arm64 (a 64-bit OS on a Raspberry Pi).
+- **Kismet server:** Linux. Either Kismet built from source at `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`) with `kismet/add-to-kismet.sh` applied (needs `autoconf`, `automake` and `python3` besides Kismet's own build dependencies, and about 1.5 GB of memory per compile job), or Docker on amd64 or arm64 (a 64-bit OS on a Raspberry Pi).
 - **Python remote helper:** Python 3.10 or newer, with `pyserial>=3.5`, `msgpack>=1.0` and `websocket-client>=1.9.1` from [`requirements.txt`](requirements.txt). The helper has run with real boards on Python 3.13 (3.13.2 on Windows 11, 3.13.5 on the Pi), and its tests also on 3.12.3; an earlier version of it also passed its tests and captured on the Pi on 3.10, 3.11 and 3.12. On Debian and Ubuntu, install the packages with pip into a virtual environment: the distributions' websocket-client is older than this.
 - **Flashing:** Chrome or Edge 89 or newer on a desktop computer for the [web flasher](https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/), or esptool for a release's image. Nothing to build.
 - **Firmware build**, only to build it yourself: [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32c5/get-started/index.html) 5.5 (the firmware was built with 5.5.5). <!-- VERIFY: the Espressif release-v5.5 get-started link resolves for the ESP32-C5 (the same link as on Flashing-the-Firmware) -->
@@ -239,7 +240,7 @@ The serial stream code of the Python remote helper, `esp32c5_kismet/board.py`, s
 
 ## Licence and credits
 
-MIT, see [LICENSE](LICENSE), except the [`kismet/`](kismet) directory, which is GPL-2.0-or-later because it is written to become part of Kismet and links against Kismet's capture framework; see [`kismet/COPYING.md`](kismet/COPYING.md). The Docker image contains Kismet and is GPL-2.0-or-later too. So are [`android/native/`](android/native), which builds librtlsdr and rtl_433 into the Android app, and the app's APK as a whole; see [`android/native/COPYING.md`](android/native/COPYING.md).
+MIT, see [LICENSE](LICENSE), except the [`kismet/`](kismet) directory, which is GPL-2.0-or-later because it is written to become part of Kismet and links against Kismet's capture framework; see [`kismet/COPYING.md`](kismet/COPYING.md). The Docker image contains Kismet and is GPL-2.0-or-later too. So is [`android/native/`](android/native), which builds librtlsdr, rtl_433 and the app's other decoders into the Android app (but for one patch to a GPL-3.0-or-later decoder, which is GPL-3.0-or-later too). The app's APK is an aggregate of programs under their own licences: the app MIT, its native library GPL-2.0-or-later, the decoders GPL-2.0-only, GPL-3.0 or GPL-3.0-or-later, with MIT, BSD and Apache-2.0 parts; see [`android/native/COPYING.md`](android/native/COPYING.md).
 
 Built on [Kismet](https://www.kismetwireless.net/docs/readme/intro/kismet/) by Mike Kershaw (dragorn) and contributors, and on Espressif's ESP-IDF. The web flasher runs on ESPHome's [ESP Web Tools](https://esphome.github.io/esp-web-tools/). Prior art and everything this project stands on are in [CREDITS.md](CREDITS.md).
 

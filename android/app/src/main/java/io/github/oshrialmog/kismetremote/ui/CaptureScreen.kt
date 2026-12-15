@@ -39,6 +39,7 @@ import io.github.oshrialmog.kismetremote.EspConfig
 import io.github.oshrialmog.kismetremote.RtlConfig
 import io.github.oshrialmog.kismetremote.Settings
 import io.github.oshrialmog.kismetremote.esp.Channels
+import io.github.oshrialmog.kismetremote.esp.NgvMode
 import io.github.oshrialmog.kismetremote.esp.Radio
 import io.github.oshrialmog.kismetremote.flash.Chip
 import io.github.oshrialmog.kismetremote.flash.Flasher
@@ -155,6 +156,9 @@ private fun DeviceCard(d: FoundDevice, running: Boolean, sources: Map<String, So
  * V2X needs an ESP32-C5, but an S3 looks the same on USB (Espressif's one USB-Serial-JTAG id), so
  * it is offered on every board, and the firmware's refusal is what the card and Kismet show. Only a
  * board the flasher has just found to be an S3 is not offered it.
+ *
+ * On V2X the card also has the board's 802.11bd (NGV) detector (Off, Candidates, All), applied at
+ * once like the radio; greyed, and never sent, on a board the flasher found to be an S3.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -207,6 +211,31 @@ private fun EspControls(mac: String, cfg: EspConfig, running: Boolean, status: S
     } else if (cfg.radio == Radio.ITS) {
         Text(
             "V2X receives ITS-G5 (802.11p, 5.9 GHz) and never transmits. It needs an ESP32-C5 with current firmware.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (cfg.radio == Radio.ITS) {
+        // The firmware's 802.11bd (NGV) detector, applied at once like the radio (the source
+        // restarts, and its START asks for it). An ESP32-S3 has no V2X, so nothing to detect with.
+        Text("802.11bd (NGV) detector", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (mode in NgvMode.entries) {
+                FilterChip(
+                    selected = cfg.ngv == mode,
+                    enabled = !flashing && !knownS3,
+                    onClick = { if (cfg.ngv != mode) apply(cfg.copy(ngv = mode)) },
+                    label = { Text(mode.label) },
+                )
+            }
+        }
+        Text(
+            when (cfg.ngv) {
+                NgvMode.OFF -> "Off: only frames the board decodes go to Kismet."
+                NgvMode.CAND ->
+                    "Candidates: also the frames heard with errors at 3 Mb/s, at least 7 octets long, that may start an " +
+                        "802.11bd PPDU; Kismet's ITSG5 phy tells them by their first octets."
+                NgvMode.ALL -> "All: every frame heard with errors, and metadata-only records, for tests; more traffic."
+            },
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -263,8 +292,9 @@ private val RTL_GAINS = listOf("auto" to "Auto", "20" to "20 dB", "30" to "30 dB
 
 /**
  * One dongle: on or off, and what it does: rtl_433 on a preset or a custom frequency, or one of
- * the app's decoders (ADS-B, UAT, radiosondes). While the capture runs, a change is applied at
- * once: that dongle's source restarts on it, the others go on undisturbed.
+ * the app's decoders (ADS-B, UAT, radiosondes, the FLARM band, VDL2, ACARS, HFDL, Iridium, Inmarsat
+ * Aero). While the capture runs, a change is applied at once: that dongle's source restarts on
+ * it, the others go on undisturbed.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -277,6 +307,10 @@ private fun RtlControls(serial: String, cfg: RtlConfig, running: Boolean) {
     val mode = cfg.rtlMode
     val hz = RtlSource.parseHz(cfg.frequency)
     val windows = if (mode == RtlMode.RADIOSONDE) RtlPresets.windows(cfg.frequency) else null
+    val channels = if (mode.airband) RtlPresets.channels(mode, cfg.frequency) else null
+    val centre = channels?.let { RtlPresets.centre(mode, it) }
+    val flarm = if (mode == RtlMode.FLARM) RtlPresets.flarmChannels(cfg.frequency) else null
+    val flarmCentre = flarm?.let { RtlPresets.flarmCentre(it) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Switch(checked = cfg.enabled, onCheckedChange = { save(cfg.copy(enabled = it)) })
         Spacer(Modifier.width(8.dp))
@@ -285,7 +319,12 @@ private fun RtlControls(serial: String, cfg: RtlConfig, running: Boolean) {
     if (!cfg.enabled) return
 
     val preset = RtlPresets.of(cfg)
-    var custom by remember(serial) { mutableStateOf(preset == null) }
+    // "Custom" is rtl_433's frequency; a datalink mode's own channels, and an HFDL or Inmarsat
+    // Aero centre of the user's, are set under More options, and leave no chip selected. Anew when
+    // the dongle goes to or from a custom frequency (the FLARM band's own channels included, which
+    // are set under More options), so that Custom shows it
+    val ownCentre = mode == RtlMode.HFDL || mode == RtlMode.AERO
+    var custom by remember(serial, preset == null) { mutableStateOf(preset == null && !mode.airband && !ownCentre) }
     Text("Frequency", style = MaterialTheme.typography.labelLarge)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (p in RTL_PRESETS) {
@@ -301,7 +340,13 @@ private fun RtlControls(serial: String, cfg: RtlConfig, running: Boolean) {
         FilterChip(selected = custom, onClick = { custom = true }, label = { Text("Custom") })
     }
     if (custom) {
-        var text by remember(serial) { mutableStateOf(if (mode == RtlMode.RADIOSONDE) "" else cfg.frequency) }
+        if (mode == RtlMode.FLARM && preset == null) {
+            Text(
+                "The FLARM band on channels of your own (More options). A frequency here moves the dongle to rtl_433.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        var text by remember(serial) { mutableStateOf(if (mode == RtlMode.RADIOSONDE || mode == RtlMode.FLARM || mode.airband) "" else cfg.frequency) }
         val parsed = RtlSource.parseHz(text)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
@@ -328,18 +373,50 @@ private fun RtlControls(serial: String, cfg: RtlConfig, running: Boolean) {
         }
     }
     val later = if (running) "" else " (from the next start)"
-    val valid = if (mode == RtlMode.RADIOSONDE) windows != null else hz != null
+    val hfdlCentre = if (mode == RtlMode.HFDL) RtlPresets.hfdlCentre(cfg.frequency) else null
+    val valid = when {
+        mode == RtlMode.RADIOSONDE -> windows != null
+        mode.airband -> centre != null
+        mode == RtlMode.FLARM -> flarmCentre != null
+        mode == RtlMode.HFDL -> hfdlCentre != null
+        mode == RtlMode.AERO -> hz != null && hz in RtlPresets.AERO_CENTRES
+        else -> hz != null
+    }
     Text(
         when {
             !valid -> "The frequency '${cfg.frequency}' is not valid"
             mode == RtlMode.ADSB -> "Set: 1090 MHz, ADS-B: aircraft, as Kismet's rtladsb source$later"
             mode == RtlMode.UAT978 ->
                 "Set: 978 MHz, UAT: aircraft, as Kismet's rtladsb source$later. UAT is flown in the US only; downlink only, " +
-                    "no FIS-B. Kismet shows them once its ADS-B phy is extended for UAT."
+                    "no FIS-B. Kismet shows them with this project's ADS-B extension."
+            mode == RtlMode.FLARM ->
+                "Set: FLARM/OGN/ADS-L on ${flarm!!.joinToString(", ") { RtlPresets.mhz(it) }} MHz (the dongle on " +
+                    "${RtlPresets.mhz(flarmCentre!!)} MHz at 2 MS/s), as Kismet's rtladsb source$later. Identities and positions " +
+                    "only: FLARM's positions are encrypted and are never decoded; NoTrack and encrypted packets are not sent. " +
+                    "Kismet shows them with this project's ADS-B extension."
+            mode == RtlMode.IRIDIUM ->
+                String.format(Locale.US, "Set: Iridium, %.3f MHz +-1.2 MHz at 2.4 MS/s, as Kismet's rtladsb source", hz!! / 1e6) + later +
+                    ". Aircraft's ACARS over Iridium (registration, flight, label: never the text) and the satellites and " +
+                    "their beams; never voice, pager messages, SBD data or a handset's identity. Kismet shows them with this " +
+                    "project's ADS-B extension and IRIDIUM phy."
             mode == RtlMode.RADIOSONDE ->
                 "Set: radiosondes, windows ${windows!!.joinToString(" and ") { RtlPresets.mhz(it) }} MHz at 2.4 MS/s, " +
                     "as an rtl433 source$later. Kismet shows them once it has the RADIOSONDE phy" +
                     if (cfg.rfsensor) "; meanwhile also as rtl_433 sensors (RFSENSOR)." else "."
+            mode.airband ->
+                "Set: ${if (mode == RtlMode.VDL2) "VDL2" else "ACARS"} on ${channels!!.joinToString(", ") { RtlPresets.mhz(it) }} MHz, " +
+                    "the dongle on ${RtlPresets.mhz(centre!!)} MHz at ${String.format(Locale.US, "%.3f", mode.sampleRate / 1e6)} MS/s, " +
+                    "as Kismet's rtladsb source$later. Registrations, flights, labels and the positions aircraft report; never " +
+                    "the messages' text. Kismet shows them with this project's ADS-B extension."
+            mode == RtlMode.HFDL ->
+                String.format(Locale.US, "Set: HFDL, %.0f kHz +-115 kHz at 250 kS/s, as Kismet's rtladsb source", hfdlCentre!! / 1e3) +
+                    "$later. Aircraft and ground stations: identifiers, reported positions and levels only, never message " +
+                    "text. HF needs an RTL-SDR Blog V4, or a Blog V3 (direct sampling, Q branch). Kismet shows them with this project's ADS-B extension."
+            mode == RtlMode.AERO ->
+                "Set: Inmarsat Aero, ${RtlPresets.mhz(hz!!)} MHz at 1.536 MS/s, as Kismet's rtladsb source$later: the AES ID " +
+                    "(the aircraft's ICAO address), registration and ACARS label of what ground stations send aircraft, never a " +
+                    "message's text. Needs an L-band antenna with an LNA (-T powers it). Kismet shows them with this " +
+                    "project's ADS-B extension."
             else -> String.format(Locale.US, "Set: %.3f MHz", hz!! / 1e6) + later
         },
         style = MaterialTheme.typography.bodySmall,
@@ -408,6 +485,115 @@ private fun RtlControls(serial: String, cfg: RtlConfig, running: Boolean) {
                 )
             }
         }
+        if (mode.airband) {
+            // follows a preset tapped meanwhile; what is typed is saved as it is, once valid
+            var text by remember(serial, cfg.frequency) { mutableStateOf(cfg.frequency) }
+            val parsed = RtlPresets.channels(mode, text)
+            val mid = parsed?.let { RtlPresets.centre(mode, it) }
+            OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    text = it.replace(" ", "")
+                    if (RtlPresets.channels(mode, text)?.let { c -> RtlPresets.centre(mode, c) } != null) {
+                        Settings.setRtl(serial, cfg.copy(frequency = text))
+                    }
+                },
+                enabled = !running,
+                singleLine = true,
+                label = { Text("Channels") },
+                placeholder = { Text(if (mode == RtlMode.VDL2) RtlPresets.VDL2_EUROPE else RtlPresets.ACARS_EUROPE) },
+                isError = mid == null,
+                supportingText = {
+                    Text(
+                        if (mid == null) "frequencies with k, M or G, separated by commas, in 118-137 MHz on the 5 kHz grid, at " +
+                            "most ${RtlPresets.MAX_CHANNELS}, within ${RtlPresets.mhz(2 * RtlPresets.reach(mode))} MHz of each other"
+                        else "The dongle goes to ${RtlPresets.mhz(mid)} MHz, between them and off each one's DC spike",
+                    )
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (mode == RtlMode.FLARM) {
+            // anew when the frequency changes elsewhere (a preset chip), not to edit a stale list
+            var text by remember(serial, cfg.frequency) { mutableStateOf(cfg.frequency) }
+            val parsed = RtlPresets.flarmChannels(text)
+            val centre = parsed?.let { RtlPresets.flarmCentre(it) }
+            OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    text = it.replace(" ", "")
+                    val ch = RtlPresets.flarmChannels(text)
+                    if (ch != null && RtlPresets.flarmCentre(ch) != null) Settings.setRtl(serial, cfg.copy(frequency = text))
+                },
+                enabled = !running,
+                singleLine = true,
+                label = { Text("Channels, decoded at once") },
+                placeholder = { Text(RtlPresets.FLARM_EUROPE) },
+                isError = centre == null,
+                supportingText = {
+                    Text(
+                        if (centre == null) "frequencies with k or M, whole kHz, separated by commas, in 863-870 or 902-928 MHz; " +
+                            "at most 4, 0.2-1.6 MHz apart"
+                        else "The dongle tunes to ${RtlPresets.mhz(centre)} MHz and decodes each channel: ADS-L, OGN and FLARM on " +
+                            "every channel; 869.4-869.65 MHz as ADS-L's O-band low rate (869.525 MHz)",
+                    )
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (mode == RtlMode.HFDL) {
+            var text by remember(serial, cfg.frequency) { mutableStateOf(cfg.frequency) }
+            val parsed = RtlPresets.hfdlCentre(text)
+            OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    text = it.trim()
+                    if (RtlPresets.hfdlCentre(text) != null) Settings.setRtl(serial, cfg.copy(frequency = text))
+                },
+                enabled = !running,
+                singleLine = true,
+                label = { Text("Window's centre, 250 kHz wide") },
+                placeholder = { Text(RtlPresets.HFDL_FREQUENCY) },
+                isError = parsed == null,
+                supportingText = {
+                    Text(
+                        if (parsed == null) "a frequency with k or M, 2.8-22.2 MHz"
+                        else "dumphfdl decodes every HFDL frequency within +-115 kHz of it at once. Other bands: " +
+                            RtlPresets.HFDL_BANDS.joinToString(", ") { "${it.first} ${it.second}" } +
+                            ". Which carries traffic depends on the time of day",
+                    )
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (mode == RtlMode.AERO) {
+            var text by remember(serial, cfg.frequency) { mutableStateOf(cfg.frequency) }
+            val parsed = RtlSource.parseHz(text)?.takeIf { it in RtlPresets.AERO_CENTRES }
+            OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    text = it.trim()
+                    if (RtlSource.parseHz(text)?.takeIf { f -> f in RtlPresets.AERO_CENTRES } != null) Settings.setRtl(serial, cfg.copy(frequency = text))
+                },
+                enabled = !running,
+                singleLine = true,
+                label = { Text("Centre, 1.536 MHz wide") },
+                placeholder = { Text(RtlPresets.AERO_FREQUENCY) },
+                isError = parsed == null,
+                supportingText = {
+                    Text(
+                        if (parsed == null) "a frequency with k, M or G, 1525-1559 MHz"
+                        else "The preset's 1545.6 MHz holds every channel of Alphasat (25E); kr-aero's --channels gives another " +
+                            "satellite's plan, within about +-680 kHz of this centre (kr-aero says when one is not)",
+                    )
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         OutlinedTextField(
             value = cfg.extraArgs,
             onValueChange = { Settings.setRtl(serial, cfg.copy(extraArgs = it)) },
@@ -418,6 +604,9 @@ private fun RtlControls(serial: String, cfg: RtlConfig, running: Boolean) {
                     when (mode) {
                         RtlMode.RTL433 -> "More rtl_433 options, e.g. -p 12 -R 40"
                         RtlMode.RADIOSONDE -> "Frequency correction and kr-sonde's options, e.g. -p 12 --snr 8"
+                        RtlMode.VDL2, RtlMode.ACARS -> "Frequency correction and bias-T, e.g. -p 12 -T"
+                        RtlMode.IRIDIUM -> "Frequency correction and iridium-sniffer's threshold, e.g. -p 12 -d 18"
+                        RtlMode.AERO -> "Bias-T, frequency correction and kr-aero's options, e.g. -T --search 5000"
                         else -> "Frequency correction, e.g. -p 12"
                     },
                 )
@@ -429,10 +618,27 @@ private fun RtlControls(serial: String, cfg: RtlConfig, running: Boolean) {
                 RtlMode.RTL433 -> "Options here come after the app's, so a -g here wins over the gain above; each mode keeps its own. "
                 RtlMode.ADSB -> "ADS-B runs at 2 MS/s; -p corrects the frequency in ppm. "
                 RtlMode.UAT978 -> "UAT runs at 2.083 MS/s; -p corrects the frequency in ppm. "
+                RtlMode.FLARM -> "The FLARM band runs at 2 MS/s; -p corrects the frequency in ppm. "
                 RtlMode.RADIOSONDE ->
                     "Radiosondes run at 2.4 MS/s, up to 4 at once in a window; -p corrects the frequency in ppm, -T powers the " +
                         "bias-T (off again when the dongle stops); --snr, --dwell, --max-channels, --timeout and --never (added to " +
                         "403.20 MHz) go to kr-sonde. Each mode keeps its own options. "
+                RtlMode.VDL2 ->
+                    "VDL2 runs at 1.05 MS/s (dumpvdl2); -p corrects the frequency in ppm (each frame's skew is sent, to set it " +
+                        "by), -T powers the bias-T for an LNA. "
+                RtlMode.ACARS ->
+                    "ACARS runs at 960 kS/s (acarsdec), on a dongle of its own; -p corrects the frequency in ppm, -T powers " +
+                        "the bias-T for an LNA. "
+                RtlMode.HFDL -> "HFDL runs at 250 kS/s; -p corrects the frequency in ppm. "
+                RtlMode.IRIDIUM ->
+                    "Iridium runs at 2.4 MS/s; -p corrects the frequency in ppm, -T powers the bias-T (an active antenna or " +
+                        "LNA); -d <dB> (iridium-sniffer's burst threshold, 16 by default), --workers <n>, --no-simd and " +
+                        "--no-gardner go to iridium-sniffer, and no other option is taken. Each mode keeps its own options. "
+                RtlMode.AERO ->
+                    "Inmarsat Aero runs at 1.536 MS/s; -T powers the bias-T for the antenna's LNA (off again when the dongle " +
+                        "stops), -p corrects the frequency in ppm. kr-aero finds the dongle's error itself within --search Hz " +
+                        "(3000; up to 50000), or takes --offset Hz; --channels HZ:BPS,... gives another plan, --no-10500 leaves " +
+                        "the Aero-H channels out. Each mode keeps its own options. "
             } + (if (running) "Stop the capture to change these." else ""),
             style = MaterialTheme.typography.bodySmall,
         )
@@ -460,7 +666,13 @@ private fun gainHint(mode: RtlMode): String? = when (mode) {
     RtlMode.RTL433 -> null
     RtlMode.ADSB -> "Aircraft are strong near an airport and weak far off: 40 dB, or 49.6 with a 1090 MHz antenna outdoors."
     RtlMode.UAT978 -> "Start at 40 dB; a 978 MHz antenna matters only where UAT is flown (the US)."
+    RtlMode.FLARM -> "FLARM, OGN and ADS-L devices send at low power: 40 or 49.6 dB with an antenna for the band; lower it if the level line says it clips."
     RtlMode.RADIOSONDE -> "Sondes are weak and far off: 40 or 49.6 dB; the 433 MHz whip does. Lower it if the level line says it clips."
+    RtlMode.VDL2, RtlMode.ACARS ->
+        "An airband (118-137 MHz) antenna; 40 dB, lower near an airport or FM transmitters, which overload a dongle on this band."
+    RtlMode.HFDL -> "HF needs a long wire or an HF antenna, not the whip; HF noise is strong: start at 30 dB and lower it if the level line says it clips."
+    RtlMode.IRIDIUM -> "Iridium is weak on the ground: 49.6 dB, an L-band patch or GPS antenna that passes 1626 MHz, sky in view."
+    RtlMode.AERO -> "Behind an active L-band antenna (its LNA on -T): 30-40 dB. Lower it if the level line says it clips."
 }
 
 @Composable

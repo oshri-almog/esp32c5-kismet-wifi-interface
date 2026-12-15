@@ -59,6 +59,21 @@ interface SourceProtocol {
 
     /** The connection ended: let the hardware go. */
     fun onClosed(session: KismetSession) {}
+
+    /**
+     * The source is being stopped from the phone ([SourceRunner.shutdown]), and [session] is
+     * still open: what is pending (a decoder's partial counts) can still reach Kismet. Called
+     * before the SHUTDOWN; [onClosed] follows when the connection has ended.
+     */
+    fun onStopping(session: KismetSession) {}
+
+    /**
+     * Why the source has stopped for good (a decoder that cannot run on the phone, options it
+     * refuses), or null: once it is set, [SourceRunner] does not connect again, so that Kismet is
+     * not offered a source that would only fail the same way. A new source (new settings, a new
+     * capture) starts afresh.
+     */
+    val stoppedFor: String? get() = null
 }
 
 /**
@@ -352,6 +367,11 @@ class SourceRunner(
             }
             AppLog.i("$sourceName: connection ended: $reason")
             if (stopping) break
+            protocol.stoppedFor?.let {
+                AppLog.w("$sourceName: not connecting again: $it")
+                onState("stopped: $it")
+                return
+            }
             onState("disconnected: $reason; retrying in ${RECONNECT_BACKOFF_MS / 1000} s")
             synchronized(lock) { if (!stopping) lock.wait(RECONNECT_BACKOFF_MS) }
         }
@@ -363,6 +383,17 @@ class SourceRunner(
      * set, so that its own loop does not close it first without a word.
      */
     fun shutdown(why: String = "stopped") {
+        // What the source has pending goes first, while the connection is open; outside the lock,
+        // as it may stop a decoder program
+        session?.let { s ->
+            if (!s.isClosed) {
+                try {
+                    protocol.onStopping(s)
+                } catch (e: Exception) {
+                    AppLog.e("$sourceName: sending what was pending failed", e)
+                }
+            }
+        }
         // session.stop only queues the SHUTDOWN and counts latches down: safe under the lock
         synchronized(lock) {
             session?.stop(why)

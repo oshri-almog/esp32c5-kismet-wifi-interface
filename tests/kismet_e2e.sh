@@ -1967,7 +1967,10 @@ redirect_case() {
     grep -qxF "FATAL: The websocket was answered with a redirect (HTTP ${status%% *}${shown:+ to $shown}), which is not followed: Kismet never redirects it, and the login would go along to wherever it points; check --connect, --endpoint and --ssl" \
         "$WORK/helper-redirect-$id.log"
     check "$name: not followed, and the helper says so, with the status and where it points" $?
-    [ "$(grep -c "^== a request to the redirecting server" "$WORK/redirected.log")" = 1 ] &&
+    # Only connections that made a request count: Kismet's capture framework (2026-10-R1 and later)
+    # first connects to find which of the host's addresses answers, and closes that connection
+    # without sending anything (an empty request line here, or an EOF in the TLS handshake)
+    [ "$(grep -c "^== a request to the redirecting server[^:]*: [^ ]" "$WORK/redirected.log")" = 1 ] &&
         ! grep -q "^== a connection to " "$WORK/redirected.log"
     check "$name: nothing connects to where it points, the login least of all, and no second request is made" $?
     [ "$rc" -ne 124 ]; check "$name: the helper ends (--disable-retry; exit status $rc) rather than wait" $?

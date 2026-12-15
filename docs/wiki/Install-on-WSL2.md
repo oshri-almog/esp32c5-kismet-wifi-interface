@@ -38,7 +38,7 @@ flowchart LR
 
 | What | Result |
 |---|---|
-| Building Kismet in WSL2 | WSL2 Ubuntu 24.04 (x86_64) on Windows 11 Pro. Kismet at commit `cfe427074` with the ESP32-C5 source, built and installed as root into `/root/kismet-install`. It reports `Kismet 2026.09.0-cfe427074`. |
+| Building Kismet in WSL2 | WSL2 Ubuntu 24.04 (x86_64) on Windows 11 Pro. Kismet at `cfe427074`, the commit the project built before it moved to `kismet-2026-10-R1`, with the ESP32-C5 source, built and installed as root into `/root/kismet-install`. It reports `Kismet 2026.09.0-cfe427074`. An R1 build has not been tested in WSL2 yet. |
 | Way A with a real board | One board on COM32, the Python remote helper on Windows (Python 3.13.2), Kismet in WSL2 with WSL's default networking (no `.wslconfig`). On 2026-10-02 (firmware image 01a50bd6), with an API key, a Wi-Fi source found 82 Wi-Fi devices in about 40 s and came back by itself after Kismet restarts, through `127.0.0.1` and through `localhost`. Later that day the helper as of `v0.1.0` ran Wi-Fi with a login, and Bluetooth LE and 802.15.4 with an API key, through `127.0.0.1`; the 802.15.4 source saw no packets, with no Zigbee or Thread devices nearby. Earlier, with an older version of the helper, Wi-Fi on both bands, Bluetooth LE and 802.15.4 sources all ran, with a login; a second board, on COM30, was wedged with Windows error 31 for most of that run ([Install on Windows](Install-on-Windows) explains the error). |
 | The fake board | The project's end-to-end tests with the fake board and a real Kismet, for the C helper and for the Python remote helper ([Development and Testing](Development-and-Testing)), ran in WSL2. |
 | Not tested | Way B (usbipd-win); any board inside WSL2; Kismet in WSL2 as a normal user; reaching Kismet in WSL2 from another machine; Windows 10. |
@@ -86,11 +86,12 @@ apt-get install -y build-essential git pkg-config autoconf automake python3 curl
 ```bash
 git clone https://github.com/oshri-almog/esp32c5-kismet-wifi-interface.git ~/esp32c5-kismet-wifi-interface
 git clone https://github.com/kismetwireless/kismet.git ~/src/kismet
-git -C ~/src/kismet checkout cfe427074
+git -C ~/src/kismet checkout kismet-2026-10-R1
+git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
 sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
 ```
 
-`cfe427074` is the Kismet commit the ESP32-C5 source was developed and tested against; Git reports a "detached HEAD", which is expected. No Kismet release contains the source yet, so Kismet has to be built this way. `add-to-kismet.sh` prints an `edited <file>` line for each change and ends by suggesting `./configure && make`; use the `configure` command below instead.
+`kismet-2026-10-R1` is the Kismet release the project builds (the source was developed and tested at `cfe427074`; see [How It Works](How-It-Works)); Git reports a "detached HEAD", which is expected. No Kismet release contains the source yet, so Kismet has to be built this way. `add-to-kismet.sh` prints an `edited <file>` line for each change and ends by suggesting `./configure && make`; use the `configure` command below instead.
 
 ### Configure
 
@@ -135,7 +136,7 @@ The install ends with `Kismet has NOT been installed suid-root. This means you w
 ~/kismet-install/bin/kismet --version
 ```
 
-It prints `Kismet 2026.09.0-cfe427074` or similar (`2026.09` is the year and month of your build, the last number is always 0, and `cfe427074` is the Kismet commit) and exits with status 1, which is normal for Kismet.
+It prints `Kismet 2026.10.R1-9ea2ca0e9` on R1 (the commit R1's `version.c` names, the same for every R1 build; a build of the earlier commit `cfe427074` printed `Kismet 2026.09.0-cfe427074`, the year and month of the build) and exits with status 1, which is normal for Kismet.
 
 ## Step 2: Set the login
 
@@ -180,7 +181,7 @@ Leave this window open: Kismet runs until you press Ctrl+C in it. Lines worth kn
 |---|---|
 | `HTTP server listening on 0.0.0.0:2501` | The web UI and remote capture are up. |
 | `No data sources defined; Kismet will not capture anything until a source is added.` | Expected for way A: the sources arrive over remote capture. |
-| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Printed at every start of this Kismet version; harmless. |
+| `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Printed at every start of Kismet at `cfe427074`, not R1; harmless. |
 | `ALERT: ROOTUSER ...` | Kismet is running as root. It works; Kismet's advice is to run as a normal user. |
 
 Open **http://127.0.0.1:2501** in a browser on Windows and log in. [Kismet Configuration](Kismet-Configuration) covers `kismet_site.conf`, which lives in `~/kismet-install/etc/` here.

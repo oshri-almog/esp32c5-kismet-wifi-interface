@@ -73,8 +73,19 @@ class FakeUsb {
  * type, then a record for every read. [panic] reboots it unasked, onto the radio it is on. Every
  * line the app wrote is in [heard], with whether the board was deaf to it. It never transmits:
  * there is no radio.
+ *
+ * A START's NGV= is answered after the nonce as the firmware answers it, the word on V2X (OFF,
+ * CAND or ALL) and NO on any other radio, unless [hasNgv] is false (firmware from before the
+ * detector: a plain marker); with the detector on, [ngvStats] follows the PCAP header, as its
+ * first stats record. Each answer is in [ngvAnswers].
  */
-class SimulatedBoard(private val hasIts: Boolean, mode: String, private val bootMs: Long = 400) : UsbDeviceConnection() {
+class SimulatedBoard(
+    private val hasIts: Boolean,
+    mode: String,
+    private val bootMs: Long = 400,
+    private val hasNgv: Boolean = true,
+    private val ngvStats: ByteArray? = null,
+) : UsbDeviceConnection() {
     class Line(val atMs: Long, val text: String, val deaf: Boolean) {
         override fun toString() = "$atMs ${if (deaf) "(deaf) " else ""}$text"
     }
@@ -93,6 +104,7 @@ class SimulatedBoard(private val hasIts: Boolean, mode: String, private val boot
     @Volatile var streaming = false
         private set
     @Volatile var unplugged = false
+    val ngvAnswers: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf<String>())
 
     private fun now() = (System.nanoTime() - t0) / 1_000_000
     private fun radio(word: String) = Radio.entries.first { it.modeCommand == word }
@@ -127,8 +139,12 @@ class SimulatedBoard(private val hasIts: Boolean, mode: String, private val boot
             "CHANNELS" -> runCatching { Channels.parseSpec(words[1], radio(mode)) }.getOrNull()?.let { channels = it }
             "START" -> {
                 streaming = true
-                emit("\n<<START>> ${words[2]}\n".toByteArray(Charsets.US_ASCII))
+                val asked = words.getOrNull(3)?.takeIf { it.startsWith("NGV=") }?.removePrefix("NGV=")
+                val answer = if (asked == null || !hasNgv) null else if (mode == "ITS" && asked in listOf("OFF", "CAND", "ALL")) asked else "NO"
+                answer?.let { ngvAnswers += it }
+                emit("\n<<START>> ${words[2]}${answer?.let { " NGV=$it" } ?: ""}\n".toByteArray(Charsets.US_ASCII))
                 emit(globalHeader(radio(mode).linktype))
+                if (answer == "CAND" || answer == "ALL") ngvStats?.let { emit(pcapRecord(it)) }
             }
         }
     }
@@ -149,6 +165,10 @@ class SimulatedBoard(private val hasIts: Boolean, mode: String, private val boot
             .put(0).put(0).putShort(16).putInt(0x6A).put(0).put(0)
             .putShort(freq.toShort()).putShort(flags.toShort()).put(-70).put(-96)
             .put(0x80.toByte()).array()
+        return pcapRecord(payload)
+    }
+
+    private fun pcapRecord(payload: ByteArray): ByteArray {
         val us = ((System.nanoTime() / 1000) % 1_000_000).toInt()
         return ByteBuffer.allocate(16 + payload.size).order(ByteOrder.LITTLE_ENDIAN)
             .putInt(1790000000).putInt(us).putInt(payload.size).putInt(payload.size).put(payload).array()
