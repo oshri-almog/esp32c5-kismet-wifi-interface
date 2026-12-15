@@ -6,10 +6,12 @@ Other pages cover the variations: [Install on Raspberry Pi](Install-on-Raspberry
 
 | System | What ran |
 |---|---|
-| Raspberry Pi OS (64-bit), based on Debian 13 "trixie", arm64 (Raspberry Pi 4) | This page's build, installed into the home directory, with four real boards; Kismet captured all three radios. Last runs on 2026-10-02, with the boards on firmware image `01a50bd6` (the start of the merged image's SHA-256): the helper rebuilt without sudo, four sources at once, and four boards splitting the Wi-Fi channels; later that day the code as of `v0.1.0`, updated in place by `add-to-kismet.sh` and rebuilt without sudo, with the boards, four sources at once among the runs |
+| Raspberry Pi OS (64-bit), based on Debian 13 "trixie", arm64 (Raspberry Pi 4) | This page's build, installed into the home directory, with four real boards; Kismet captured all three radios. Kismet at `cfe427074`, the commit the project built before it moved to `kismet-2026-10-R1`. Last runs on 2026-10-02, with the boards on firmware image `01a50bd6` (the start of the merged image's SHA-256): the helper rebuilt without sudo, four sources at once, and four boards splitting the Wi-Fi channels; later that day the code as of `v0.1.0`, updated in place by `add-to-kismet.sh` and rebuilt without sudo, with the boards, four sources at once among the runs |
 | Ubuntu 24.04, x86_64 (in WSL2) | A similar build as root: `configure` with the same options as on this page, then `make install INSTGRP=root SUIDGROUP=root`, installed into `/root/kismet-install`, with the fake board ([Try It Without Hardware](Try-It-Without-Hardware)) |
 | Ubuntu 24.04, x86_64 (a container) | A build as root with the Docker image's `configure` options, installed system-wide into `/usr/local` with `make install INSTGRP=root SUIDGROUP=root`. The `make install` errors on this page, the `groupadd kismet` alternative, and the uninstall commands on [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support) were checked there too, without boards |
 | Fedora, Arch and other distributions | Not tested |
+
+A native build of `kismet-2026-10-R1` has not been run on these systems yet; the R1 builds so far are the Docker image's.
 
 The first 2026-10-02 run used the C helper and its changes to Kismet as they were just before that day's changes to remote capture. The later run put those changes on the Pi's boards: a redirect refused without connecting to it, the port in the `Host` header, and `--ssl-certificate` turning on TLS by itself. A local source, as on this page, does not use that code. The helpers' changes since `v0.1.0`, ITS-G5 and the following of a step of the clock, have run with the fake board only. The firmware on the boards is that of `v0.1.0`: it differed from a build of the source of the time only in details its UART0 log shows, such as its version and build time. It has no ITS-G5 mode; for ITS-G5, flash a build of the current source ([Firmware Protocol](Firmware-Protocol#differences-from-older-firmware)).
 
@@ -60,7 +62,7 @@ git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
 sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
 ```
 
-It copies the source into the tree, wires it into Kismet's build next to Kismet's CatSniffer source, fixes seven upstream bugs in Kismet's capture framework (among them a memory leak, and a remote-capture login that went into the URL), and regenerates `configure`. It prints a `copied <file>` or `edited <file>` line for each change and ends with:
+It copies the source into the tree, wires it into Kismet's build next to Kismet's CatSniffer source, adds the ITSG5, RADIOSONDE and IRIDIUM phys and the ADSB phy's extension (for V2X and for the [Android app](Android-App)'s radiosonde and aircraft records), fixes seven upstream bugs in Kismet's capture framework (among them a memory leak, and a remote-capture login that went into the URL), and regenerates `configure`. It prints a `copied <file>` or `edited <file>` line for each change and ends with:
 
 ```text
   regenerating configure (needs autoconf and automake)
@@ -229,7 +231,7 @@ cd ~/kismet-logs
 ~/kismet-install/bin/kismet --no-ncurses -c 'esp32c5-ttyACM0:mode=wifi,name=c5-wifi'
 ```
 
-Change `ttyACM0` to your board's port. The `-c` definition names the board, the radio (`wifi`, `zigbee` or `btle`) and the source; [Source Definitions](Source-Definitions) has every form. Look for:
+Change `ttyACM0` to your board's port. The `-c` definition names the board, the radio (`wifi`, `zigbee`, `btle` or `its`) and the source; [Source Definitions](Source-Definitions) has every form. Look for:
 
 ```text
 INFO: Found type 'esp32c5' for 'esp32c5-ttyACM0:mode=wifi,name=c5-wifi'
@@ -328,7 +330,7 @@ For macOS and the BSDs, see [Install on macOS and BSD](Install-on-macOS-and-BSD)
 
 ## Updating and uninstalling
 
-- A new version of the helper needs only a partial rebuild, not all of Kismet: `add-to-kismet.sh` copies only the files that changed, so `make` compiles the helper again, and recompiles one Kismet file and relinks `kismet` only when the server-side header (`datasource_esp32c5.h`) changed. See [Guide: Updating](Guide-Updating), and "Rebuilding after a helper change" on [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support).
+- A new version of the helper needs only a partial rebuild, not all of Kismet: `add-to-kismet.sh` copies only the files that changed, so `make` compiles the helper again, and recompiles Kismet files and relinks `kismet` only when the server-side header (`datasource_esp32c5.h`) or a phy's files changed. A move to another Kismet commit, such as from `cfe427074` to `kismet-2026-10-R1` (the update to `v0.3.0`), compiles all of Kismet again. See [Guide: Updating](Guide-Updating), and "Rebuilding after a helper change" on [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support).
 - To uninstall a home-directory install, stop Kismet and delete `~/kismet-install`. `~/.kismet` holds your web login and API keys; delete it too if you want those gone. [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support) covers a system-wide install and undoing the changes to the Kismet source tree.
 
 ## If something goes wrong
@@ -345,7 +347,7 @@ For macOS and the BSDs, see [Install on macOS and BSD](Install-on-macOS-and-BSD)
 | The source's error reads `no Espressif USB-Serial-JTAG device (USB ID 303a:1001) found; ...` | No board is plugged in. Kismet retries every 5 seconds and picks the board up when it appears |
 | `Unable to find driver for '<definition>'` | The definition itself is wrong: a `mode=` or `channel=` the helper does not accept, or a name the helper does not recognise while no board can be found (between `esp32c5` and the first `-` it accepts nothing or a radio word such as `zigbee` or `btle`, so `esp32c5foo` is not its name). Or the C helper, `kismet_cap_esp32c5`, is not installed in the same `bin` folder as `kismet` (`ls ~/kismet-install/bin/kismet_cap_esp32c5`). Once the helper is there, add `type=esp32c5` to see its reason |
 | `ERROR: Data source '<definition>' failed to launch: Capture tool not installed` | A source with `type=esp32c5` while `kismet_cap_esp32c5` is not in the same `bin` folder as `kismet`; Kismet keeps running without that source. (At `cfe427074`, Kismet stopped at start with `Uncaught exception "kis_external tried to write with no io handler"` and a stack trace instead.) Install both from the same tree (step 6) |
-| Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashes this Kismet version as it starts. Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
+| Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashed Kismet at `cfe427074` as it started, and still does on plain `kismet-2026-10-R1` without `kismet/patches/` (R1 with the patches has the upstream fix). Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
 | `... is already in use by another capture ...` | Another source or program holds that board; a board captures with one radio at a time |
 | `ERROR: c5-wifi: no capture from the board on /dev/ttyACM0 for 15 seconds; is it flashed with the esp32c5 sniffer firmware, and is nothing else holding the port?` | The board sent nothing the helper could use. Flash it with this project's firmware ([Flashing the Firmware](Flashing-the-Firmware)), and close any serial monitor that has the port open. Kismet opens the source again 5 seconds later; the source's error then reads only `IPC connection closed`, so the reason is in Kismet's log |
 | A `wifi` source says `capturing (wifi)`, but its packet count stays at 0 | A board that was last used for 802.15.4 (still in 802.15.4 mode) when it was flashed can come up with its Wi-Fi radio deaf, and nothing reports it (a known firmware issue). Switch the board to BLE and back: run a `btle` source on it until it captures, then the `wifi` source again |

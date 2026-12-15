@@ -5,7 +5,7 @@ This page helps you decide where the Kismet server runs and how your ESP32-C5 bo
 Every setup is one of two routes:
 
 - **Local:** the boards are plugged into the machine that runs the Kismet server. Kismet starts the C helper (`kismet_cap_esp32c5`) once for each source.
-- **Remote capture:** the boards are plugged into another machine, or into Windows on the same PC with the Kismet server in WSL2 or Docker Desktop. A helper where the boards are opens them and sends them to the Kismet server over Kismet's remote capture, on the server's web port (2501). This is the route for boards on a Windows PC.
+- **Remote capture:** the boards are plugged into another machine, or into Windows on the same PC with the Kismet server in WSL2 or Docker Desktop. A helper where the boards are opens them and sends them to the Kismet server over Kismet's remote capture, on the server's web port (2501). This is the route for boards on a Windows PC, and for boards and RTL-SDR dongles on an Android phone, through the [Android app](Android-App).
 
 ```mermaid
 flowchart LR
@@ -19,7 +19,7 @@ flowchart LR
     end
 ```
 
-Either way, the Kismet server has to know the `esp32c5` source type. No Kismet release includes it yet, so the server is either Kismet built from source with this project's [`kismet/add-to-kismet.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/add-to-kismet.sh) applied, or this project's Docker image, which is built the same way. A Kismet from a distribution package cannot use these boards.
+Either way, the Kismet server has to know the `esp32c5` source type. No Kismet release includes it yet, so the server is either Kismet built from source with this project's [`kismet/add-to-kismet.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/add-to-kismet.sh) applied, or this project's Docker image, which is built the same way. A Kismet from a distribution package cannot use these boards. The same build adds what the Android app's aircraft, Iridium and radiosonde records need (the extension of Kismet's ADSB phy and the IRIDIUM and RADIOSONDE phys); the `rtl433` and `rtladsb` source types of the app's dongles are in every Kismet.
 
 Every setup also needs this project's firmware on the boards, and that part is the same for all of them: the [web flasher](https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/) installs it from Chrome or Edge 89 or newer on any desktop computer, with nothing to install, and the board can then go to whichever machine it is to feed. [Flashing the Firmware](Flashing-the-Firmware) also has esptool, for a machine without a desktop browser such as a Pi with no screen, and the ESP-IDF build.
 
@@ -32,9 +32,10 @@ Every setup also needs this project's firmware on the boards, and that part is t
 | Windows boards, Kismet in WSL2 or Docker Desktop | the Windows PC, as COM ports | WSL2 or Docker Desktop on the same PC | Python remote helper | Yes: Windows 11 with boards on COM ports, into WSL2 and Docker Desktop (Docker Desktop with an earlier version of the helper) | [Install on Windows](Install-on-Windows) |
 | WSL2 with boards attached by usbipd | the Windows PC, passed into WSL2 | WSL2 | C helper, started by Kismet | No. WSL2 was tested with the fake board only | [Install on WSL2](Install-on-WSL2) |
 | Remote boards feeding a central Kismet | one or more other machines | one central Linux machine or container | C helper with `--connect`, the Docker image's `helper` role, or the Python remote helper | Yes: from a Windows PC to a Pi across a LAN, and on one Pi to its own Kismet. Two Linux machines: not yet | [Remote Capture](Remote-Capture) |
-| No hardware | nothing | a Docker container | C helper, reading the fake board | Yes: the image as of `v0.1.0` on amd64 and arm64, the current one, with ITS-G5, on amd64 only, and Docker Desktop on Windows 11 (an earlier build of the image) | [Try It Without Hardware](Try-It-Without-Hardware) |
+| Boards and dongles on an Android phone | a powered USB hub at the phone | a Pi, a Linux machine or a container the phone can reach | the Android app | Yes: a Samsung Galaxy S10 with five boards and two RTL-SDR dongles, into Kismet in Docker, on 2026-11-22; the aircraft and radiosonde presets on a cabled bench on 2026-12-14 and 2026-12-15 | [Android App](Android-App) |
+| No hardware | nothing | a Docker container | C helper, reading the fake board | Yes: the image as of `v0.1.0` and the one of `v0.3.0`, with ITS-G5, on amd64 and arm64 in CI, and Docker Desktop on Windows 11 (an earlier build of the image) | [Try It Without Hardware](Try-It-Without-Hardware) |
 
-"An earlier build of the image" means an image built from earlier versions of the helpers, the image's start-up script and `compose.yaml`. The image as of `v0.1.0` passed its smoke test in the project's CI on amd64 and arm64 with the fake board, in all three radios and in the `helper` role, and ran with the Pi's four boards on 2026-10-02. The current image, with ITS-G5, has passed the smoke test on amd64 only, in Docker Desktop, and has not run with boards. The first runs with real boards on 2026-10-02, on the Pi and on Windows, used the helpers as of commit `f8e6792`. Later that day the helpers as of `v0.1.0`, with their changes since then (to redirects, proxies, the websocket's `Host` header, some messages and stopping), ran with the Pi's boards, four sources at once among them; and the Python remote helper as of `v0.1.0` ran on Windows with a board, feeding Kismet in WSL2 (not yet the Pi across the LAN). The helpers' changes since `v0.1.0`, ITS-G5 and the following of a step of the clock, have run with the fake board only.
+"An earlier build of the image" means an image built from earlier versions of the helpers, the image's start-up script and `compose.yaml`. The image as of `v0.1.0` passed its smoke test in the project's CI on amd64 and arm64 with the fake board, in all three radios and in the `helper` role, and ran with the Pi's four boards on 2026-10-02. The image with ITS-G5 passed the smoke test on amd64 in Docker Desktop first; the `v0.3.0` image passed it in CI on amd64 and arm64, in all four radios and in the `helper` role, with the Remote ID test as well. It has not run with boards plugged into its host. The first runs with real boards on 2026-10-02, on the Pi and on Windows, used the helpers as of commit `f8e6792`. Later that day the helpers as of `v0.1.0`, with their changes since then (to redirects, proxies, the websocket's `Host` header, some messages and stopping), ran with the Pi's boards, four sources at once among them; and the Python remote helper as of `v0.1.0` ran on Windows with a board, feeding Kismet in WSL2 (not yet the Pi across the LAN). The helpers' changes since `v0.1.0`, ITS-G5 and the following of a step of the clock, have run with the fake board only.
 
 The sections below give the pros and cons of each.
 
@@ -80,7 +81,7 @@ The project's image holds Kismet with the C helper built in. [`compose.yaml`](ht
 - A Raspberry Pi needs a 64-bit OS; there is no 32-bit ARM image.
 - On the test Pi, Debian's `docker.io` packages did not include Docker Compose. [Install with Docker](Install-with-Docker) gives the plain `docker` commands for that case, and how to get Docker's own packages, which include Compose.
 
-**Tested:** on the Raspberry Pi 4 (arm64), with the image as of `v0.1.0` on 2026-10-02: the container found the four boards by itself and all four captured Wi-Fi; four sources named by their `/dev/serial/by-id/` links, on Wi-Fi, 802.15.4 and BLE, all ran; the host could not open a board the container held; and the `helper` role fed two boards to a Kismet outside Docker. That image also passed its smoke test with the fake board on amd64 and arm64 in the project's CI; the current one, with ITS-G5, has passed it on amd64 only, and gives each board it finds `type=esp32c5`, which has not been tried with a real board.
+**Tested:** on the Raspberry Pi 4 (arm64), with the image as of `v0.1.0` on 2026-10-02: the container found the four boards by itself and all four captured Wi-Fi; four sources named by their `/dev/serial/by-id/` links, on Wi-Fi, 802.15.4 and BLE, all ran; the host could not open a board the container held; and the `helper` role fed two boards to a Kismet outside Docker. That image also passed its smoke test with the fake board on amd64 and arm64 in the project's CI, and so did the `v0.3.0` image, with ITS-G5; it gives each board it finds `type=esp32c5`, which has not been tried with a real board.
 
 **Install:** [Install with Docker](Install-with-Docker); every setting is in [Docker Reference](Docker-Reference).
 
@@ -161,11 +162,32 @@ The demo image runs Kismet with a fake board. Like a real board it runs one radi
 **Cons**
 
 - The traffic is made up; nothing is received from the air.
-- The first run downloads the demo image, about 60 MB.
+- The first run downloads the demo image, about 76 MB for `0.3.0`.
 
-**Tested:** the image as of `v0.1.0` in the project's CI, all three radios, on amd64 and arm64 Linux, and the current one, with ITS-G5 as well, on Docker Desktop (amd64). Docker Desktop on Windows 11, all three radios, with an earlier build of the image and with the published `v0.1.0` image. The Raspberry Pi 4, Wi-Fi, with the image as of `v0.1.0`. Not run on macOS yet.
+**Tested:** the image as of `v0.1.0` in the project's CI, all three radios, on amd64 and arm64 Linux, and the one with ITS-G5 as well, on Docker Desktop (amd64) and, as of `v0.3.0`, in CI on amd64 and arm64. Docker Desktop on Windows 11, all three radios, with an earlier build of the image and with the published `v0.1.0` image. The Raspberry Pi 4, Wi-Fi, with the image as of `v0.1.0`. Not run on macOS yet.
 
 **Install:** [Try It Without Hardware](Try-It-Without-Hardware).
+
+## Boards and dongles on an Android phone
+
+The [Android app](Android-App), Kismet Remote, runs on a phone with a powered USB hub. Each ESP32 board on the hub is an `esp32c5` source, and each RTL-SDR dongle an `rtl433` or `rtladsb` source, of a Kismet elsewhere, over the same remote capture as the helpers.
+
+**Pros**
+
+- No computer where the boards are: the phone is the capture node, and puts its GPS position on every packet.
+- RTL-SDR dongles as well as boards: rtl_433 sensors, ADS-B, and decoders that run on the phone for UAT, VDL2, VHF ACARS, the FLARM band, HFDL, Iridium, Inmarsat Aero and radiosondes, all run on the phone ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)).
+- It flashes the firmware onto the boards itself, from the Flash tab.
+- A board's radio, or a dongle's frequency, changes while the capture runs, and the other sources go on.
+
+**Cons**
+
+- The phone has to reach Kismet's web port: the same Wi-Fi, a VPN, or mobile data to a Kismet reachable from there. The capture crosses that path unencrypted unless Kismet is behind TLS, which has not been tried with the app.
+- Android 8 or newer on 64-bit ARM, with USB host; one phone model has been tried.
+- Not tried on a phone yet: 802.15.4, V2X and its NGV detector, ESP32-S3 boards, unplugging a board or a dongle while capturing, and long runs on battery.
+
+**Tested:** a Samsung Galaxy S10 (Android 12) with five ESP32-C5 boards and two RTL-SDR dongles on a powered hub, feeding Kismet in the project's Docker image on 2026-11-22: four boards on Wi-Fi and one on BLE at once, rtl_433 on both dongles (on ADS-B one heard no aircraft, as none were in range), a Kismet restart, and the flasher on all five boards. The aircraft and radiosonde presets ran on the same phone with one R820T dongle on a cabled bench on 2026-12-14, and again with builds of the `v0.3.0` source on 2026-12-15; nothing was received on the air ([Android App](Android-App#what-was-tested)).
+
+**Install:** [Android App](Android-App).
 
 ## macOS and the BSDs
 
@@ -187,6 +209,7 @@ Rules of thumb:
 
 - **Boards plugged into the Linux machine that runs Kismet:** the C helper. Kismet runs it for you; you only write source definitions.
 - **Boards on a Windows PC:** the Python remote helper.
+- **Boards or RTL-SDR dongles on an Android phone:** the [Android app](Android-App), which follows the Python remote helper's rules for the boards.
 - **Boards on another Linux machine:** whichever is easiest there. With Kismet built on that machine, the C helper with `--connect`. With Docker, the image's `helper` role. With neither, the Python remote helper, which needs no build.
 
 Both helpers use the same source names (`esp32c5-ttyACM0`, `esp32c5zigbee-COM14`, `esp32c5btle-ttyACM1`), give a board the same UUID for each radio, and follow the same channel rules, so Kismet treats a board the same whichever helper feeds it; on the Pi both gave each board the same UUID per radio and the same hardware label. A board captures with one radio at a time, so it can be the source of only one helper at a time. [Source Definitions](Source-Definitions) explains the names, and [Command-Line Reference](Command-Line-Reference) lists both helpers' options.

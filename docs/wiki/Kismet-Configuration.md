@@ -1,6 +1,6 @@
 This page covers the parts of Kismet's configuration that matter when you run it with ESP32-C5 boards: where the files are, how to change settings without editing Kismet's own files, sources, the web login, the web port, remote capture, logging, API keys, and what the Docker image sets. It is for anyone who runs the Kismet server, natively or in Docker.
 
-Everything here was checked at Kismet `cfe427074`; the project now builds `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`; see [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)). Kismet's own guide to its config files is on [kismetwireless.net](https://www.kismetwireless.net/docs/readme/configuring/configfiles/).
+Everything here was checked at Kismet `cfe427074`, unless it says otherwise; the project now builds `kismet-2026-10-R1` (with the upstream fixes in `kismet/patches/`; see [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)). The settings under [Aircraft and radiosondes](#aircraft-and-radiosondes) were run against R1, in `tests/sdr_e2e.sh`. Kismet's own guide to its config files is on [kismetwireless.net](https://www.kismetwireless.net/docs/readme/configuring/configfiles/).
 
 ## Where the files are
 
@@ -20,7 +20,7 @@ The config directory holds the files `make install` puts there:
 | `kismet_httpd.conf` | The web server: port, and where the login file and API keys are kept |
 | `kismet_logging.conf` | Which logs are written, where, and what goes in them |
 | `kismet_filter.conf` | Device and packet filters, such as `btle_ignore_random` |
-| `kismet_memory.conf`, `kismet_alerts.conf`, `kismet_80211.conf`, `kismet_uav.conf`, `kismet_wardrive.conf` | Other areas. Nothing in them needs changing for these boards. |
+| `kismet_memory.conf`, `kismet_alerts.conf`, `kismet_80211.conf`, `kismet_uav.conf`, `kismet_wardrive.conf`, and at R1 also `kismet_meshtastic.conf`, `kismet_meshcore.conf` and `kismet_zigbee.conf` | Other areas. Nothing in them needs changing for these boards. |
 | `kismet_site.conf` | **Not installed: you create it.** Your changes go here (next section). |
 
 `make install` never replaces a config file that already exists. It prints `<file> already exists; it will not be automatically replaced.` `make forceconfigs` replaces them all with the stock versions.
@@ -50,8 +50,8 @@ Other ways to point Kismet at other files:
 
 Kismet reads its files in this order:
 
-1. `kismet.conf`, top to bottom. Each `include=` line is read where it appears: `kismet_httpd.conf`, `kismet_memory.conf`, `kismet_alerts.conf`, `kismet_80211.conf`, `kismet_logging.conf`, `kismet_filter.conf`, `kismet_uav.conf`. A missing include is fatal.
-2. The override files, if they exist: `kismet_package.conf` (from a distribution package), then **`kismet_site.conf`**.
+1. `kismet.conf`, top to bottom. Each `include=` line is read where it appears: `kismet_httpd.conf`, `kismet_memory.conf`, `kismet_alerts.conf`, `kismet_80211.conf`, `kismet_logging.conf`, `kismet_filter.conf`, `kismet_uav.conf`, and at R1 then `kismet_meshtastic.conf`, `kismet_meshcore.conf` and `kismet_zigbee.conf`. A missing include is fatal.
+2. The override files, if they exist: `kismet_package.conf` (from a distribution package), then **`kismet_site.conf`**, and at R1 then every `*.conf` file in the `kismet_site.d` directory, in natural order (`1_foo.conf`, `2_foo.conf`, `10_foo.conf`).
 3. The file named with `--override`, if any: a path, or `kismet_<flavour>.conf` from the config directory (`--override wardrive` reads `kismet_wardrive.conf`).
 
 Why `kismet_site.conf` and not the stock files:
@@ -381,7 +381,7 @@ More about the logs:
 
 - Kismet's names for the radios, used in filters, REST calls and the kismetdb, are `IEEE802.11` (Wi-Fi), `802.15.4` (Zigbee and Thread) and `BTLE` (Bluetooth LE). ITS-G5 stations are `ITSG5` devices, and by default `IEEE802.11` ones too (next section).
 - `btle_ignore_random=true`, commented out in `kismet_filter.conf`, hides every Bluetooth LE device with a random address from the device list. Their packets are still logged. See [Bluetooth LE Capture](Bluetooth-LE-Capture).
-- Kismet drops a packet as a duplicate when it matches one of the last 1024 packets, and no setting turns that off. The `packet_dedup_size` line in `kismet_memory.conf` is not read by this Kismet. This is why Bluetooth LE device counts look low; see [Bluetooth LE Capture](Bluetooth-LE-Capture). The window holds the last 1024 packets that were not duplicates, from every source, for as long as Kismet runs: the same frames heard again in one run, from a pcap replayed twice or a test signal played in a loop or in several steps, still count for the source and in the logs, but not again in their devices' counts. Restart Kismet to count them afresh ([Guide: Cabled RF Test](Guide-Cabled-RF-Test#7-what-success-looks-like)).
+- Kismet drops a packet as a duplicate when it matches one of the last 1024 packets, and no setting turns that off. The `packet_dedup_size` line in `kismet_memory.conf` is not read by this Kismet. This is why Bluetooth LE device counts look low; see [Bluetooth LE Capture](Bluetooth-LE-Capture). The window holds the last 1024 packets that were not duplicates, from every source, for as long as Kismet runs: the same frames heard again in one run, from a pcap replayed twice or a test signal played in a loop or in several steps, still count for the source and in the logs, but not again in their devices' counts. Restart Kismet to count them afresh ([Guide: Cabled RF Test](Guide-Cabled-RF-Test#7-what-success-looks-like)). That is how Kismet at `cfe427074`, the commit the project built before, behaved. On `kismet-2026-10-R1` a packet is a duplicate only when it also reached Kismet within 1 s of the earlier copy (upstream commit `d764e9379`), so a repeat that comes later counts again, also in its device; this is read from R1's source and has not been tried with the boards.
 
 ### Logging only your own devices
 
@@ -489,11 +489,11 @@ The image has Kismet's stock files in `/etc/kismet/`, and the project's own [doc
 log_prefix=/data/
 mask_datasource_type=linuxwifi
 mask_datasource_type=linuxbluetooth
-# ... 15 mask_datasource_type lines in all
+# ... 19 mask_datasource_type lines in all
 ```
 
 - `log_prefix=/data/` puts the logs in the `/data` volume.
-- The `mask_datasource_type` lines keep Kismet from starting its other capture helpers, which the image also has, to list interfaces or to probe a source given without `type=`. Those helpers need NET_ADMIN, which the container does not have, and crash without it, and one that crashed keeps Kismet's list of interfaces, which the web UI's **Data Sources** window asks for, from ever answering. `kismet_cap_esp32c5` needs no such capability and is not masked.
+- The `mask_datasource_type` lines keep Kismet from starting its other capture helpers, which the image also has, to list interfaces or to probe a source given without `type=`. Those helpers need NET_ADMIN, which the container does not have, and crash without it, and one that crashed held up Kismet's list of interfaces, which the web UI's **Data Sources** window asks for: at `cfe427074` it never answered, and R1 gives up on each such helper after 10 s (`datasource_list_timeout`). `kismet_cap_esp32c5` needs no such capability and is not masked.
 - Its comments explain that the legacy TCP port stays on Kismet's default, loopback only, which inside a container means unreachable from outside.
 - Kismet runs as root in the container. Its per-user directory is `/root/.kismet`, a volume (`kismet-home` in compose), which keeps the login and the API keys. Kismet raises the alert `ROOTUSER` about this.
 - The entrypoint writes the web login (see [In Docker](#in-docker) above) and passes the sources to Kismet with `-c`, one per board it finds or per definition in `KISMET_SOURCES`. **So whenever it adds a source, Kismet ignores any `source=` lines in a site file.** Give sources with `KISMET_SOURCES` instead.
@@ -523,6 +523,7 @@ These lines at start tell you which settings are in force:
 | `Loading config override file '<path>/kismet_site.conf'` | Kismet looks for the site file. Printed whether the file exists or not. |
 | `Loading optional sub-config file: <path>/kismet_site.conf` | Your site file was found and read |
 | `Optional sub-config file not present: <path>` | That optional file does not exist |
+| `Optional config override directory not present: <path>/kismet_site.d` | R1 only: there is no `kismet_site.d` directory; with files in it, R1 logs `Found <n> config override file(s) in '<path>'` |
 | `HTTP server listening on 0.0.0.0:2501` | The web server's address and port |
 | `Launching remote capture server on 127.0.0.1 3501` | The legacy TCP listener's address and port |
 | `Setting default channel hop rate to 5/sec` | `channel_hop_speed` |
@@ -552,7 +553,7 @@ These lines at start tell you which settings are in force:
 - [Source Definitions](Source-Definitions): every form of a source and its options.
 - [Channel Control](Channel-Control): hopping, locking and changing channels.
 - [ITS-G5 Capture](ITS-G5-Capture): what the ITSG5 phy shows, and its kismetdb records.
-- [Aircraft and Radiosondes](Aircraft-and-Radiosondes): the Android app's UAT and radiosonde records in Kismet.
+- [Aircraft and Radiosondes](Aircraft-and-Radiosondes): the Android app's aircraft, Iridium and radiosonde records in Kismet.
 - [Remote Capture](Remote-Capture): helpers on other machines, over the websocket or legacy TCP.
 - [Docker Reference](Docker-Reference): the image's roles, variables, volumes and ports.
 - [Guide: Running as a Service](Guide-Running-as-a-Service): Kismet under systemd.

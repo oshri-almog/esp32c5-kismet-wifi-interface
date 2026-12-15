@@ -11,8 +11,10 @@ A Kismet capture source has two halves, and the Kismet you run needs both:
 | The server side, which registers the source type `esp32c5` | [`kismet/datasource_esp32c5.h`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/datasource_esp32c5.h) | Compiled into the `kismet` program |
 | The C helper, `kismet_cap_esp32c5`, which talks to the board | [`kismet/capture_esp32c5/capture_esp32c5.c`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/capture_esp32c5/capture_esp32c5.c) | A program of its own, installed next to `kismet` |
 | The ITSG5 phy, which decodes ITS-G5 (V2X) frames into devices of their own, with its decoder and web UI module | [`kismet/phy_itsg5.cc`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/phy_itsg5.cc), [`kismet/its_decode.c`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/its_decode.c), [`kismet/http_data/js/kismet.ui.itsg5.js`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/http_data/js/kismet.ui.itsg5.js) | Compiled into the `kismet` program; the module is served by Kismet's web server |
+| The ADSB phy's extension, which takes the Android app's aircraft records (UAT, VDL2, VHF ACARS, HFDL, the FLARM band, Inmarsat Aero and Iridium ACARS) into Kismet's ADSB phy, with its web UI module | [`kismet/phy_adsb_ext.cc`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/phy_adsb_ext.cc), [`kismet/adsb_ext_records.h`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/adsb_ext_records.h), [`kismet/http_data/js/kismet.ui.adsb_ext.js`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/http_data/js/kismet.ui.adsb_ext.js) | The same |
+| The RADIOSONDE phy (the app's radiosondes) and the IRIDIUM phy (the app's Iridium satellites and each receiver's Iridium activity), each with its web UI module | [`kismet/phy_radiosonde.cc`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/phy_radiosonde.cc), [`kismet/phy_iridium.cc`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/phy_iridium.cc), [`kismet/http_data/js/`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/tree/main/kismet/http_data/js) | The same |
 
-The server side, and the ITSG5 phy, are compiled into Kismet itself, so they cannot be added to a Kismet that is already installed. No Kismet release contains it yet, and neither do Kismet's distribution packages. A Kismet without it cannot open these boards, and it also turns away remote sources of this type: when a remote helper connects, it logs `Kismet could not find a datasource driver for incoming remote source 'esp32c5' ...`.
+The server side, the phys and the ADSB phy's extension are compiled into Kismet itself, so they cannot be added to a Kismet that is already installed. No Kismet release contains them yet, and neither do Kismet's distribution packages. A Kismet without the server side cannot open these boards, and it also turns away remote sources of this type: when a remote helper connects, it logs `Kismet could not find a datasource driver for incoming remote source 'esp32c5' ...`.
 
 The `kismet/` folder is licensed GPL-2.0-or-later, like Kismet, so that it can become part of Kismet. Until a Kismet release has it, you build Kismet from source with this project's files added. The [Docker image](Install-with-Docker) is the same build, done for you.
 
@@ -34,7 +36,7 @@ git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
 
 Git reports a "detached HEAD": the tree is on a fixed commit, not on a branch. That is what you want.
 
-A Kismet built from git names its version after the build date and the commit. The R1 Docker image, built on 2026-11-29, prints `Kismet 2026.10.R1-9ea2ca0e9`. Builds of the earlier commit the project used, `cfe427074`, were named after the build date instead: the test Pi's printed `Kismet 2026.09.0-cfe427074` (year, month, `0`, then the start of the commit hash), and git may abbreviate the hash to a different length (an earlier Docker build printed `cfe42707`). The commit part is what tells you which source you built, except on R1: its `version.c` names `9ea2ca0e9`, the commit before the release's version bump, so every R1 build prints that, whatever was applied; `git -C kismet rev-parse --short HEAD` (`361328d97`) and `git -C kismet status` tell you the source there.
+An R1 build prints the release's own version, whatever the build date: the R1 Docker image, built on 2026-11-29, prints `Kismet 2026.10.R1-9ea2ca0e9`. Builds of the earlier commit the project used, `cfe427074`, were named after the build date instead: the test Pi's printed `Kismet 2026.09.0-cfe427074` (year, month, `0`, then the start of the commit hash), and git may abbreviate the hash to a different length (an earlier Docker build printed `cfe42707`). The commit part is what tells you which source you built, except on R1: its `version.c` names `9ea2ca0e9`, the commit before the release's version bump, so every R1 build prints that, whatever was applied; `git -C kismet rev-parse --short HEAD` (`361328d97`) and `git -C kismet status` tell you the source there.
 
 Kismet's own documentation is at [kismetwireless.net](https://www.kismetwireless.net/docs/readme/intro/kismet/). The source tree has no `docs/` folder, and its `README.OLD` describes an older Kismet; do not follow it.
 
@@ -340,13 +342,13 @@ cd ~/src/kismet
 
 Leave out `--prefix` to install into `/usr/local`, Kismet's default. Add `--disable-lmsensors --disable-mosquitto` if you installed the smaller package set (the Docker image adds `--disable-libnm` too).
 
-What each option means. None of them affects the ESP32-C5 boards:
+What each option means. None of them affects the ESP32-C5 boards, or the Android app's records:
 
 | Option | What it leaves out | Without the option |
 |---|---|---|
 | `--prefix=<dir>` | Nothing; it sets where `make install` puts everything | `/usr/local` |
 | `--disable-python-tools` | Kismet's legacy Python modules and Python-only sources | Already off by default at this commit |
-| `--disable-librtlsdr` | Sources for RTL-SDR software-defined radio dongles | `configure` stops unless librtlsdr's development files are installed |
+| `--disable-librtlsdr` | Sources for RTL-SDR software-defined radio dongles plugged into the Kismet machine. The `rtladsb` and `rtl433` source types that the [Android app](Android-App) connects as stay: the Docker image is built with this option, and `tests/sdr_e2e.sh` feeds such sources into it | `configure` stops unless librtlsdr's development files are installed |
 | `--disable-ubertooth` | Ubertooth One support | `configure` warns and builds without it when the Ubertooth libraries are missing |
 | `--disable-bladerf` | bladeRF 2 Wi-Fi support | Already off by default |
 | `--disable-btgeiger` | A Bluetooth LE Geiger counter source, which also needs the Python tools | Already off by default |
@@ -430,7 +432,7 @@ Once the whole tree has been built, `make -C capture_esp32c5` in it builds only 
 | Folder | What goes there |
 |---|---|
 | `bin/` | `kismet`, `kismet_server` (an old name that now only starts `kismet`), every capture helper `kismet_cap_*` (19 on the test Pi, `kismet_cap_esp32c5` among them), the `kismetdb_*` log tools and `kismet_discovery` |
-| `etc/` | Kismet's config files: `kismet.conf`, `kismet_httpd.conf`, `kismet_alerts.conf`, `kismet_memory.conf`, `kismet_logging.conf`, `kismet_filter.conf`, `kismet_uav.conf`, `kismet_80211.conf`, `kismet_wardrive.conf` |
+| `etc/` | Kismet's config files: `kismet.conf`, `kismet_httpd.conf`, `kismet_alerts.conf`, `kismet_memory.conf`, `kismet_logging.conf`, `kismet_filter.conf`, `kismet_uav.conf`, `kismet_80211.conf`, `kismet_wardrive.conf` (as on the test Pi, at `cfe427074`; R1's `kismet.conf` also includes `kismet_meshtastic.conf`, `kismet_meshcore.conf` and `kismet_zigbee.conf`) |
 | `share/kismet/` | The web UI (`httpd/`) and the manufacturer and aircraft lists |
 | `lib/pkgconfig/` | `kismet.pc` |
 
@@ -532,7 +534,7 @@ esp32c5 supported data sources:
 - Every Espressif chip on its native USB port has the same USB ID, `303a:1001`, so other ESP32 boards are listed too. The hardware label names the USB device, not the chip, for that reason.
 - With no free board: `esp32c5 - No supported data sources found...`
 
-Finally, Kismet itself has to know the source type. Start it with a board as on [Install on Linux](Install-on-Linux) and look for `Found type 'esp32c5'` in its output, and for `Registered PHY handler 'ITSG5'`, which says the ITSG5 phy is in. A Kismet built without `add-to-kismet.sh` answers a definition with `type=esp32c5` with `Unable to find datasource for 'esp32c5'.`
+Finally, Kismet itself has to know the source type. Start it with a board as on [Install on Linux](Install-on-Linux) and look for `Found type 'esp32c5'` in its output, and for `Registered PHY handler 'ITSG5'`, which says the ITSG5 phy is in; `Registered PHY handler 'RADIOSONDE'` and `Registered PHY handler 'IRIDIUM'` say the same of the other two, and the `ADS-B: aircraft heard other ways than 1090 MHz ...` line of the ADSB phy's extension ([Kismet Configuration](Kismet-Configuration#aircraft-and-radiosondes)). A Kismet built without `add-to-kismet.sh` answers a definition with `type=esp32c5` with `Unable to find datasource for 'esp32c5'.`
 
 The project's C test harness also runs against a built tree: `sh tests/c/run.sh ~/src/kismet`, run in this project's folder, compiles the repo's helper against the tree's `libkismetdatasource.a` and prints `ALL OK`. See [Development and Testing](Development-and-Testing).
 
@@ -563,6 +565,7 @@ A new version of the C helper does not need a new Kismet build:
 
    - A new `capture_esp32c5.c`: only the C helper is compiled again, in seconds.
    - A new phy file (`phy_itsg5.cc`, `phy_itsg5.h`, `its_decode.c`, `its_decode.h`): those are compiled again, with `kismet_server.cc`, which includes the phy's header, and `kismet` is linked again. A new `kismet.ui.itsg5.js` only needs `make install`, which copies it into Kismet's web directory.
+   - A new file of the ADSB phy's extension (`phy_adsb_ext.cc`, `phy_adsb_ext.h`, `adsb_ext_records.h`) or of the RADIOSONDE or IRIDIUM phy (`phy_radiosonde.*`, `radiosonde_records.h`, `phy_iridium.*`): the same: those files, `kismet_server.cc` and the link of `kismet`. A new `phy_adsb_ext.h` also recompiles `phy_adsb.cc` and `datasource_rtladsb.cc`, which include it through `phy_adsb.h`, and a new `adsb_ext_records.h` also recompiles the IRIDIUM phy, whose header includes it. Their `http_data/js/` modules, like the ITSG5 one, only need `make install`.
    - A new `datasource_esp32c5.h`: `kismet_server.cc`, which includes it, is compiled again, and the `kismet` program (about 490 MB) is linked again. That took 87 seconds on a 4-core x86_64 machine, and about 3 minutes on the test Pi 4 in a rebuild that also relinked every capture helper.
    - A capture framework fix new to this tree: every capture helper is rebuilt once, but not `kismet`. On the test Pi, `libkismetdatasource.a` and all 19 capture helpers took 8.5 s at `-j4`.
 
@@ -583,7 +586,7 @@ A new version of the C helper does not need a new Kismet build:
 
 This was checked on the test Pi on 2026-10-02: the script, as of commit `f8e6792`, copied the new helper files, brought the login fix up to date and added two more framework fixes; `make` rebuilt the capture helpers in 8.5 s and left `kismet` as it was; and `make install` without sudo put the new helper next to it. Later that day the current script updated the same tree in place: it copied `capture_esp32c5.c`, made the redirect and `Host` header edits to `capture_framework.c` and `capture_framework.h`, and on a second run printed only its `Done.` line; the tree then matched a fresh `cfe427074` tree patched by the same script, `make` took 9.2 s, and `make install` again needed no sudo. The Pi's earlier rebuilds ran with a first version of the script, which copied the files on every run, so that `kismet` was relinked every time.
 
-For the Docker image, a change to `capture_esp32c5.c` alone rebuilds in about a minute on the Pi, because the Kismet layer stays cached. A change to the ITSG5 phy's files recompiles only them, `kismet_server.cc` and the link, on a layer of their own: about 1 to 1.5 minutes on a Windows PC. A change to `datasource_esp32c5.h`, `add-to-kismet.sh` or the helper's `Makefile.in` rebuilds Kismet from the start (about 80 minutes on a Pi 4). [Guide: Updating](Guide-Updating) covers updating the helper, the firmware and the image together.
+For the Docker image, a change to `capture_esp32c5.c` alone rebuilds in about a minute on the Pi, because the Kismet layer stays cached. A change to the ITSG5 phy's files recompiles only them, `kismet_server.cc` and the link, on a layer of their own: about 1 to 1.5 minutes on a Windows PC. The files of the ADSB phy's extension and of the RADIOSONDE and IRIDIUM phys are on the same layer. A change to `datasource_esp32c5.h`, `add-to-kismet.sh`, the helper's `Makefile.in` or `kismet/patches/` rebuilds Kismet from the start (about 80 minutes on a Pi 4). [Guide: Updating](Guide-Updating) covers updating the helper, the firmware and the image together.
 
 ## Uninstalling
 

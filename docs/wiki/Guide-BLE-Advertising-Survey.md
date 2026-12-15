@@ -57,7 +57,7 @@ For each device, Kismet keeps:
 |---|---|
 | Address | The advertiser's address. Many devices use random addresses and change them from time to time, so one device can show up as several over a session |
 | Manufacturer | For a public address, the vendor of its first three bytes, from Kismet's manufacturer list. For a random address, `Randomized` |
-| Name | The advertised complete local name, when the device sends one |
+| Name | The advertised complete local name, when the device sends one; on R1 also a shortened name |
 | Signal | In dBm, from the scan report |
 | Channel | Always 37 (2402 MHz). It is a label: the scan report does not say which of the three channels an advertisement came on |
 | PDU type | Connectable (`ADV_IND`), directed, non-connectable or scannable |
@@ -76,15 +76,17 @@ What the test runs saw, with pre-release builds of the helpers:
 
 Most were random addresses; the public ones included Samsung and LG Innotek devices. Kismet counted 0 error packets. Few devices had a name. A device that names itself only in a scan response shows up without one, because a passive scan never asks for a scan response.
 
+A drone that sends Remote ID in legacy advertisements becomes a **Drone / UAV** device under `BTLE` on Kismet `kismet-2026-10-R1`, the release the project builds, with its serial number and the positions it reports ([Bluetooth LE Capture](Bluetooth-LE-Capture#drone-remote-id)).
+
 ## Step 3: Names and manufacturer data
 
 Kismet reads the data inside each advertisement:
 
-- **Name:** the *complete local name* field. A device that sends only a shortened name, or names itself only in a scan response, shows up without one: Kismet keeps only the complete name (AD type `0x09`) and ignores the shortened one (`0x08`).
+- **Name:** the *complete local name* field. A device that sends only a shortened name, or names itself only in a scan response, shows up without one: at `cfe427074`, the commit the project built before, Kismet kept only the complete name (AD type `0x09`) and ignored the shortened one (`0x08`). R1, read from its source and not yet tried with a board, also names a device from a shortened name, unless it is the start of the name the device already has.
 - **Manufacturer data:** the company identifier assigned by the Bluetooth SIG (four hex digits) and the rest of the data as hex.
 - **Service UUIDs:** the 16-, 32- and 128-bit service UUIDs the device advertises.
 
-Kismet at the commit this project builds keeps the manufacturer data and the service UUIDs in each device's record; they are in the REST API and in the log's device records. This lists every BTLE device with its name, manufacturer, company identifier, manufacturer data and service UUIDs:
+Kismet keeps the manufacturer data and the service UUIDs in each device's record (checked at `cfe427074`; R1 has the same fields); they are in the REST API and in the log's device records. This lists every BTLE device with its name, manufacturer, company identifier, manufacturer data and service UUIDs:
 
 ```bash
 curl -s -u admin:choose-a-long-password http://localhost:2501/devices/views/all/devices.json \
@@ -106,7 +108,7 @@ Kismet keeps the latest name and manufacturer data per device, and collects the 
 
 ## Step 4: Know the limits
 
-**Device counts stay low, by design.** Kismet marks a packet as a duplicate when its bytes match one of the last 1024 unique packets it saw, and an advertiser repeats the same advertisement on all three channels and at every interval. A duplicate never updates a BTLE device, so its packet count, last-seen time and signal stay at the first packet and move again only when the advertisement's bytes change. Kismet's list of 1024 packets moves on only as new, different packets arrive, which with Bluetooth LE alone can take hours. On the test Pi, in 180 s, the source delivered 3882 packets, but 15 of the 16 devices stayed at 1 packet (the other reached 2), and every device's last-seen time was still its first-seen time. In an earlier run, Kismet counted 87 duplicates in one second. In the Windows test (the Python remote helper, Kismet in WSL2), 1094 of 1099 packets over one minute were duplicates. Nothing in Kismet's configuration turns this off.
+**Device counts stay low, by design** (at `cfe427074`; R1 below). Kismet marks a packet as a duplicate when its bytes match one of the last 1024 unique packets it saw, and an advertiser repeats the same advertisement on all three channels and at every interval. A duplicate never updates a BTLE device, so its packet count, last-seen time and signal stay at the first packet and move again only when the advertisement's bytes change. Kismet's list of 1024 packets moves on only as new, different packets arrive, which with Bluetooth LE alone can take hours. On the test Pi, in 180 s, the source delivered 3882 packets, but 15 of the 16 devices stayed at 1 packet (the other reached 2), and every device's last-seen time was still its first-seen time. In an earlier run, Kismet counted 87 duplicates in one second. In the Windows test (the Python remote helper, Kismet in WSL2), 1094 of 1099 packets over one minute were duplicates. Nothing in Kismet's configuration turns this off. All of this was seen at `cfe427074`. On `kismet-2026-10-R1`, the release the project builds now, a packet is a duplicate only when it matches one of the last 1024 and reached Kismet within 1 s of the earlier copy (upstream commit `d764e9379`), so an unchanging advertisement updates its device again about once a second. That is read from R1's source and has not been tried with the boards yet.
 
 To see the real rate:
 

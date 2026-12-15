@@ -90,7 +90,7 @@ Use the link with `device=` and set the radio with `mode=`:
 source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=wifi,name=wifi-a,type=esp32c5
 ```
 
-The colons in the path are fine: Kismet splits a definition at its first colon only. `type=esp32c5` has Kismet open the source without probing for its type, which now and then crashes this Kismet version as it starts ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). The test Pi ran its sources this way, without `type=esp32c5`.
+The colons in the path are fine: Kismet splits a definition at its first colon only. `type=esp32c5` has Kismet open the source without probing for its type, which now and then crashed Kismet `cfe427074` as it started, and can crash R1 without `kismet/patches/` ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). The test Pi ran its sources this way, without `type=esp32c5`.
 
 The project's Docker container makes the same `/dev/serial/by-id` links as the host, so use them in `KISMET_SOURCES` there too, for example `esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_F0:F5:BD:01:02:03-if00,mode=zigbee,type=esp32c5` ([Docker Reference](Docker-Reference)). The test Pi ran four sources in the container this way, then without `type=esp32c5`.
 
@@ -182,7 +182,7 @@ python -m esp32c5_kismet.remote --connect 192.168.1.50:2501 --source esp32c5-COM
 
 This assumes the API key is in `KISMET_CAP_APIKEY`; see [Remote Capture](Remote-Capture).
 
-In the Docker image, the `kismet` role adds one source per board it finds, each in the radio `ESP32C5_MODE` names (Wi-Fi unless set; `zigbee`, `btle` or `its` for the others). For a mix, list the sources in `KISMET_SOURCES`, separated by spaces, for example `esp32c5-ttyACM0:mode=wifi esp32c5-ttyACM1:mode=zigbee esp32c5-ttyACM2:mode=btle`, or with the by-id links as above. A definition in that list cannot contain a space. See [Docker Reference](Docker-Reference).
+In the Docker image, the `kismet` role adds one source per board it finds, each in the radio `ESP32C5_MODE` names (Wi-Fi unless set; `zigbee`, `btle` or `its` for the others). For a mix, list the sources in `KISMET_SOURCES`, separated by spaces, each with `type=esp32c5`, for example `esp32c5-ttyACM0:mode=wifi,type=esp32c5 esp32c5-ttyACM1:mode=zigbee,type=esp32c5 esp32c5-ttyACM2:mode=btle,type=esp32c5`, or with the by-id links as above. A definition in that list cannot contain a space. See [Docker Reference](Docker-Reference).
 
 ## Sharing out the Wi-Fi channels
 

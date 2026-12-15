@@ -11,13 +11,13 @@ What the fake board sends depends on its radio and on the channel Kismet has tun
 | Wi-Fi (`wifi`, the default) | Beacons from three access points: `ESP32C5-FAKE-24` on 2.4 GHz, `ESP32C5-FAKE-5LOW` and `ESP32C5-FAKE-5HIGH` on 5 GHz | 6, 36 and 149 |
 | Zigbee and Thread (`zigbee`) | Data frames from two 802.15.4 nodes | 15 and 25 |
 | Bluetooth LE (`btle`) | Advertisements from a device named `ESP32C5-FAKE` | all the time (the radio scans 37 to 39 together) |
-| ITS-G5 / V2X (`its`) | CAMs and DENMs from two vehicles, one of them signing its CAMs as an 802.11bd (Release 2) station, and frames that are no GeoNetworking from a third station; another vehicle on 176. With `ESP32C5_NGV=on`, also what an ESP32-C5 would make of 802.11bd (NGV) packets. Needs an image built from the current files: the `v0.1.0` images have no ITS-G5 | 180, and 176 |
+| ITS-G5 / V2X (`its`) | CAMs and DENMs from two vehicles, one of them signing its CAMs as an 802.11bd (Release 2) station, and frames that are no GeoNetworking from a third station; another vehicle on 176. With `ESP32C5_NGV=on`, also what an ESP32-C5 would make of 802.11bd (NGV) packets. The images since `v0.2.0` have it; the `v0.1.0` images have no ITS-G5 | 180, and 176 |
 
 Like a real board, the fake board runs one radio at a time and reboots when asked for another one.
 
 The demo needs no USB device, so it runs where real boards cannot reach a container, such as Docker Desktop on Windows. It does not look for boards plugged into the host either, so it will not open a real board by accident: on a Raspberry Pi with four boards plugged in, the demo came up with its one fake source and nothing else.
 
-It has been tested with Wi-Fi, 802.15.4 and BLE on Docker Desktop on Windows 11 (amd64), with a local build and with the published `v0.1.0` image, and on Linux for amd64 and arm64 by the project's CI, which runs the smoke test on every change to the image. On the Raspberry Pi 4 (arm64) it ran with Wi-Fi, with an image from before the last two rounds of changes. Docker Desktop on macOS has not been tried. ITS-G5 has been tried in a demo image built from the current files on Docker Desktop (amd64), by the smoke test.
+It has been tested with Wi-Fi, 802.15.4 and BLE on Docker Desktop on Windows 11 (amd64), with a local build and with the published `v0.1.0` image, and on Linux for amd64 and arm64 by the project's CI, which runs the smoke test on every change to the image. On the Raspberry Pi 4 (arm64) it ran with Wi-Fi, with an image from before the last two rounds of changes. Docker Desktop on macOS has not been tried. ITS-G5 has been tried in a demo image built from the files of 2026-11-24 on Docker Desktop (amd64), by the smoke test, and in CI the smoke test has run all four radios and the NGV demo on amd64 and arm64 in the runs that published `v0.2.0` and `v0.3.0`.
 
 ## Get the demo image
 
@@ -27,7 +27,7 @@ The images are published on GitHub's container registry, for amd64 and arm64, so
 docker pull ghcr.io/oshri-almog/esp32c5-kismet:demo
 ```
 
-On Docker Desktop on Windows 11 (amd64), the `v0.1.0` demo image is a 59.9 MB download and takes 227 MB on disk. The arm64 image is on the registry, but it has not been pulled on the Raspberry Pi yet. <!-- VERIFY: docker pull of the demo image on the Pi (arm64); its arm64 entry was read from ghcr.io without a login -->
+On Docker Desktop on Windows 11 (amd64), the `v0.1.0` demo image is a 59.9 MB download and takes 227 MB on disk. The `0.3.0` demo image, now `demo`, is about a 76 MB download, by the sizes of its layers on the registry. The arm64 image is on the registry, but it has not been pulled on the Raspberry Pi yet. <!-- VERIFY: docker pull of the demo image on the Pi (arm64); its arm64 entry was read from ghcr.io without a login -->
 
 Or build it from the repository, for example to try changes of your own. The build needs an internet connection, since it clones Kismet and compiles it:
 
@@ -37,7 +37,7 @@ cd esp32c5-kismet-wifi-interface
 docker build -f docker/Dockerfile --target demo -t esp32c5-kismet:demo .
 ```
 
-The first build took 18.5 minutes on a fast Windows PC (20 cores, 16 GB, Docker Desktop); later rebuilds from the cache took 2 to 39 s. On a Raspberry Pi 4 with 8 GB it took about 80 minutes, almost all of it compiling Kismet. The finished image is about 227 MB on amd64 and 177 MB on arm64.
+The first build took 18.5 minutes on a fast Windows PC (20 cores, 16 GB, Docker Desktop); later rebuilds from the cache took 2 to 39 s. On a Raspberry Pi 4 with 8 GB it took about 80 minutes, almost all of it compiling Kismet. The finished image of `v0.1.0` was about 227 MB on amd64 and 177 MB on arm64; later ones are larger ([Docker Reference](Docker-Reference#build-times-and-sizes)).
 
 On a Raspberry Pi, put `sudo` before each `docker` command unless your user is in the `docker` group. Membership of that group is equivalent to root, which is why the test Pi uses `sudo` instead. Where a command starts with a variable, such as `KISMET_PORT=2598 docker compose ...` below, `sudo` goes first: `sudo KISMET_PORT=2598 docker compose ...`. [Install with Docker](Install-with-Docker) covers installing Docker itself.
 
@@ -121,7 +121,7 @@ If `docker volume ls -f dangling=true` still lists those names after `rm`, remov
 
 ## Switch the demo radio
 
-The `ESP32C5_DEMO` variable picks the fake board's radio: `wifi` (the default), `zigbee`, `btle` or, in an image built from the current files, `its`. The container reads it at start, so stop the demo and start it again with the new value.
+The `ESP32C5_DEMO` variable picks the fake board's radio: `wifi` (the default), `zigbee`, `btle` or `its` (not in the `v0.1.0` images). The container reads it at start, so stop the demo and start it again with the new value.
 
 With `docker run`, add `-e ESP32C5_DEMO=zigbee`:
 
@@ -150,22 +150,29 @@ docker compose --profile demo up demo
 
 The setting lasts until you close this PowerShell window; `Remove-Item Env:ESP32C5_DEMO` goes back to Wi-Fi. Or put `ESP32C5_DEMO=btle` in `.env`, which works with or without `sudo`. `802154` works as well as `zigbee`, `ble` as well as `btle`, and `v2x`, `itsg5` and `80211p` as well as `its`.
 
-For ITS-G5, build the demo image first, because the published `v0.1.0` one has no ITS-G5, and run your build:
+For ITS-G5, the published `demo` image has it since `v0.2.0`. A `v0.1.0` demo image still on your machine has not, so pull the image again first (`docker pull ghcr.io/oshri-almog/esp32c5-kismet:demo`), or build your own and write `esp32c5-kismet:demo` in its place:
 
 ```bash
-docker build -f docker/Dockerfile --target demo -t esp32c5-kismet:demo .
-docker run --rm --name esp32c5-demo -p 127.0.0.1:2501:2501 -e KISMET_USER=demo -e KISMET_PASSWORD=demo -e ESP32C5_DEMO=its esp32c5-kismet:demo
+docker run --rm --name esp32c5-demo -p 127.0.0.1:2501:2501 -e KISMET_USER=demo -e KISMET_PASSWORD=demo -e ESP32C5_DEMO=its ghcr.io/oshri-almog/esp32c5-kismet:demo
 ```
-
-The first build compiles Kismet and takes a long while ([Docker Reference](Docker-Reference#build-times-and-sizes)).
 
 To see the experimental 802.11bd (NGV) detector as well, add `-e ESP32C5_NGV=on` to the ITS-G5 demo, in the same image:
 
 ```bash
-docker run --rm --name esp32c5-demo -p 127.0.0.1:2501:2501 -e KISMET_USER=demo -e KISMET_PASSWORD=demo -e ESP32C5_DEMO=its -e ESP32C5_NGV=on esp32c5-kismet:demo
+docker run --rm --name esp32c5-demo -p 127.0.0.1:2501:2501 -e KISMET_USER=demo -e KISMET_PASSWORD=demo -e ESP32C5_DEMO=its -e ESP32C5_NGV=on ghcr.io/oshri-almog/esp32c5-kismet:demo
 ```
 
 With compose, put `ESP32C5_DEMO=its` and `ESP32C5_NGV=on` in `.env`, or in front of the command as above. The fake board then also sends what an ESP32-C5 would pass on of 802.11bd (NGV) packets, made from the test vectors of the project's own NGV generator, and frames with errors that are none. There is no NGV traffic on the air to receive yet; see [ITS-G5 Capture](ITS-G5-Capture#trying-the-detector).
+
+### A drone's Remote ID
+
+The fake board can also be a drone that sends Remote ID (Open Drone ID): with its `--remote-id` option, every other record it sends on Wi-Fi channel 6 is the drone's beacon, and every other one in BTLE its advertisement, made of fixed test bytes at the test position 0.5, 0.5. Kismet R1, in the images since `v0.3.0`, decodes them by itself and makes a *Drone / UAV* device of each. The demo does not turn the option on. The project's Remote ID test does, in the demo image, with a Kismet of its own, and prints what that Kismet made of the drone. On Linux or in WSL, from the repository's root directory:
+
+```bash
+docker run --rm -v "$PWD:/repo:ro" --entrypoint sh ghcr.io/oshri-almog/esp32c5-kismet:demo /repo/tests/rid_e2e.sh
+```
+
+It ends with `ALL OK` when the drone became a *Drone / UAV* device on Wi-Fi and on BTLE. CI runs the same command on each build of the demo image ([Docker Reference](Docker-Reference#the-remote-id-test)).
 
 ## What you should see
 
@@ -283,6 +290,8 @@ These options damage or disturb the stream on purpose, to test how the helpers c
 
 N counts from the last `START` the fake board answered, so the damage lands in a stream a helper asked for and is reading.
 
+One more option adds traffic instead: `--remote-id` makes the fake board also a drone sending Open Drone ID, as in [A drone's Remote ID](#a-drones-remote-id), every other record on Wi-Fi channel 6 and every other one in BTLE. [`tests/rid_e2e.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tests/rid_e2e.sh) uses it.
+
 ### How the fake board differs from a real one
 
 - The traffic is made up: about 100 records a second on a channel with traffic, nothing on the others.
@@ -290,4 +299,4 @@ N counts from the last `START` the fake board answered, so the damage lands in a
 - It accepts command words in any case; the firmware accepts them in capitals only.
 - It ignores `TXTEST` and writes no UART log. Its `[fake]` lines on its own terminal take the log's place.
 
-The project's end-to-end tests run the helpers against it: [`tests/kismet_e2e.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tests/kismet_e2e.sh) for the C helper, [`tests/remote_e2e.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tests/remote_e2e.sh) for the Python remote helper, and [`tests/docker_smoke.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tests/docker_smoke.sh) for the Docker image. [Development and Testing](Development-and-Testing) explains how to run them.
+The project's end-to-end tests run the helpers against it: [`tests/kismet_e2e.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tests/kismet_e2e.sh) for the C helper, [`tests/remote_e2e.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tests/remote_e2e.sh) for the Python remote helper, [`tests/rid_e2e.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tests/rid_e2e.sh) for drone Remote ID, and [`tests/docker_smoke.sh`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/tests/docker_smoke.sh) for the Docker image. [Development and Testing](Development-and-Testing) explains how to run them.

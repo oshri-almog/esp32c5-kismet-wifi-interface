@@ -86,13 +86,14 @@ A record too short to be a BTLE packet, or one from older firmware too long to b
 
 ## Why per-device counts stay low
 
-Kismet drops repeated packets as duplicates, and BLE advertisements repeat a lot.
+Kismet drops repeated packets as duplicates, and BLE advertisements repeat a lot. What follows was seen at `cfe427074`, the commit the project built before; R1 differs (the last item).
 
 - Kismet computes a CRC32 over each packet (for BTLE, the access address, the PDU and the CRC, without the 10-byte pseudo-header). A packet whose CRC32 matches one of the **last 1024 unique packets**, from any source, is marked as a duplicate.
 - An advertiser sends the same bytes on channels 37, 38 and 39, and again at every advertising interval. Nearly all of its packets are duplicates.
 - **A BTLE duplicate never updates the device.** Its packet count, last-seen time and signal stay as its first packets left them, and change again only when the advertisement's content changes, or once 1024 other unique packets have gone by. With only BTLE sources that can take hours: in a 180 s test, 15 of 16 devices showed a single packet, and none a last-seen time later than its first.
+- **R1 lets an advertisement through again after a second.** On `kismet-2026-10-R1`, the release the project builds now, a packet is a duplicate only when it matches one of the last 1024 and reached Kismet within 1 s of the earlier copy (upstream commit `d764e9379`), so an unchanging advertisement updates its device again about once a second. That is read from R1's source and has not been tried with the boards yet.
 
-What the test Pi saw over 150 seconds: the BTLE source counted 2969 packets, about 20 per second, while each of the 17–18 BTLE devices showed only 1–3 packets. In the Windows-to-WSL2 run, Kismet's packet statistics showed 1094 of 1099 packets in one minute as duplicates, and 0 errors.
+What the test Pi saw over 150 seconds, at `cfe427074`: the BTLE source counted 2969 packets, about 20 per second, while each of the 17–18 BTLE devices showed only 1–3 packets. In the Windows-to-WSL2 run, Kismet's packet statistics showed 1094 of 1099 packets in one minute as duplicates, and 0 errors.
 
 Nothing in Kismet's configuration turns this off. (`packet_dedup_size` in `kismet_memory.conf` is not read by this Kismet.) To see every packet:
 
@@ -112,7 +113,7 @@ Their packets are still logged. See [Kismet Configuration](Kismet-Configuration)
 
 ## What Kismet shows
 
-BTLE devices appear under the phy `BTLE`, each with its address, its advertised name when it sends a complete one (Kismet ignores a shortened name), a manufacturer when Kismet can tell it from the address, its signal in dBm, and channel 37.
+BTLE devices appear under the phy `BTLE`, each with its address, its advertised name: the complete local name or, on R1, a shortened one when the device sends no complete name that starts with it (at `cfe427074` Kismet ignored a shortened name); a manufacturer when Kismet can tell it from the address, its signal in dBm, and channel 37. On R1, Kismet also decodes known tracker advertisements, advertised battery levels, an estimated distance and beacon IDs into a BTLE device's record; this is read from R1's source and has not been checked with a board.
 
 | Setup | Time | Source packets | BTLE devices | With a name |
 |---|---|---|---|---|
@@ -141,11 +142,18 @@ For reference, the radio pseudo-header on each packet:
 | Reference access address | `0x8E89BED6`, the advertising access address |
 | Flags | `0x0C13`: de-whitened, signal valid, reference access address valid, CRC checked, CRC valid |
 
+## Drone Remote ID
+
+Kismet `kismet-2026-10-R1`, the release the project builds, decodes drone Remote ID (Open Drone ID, ASTM F3411) from BTLE advertisements by itself: the service data of UUID `0xFFFA`, in legacy and in extended advertisements. A drone that a BTLE board hears becomes a **Drone / UAV** device under `BTLE`, with its serial number and the positions it reports. The board captures legacy advertisements only, so a drone that sends Remote ID only in BLE 5 extended advertising is not heard. You need the `0.3.0` (`latest`) image or a source build at R1.
+
+- **The end-to-end test.** `tests/rid_e2e.sh`, which CI runs in each architecture's demo image, has the fake board (`tools/fake_board.py --remote-id`) send a drone's Basic ID and Location messages in legacy advertisements, through `kismet_cap_esp32c5` into Kismet. It passes when the drone is a Drone / UAV device of `BTLE` with the test serial number and the position 0.5, 0.5 at 120 m ([Development and Testing](Development-and-Testing#testsrid_e2esh-drone-remote-id)).
+- **Over the air, on 2026-12-13.** A second ESP32-C5 beside the receiving board, running a transmit-only test firmware that is not part of this project, sent Remote ID in legacy advertisements at its lowest power, with a test serial number and the position 0, 0. The receiving board, fed through the [Android app](Android-App) into a Kismet built on R1, gave a Drone / UAV device with the test serial number and operator ID. The same test passed on Wi-Fi ([Wi-Fi Capture](Wi-Fi-Capture#drone-remote-id)). This project's own firmware never transmits on Bluetooth LE.
+
 ## Limits
 
 - **Advertising only**: no connections, no Bluetooth Classic, and no BLE 5 extended advertising.
 - **No per-packet channel**: everything is labelled 37.
-- **Low per-device counts in Kismet**, because repeated advertisements are duplicates.
+- **Low per-device counts in Kismet** at `cfe427074`, because repeated advertisements were duplicates; R1 counts a repeat that comes more than 1 s after the earlier copy again ([Why per-device counts stay low](#why-per-device-counts-stay-low)).
 - **Some advertisers never appear as devices**: Kismet cannot parse advertising data that ends in zero padding.
 - **The CRC matches the rebuilt packet**, which differs from the on-air one for BLE 5 devices that set ChSel.
 - **One radio at a time**: a board capturing BLE hears no Wi-Fi or 802.15.4.

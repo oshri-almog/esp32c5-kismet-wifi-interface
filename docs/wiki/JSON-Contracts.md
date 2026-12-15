@@ -617,7 +617,7 @@ An ACARS message: its address fields only, never its text (`hfdl`):
 ## `satcom` (Iridium), `iridium_sat` and `iridium_activity`: Iridium
 
 - **From:** the Iridium preset; iridium-sniffer (GPL-3.0-or-later) built as a program of its own with the app's patch, whose `--kr-json` output prints only the fields below; `IridiumAdapter.kt` turns its lines into records.
-- **Source:** `rtladsb-<serial>:name=<node>-iridium-<serial>`, the channel the dongle's centre, `1625.500000MHz` (any centre within 1615-1627.5 MHz may be set). The app sends each record as the decoder prints its line. The records carry no time of their own.
+- **Source:** `rtladsb-<serial>:name=<node>-iridium-<serial>`, the channel the dongle's centre, `1625.500000MHz` (the source takes a centre within 1615-1627.5 MHz, but the card has no field for one: its *Custom* frequency moves the dongle to rtl_433). The app sends each record as the decoder prints its line. The records carry no time of their own.
 
 - **`satcom`**: one record per ACARS block an aircraft sent or was sent over Iridium (SBD carrying
   ACARS, reassembled from IDA bursts), whose CRC and parity checked out. The aircraft's

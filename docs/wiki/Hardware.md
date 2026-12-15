@@ -1,4 +1,4 @@
-This page covers the hardware: which boards work, antennas, cables and hubs, how many boards one machine can take, how to tell boards apart, and what a board can and cannot capture with each radio. Read it before you buy boards or plug several into one machine.
+This page covers the hardware: which boards work, antennas, cables and hubs, how many boards one machine can take, how to tell boards apart, what a board can and cannot capture with each radio, the RTL-SDR dongles and the phone for the Android app, and the test equipment of the cabled tests. Read it before you buy boards or dongles, or plug several into one machine.
 
 ## Boards
 
@@ -14,6 +14,7 @@ Any ESP32-C5 board works if its **native USB port** is wired to a USB connector.
 | Where | Boards | Flash | Connected through |
 |---|---|---|---|
 | This project's tests (Raspberry Pi 4, Windows 11) | Four ESP32-C5 boards; esptool reported them as ESP32-C5 revision v1.0 with 8 MB flash | 8 MB | A powered USB hub |
+| The Android app's tests (Samsung Galaxy S10) | Five ESP32-C5 boards | not recorded | A powered USB hub that also charged the phone |
 | The sibling project [esp32c5-wireshark-sniffer](https://github.com/oshri-almog/esp32c5-wireshark-sniffer) | Four Seeed Studio XIAO ESP32C5, each with an external antenna on its u.FL connector | not recorded | A powered USB 3.0 hub |
 
 <!-- VERIFY: whether this project's four test boards are the XIAO ESP32C5 boards from the sibling project's photo; the test logs record only the chip and flash size -->
@@ -177,5 +178,30 @@ What follows from that:
 - **ITS-G5:** the Wi-Fi radio retuned to 802.11p through undocumented functions of Espressif's PHY library, receive only. No board has received an ITS-G5 frame with it yet: there is none near the test site. See [ITS-G5 Capture](ITS-G5-Capture).
 
 The radio pages have the details: [Wi-Fi Capture](Wi-Fi-Capture), [Zigbee and Thread Capture](Zigbee-and-Thread-Capture), [Bluetooth LE Capture](Bluetooth-LE-Capture) and [ITS-G5 Capture](ITS-G5-Capture).
+
+## RTL-SDR dongles for the Android app
+
+The [Android app](Android-App) runs RTL-SDR dongles on the phone's USB hub, next to the boards. The boards do not need them, and Kismet's machine needs none: the decoders run on the phone.
+
+- **The phone.** Android 8 or newer, 64-bit ARM (`arm64-v8a`), with USB host (OTG), and a powered hub, as a phone cannot power several boards and dongles by itself; a hub that also charges the phone (USB-C with power delivery) lets it run for as long as there is power. Tested: a Samsung Galaxy S10 (Android 12).
+- **Dongles.** Any that librtlsdr supports: an RTL2832U with an R820T, R828D, E4000, FC0012, FC0013 or FC2580 tuner. The app uses librtlsdr 2.0.3. Tested: two Realtek RTL2838UHIDIR dongles with an R820T tuner on 2026-11-22, and one R820T dongle of the Blog V3 type on the cabled benches of 2026-12-14 and 2026-12-15.
+- **An antenna for the band.** 1090 MHz for ADS-B and 978 MHz for UAT, with a view of the sky; 400-406 MHz for radiosondes; an airband antenna (118-137 MHz) for VDL2 and VHF ACARS; 868 MHz or 916 MHz for the FLARM band; a long wire or an HF antenna for HFDL; an L-band patch or an active GPS antenna that passes 1626 MHz for Iridium, outdoors; and an antenna with an LNA for Inmarsat Aero at 1545 MHz. `-T` in a card's *More options* powers an active antenna or an LNA through the dongle's bias-T, on the presets that take it ([Android App](Android-App)).
+- **A dongle that holds its frequency** helps on L band: Inmarsat Aero is easiest with a TCXO, and a dongle without one may need `--search` ([Aircraft and Radiosondes](Aircraft-and-Radiosondes#aircraft-via-satellite-inmarsat-aero)).
+
+### HF (HFDL): which dongles hear it
+
+HFDL is at 2.9 to 22 MHz, below what an R820T tuner can tune. What the app does about it depends on the dongle:
+
+| Dongle | HF | Tested |
+|---|---|---|
+| RTL-SDR Blog V4 (R828D tuner), or V4 Lite | Through its upconverter, which librtlsdr 2.0.3 switches in by itself below 28.8 MHz; the gain works as on any other band. The app knows a V4 Lite by its USB strings and leaves direct sampling off on it | No |
+| RTL-SDR Blog V3 (R820T2 tuner), or another R820T dongle with the RTL2832U's Q-branch input wired to the antenna | By direct sampling on the RTL2832U's Q branch, which the app turns on below 24 MHz, from the same SMA input: less sensitive than a V4, and the tuner's gain does not apply | Yes, on a cabled bench with a Blog V3-type R820T dongle: all 27 PDUs of the HFDL test file |
+| A generic R820T dongle without that input | Nothing, and the card gives no error | No |
+
+An external HF upconverter does not help: the app has no upconverter offset. [Android App](Android-App#hfdl) has the rest.
+
+## Test equipment: a HackRF, on a cable only
+
+The project's cabled tests use a HackRF One as a signal generator: it plays test recordings into a board's or a dongle's antenna input over a coaxial cable through attenuators, with no antenna anywhere in the chain. Nothing is sent over the air. It is test equipment only: the app and the helpers have no HackRF source. The dongles never transmit, and the boards only on the 802.15.4 self-test above. [Guide: Cabled RF Test](Guide-Cabled-RF-Test) has the safety checklist, the parts and the levels for a board in ITS-G5 mode; the app's aircraft and radiosonde presets were tested the same way, through 60 dB of attenuators ([Aircraft and Radiosondes](Aircraft-and-Radiosondes#the-app-on-a-cabled-bench-2026-12-14)).
 
 > **Note:** only capture on networks and devices you own or are authorised to test.

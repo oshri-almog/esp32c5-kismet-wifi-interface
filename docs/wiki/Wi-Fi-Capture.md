@@ -135,6 +135,14 @@ Two counts can look inconsistent, for good reason:
 
 By default Kismet logs to a kismetdb file. To also get a pcapng file with the radiotap frames, add `log_types+=pcapng` to `kismet_site.conf`. See [Exporting to Wireshark](Guide-Exporting-to-Wireshark).
 
+## Drone Remote ID
+
+Kismet `kismet-2026-10-R1`, the release the project builds, decodes drone Remote ID (Open Drone ID, ASTM F3411) by itself; this project adds only the upstream fixes in `kismet/patches/` 0001 (a bounds-checked reader for the messages) and 0002 (Remote ID decode cleanups). In Wi-Fi, R1 reads the ASTM vendor element of beacons and of NAN action frames, and DJI DroneID in a vendor element. A drone that a Wi-Fi board hears becomes a **Drone / UAV** device under `IEEE802.11`, with its serial number and the positions it reports in its `uav.device` record. You need the `0.3.0` (`latest`) image or a source build at R1: `cfe427074`, the commit the project built before, has no Open Drone ID decoder (only DJI DroneID).
+
+- **The end-to-end test.** `tests/rid_e2e.sh`, which CI runs in each architecture's demo image, has the fake board (`tools/fake_board.py --remote-id`) send a drone's Basic ID and Location messages in a beacon on channel 6, through `kismet_cap_esp32c5` into Kismet. It passes when the drone is a Drone / UAV device of `IEEE802.11` with the test serial number and the position 0.5, 0.5 at 120 m ([Development and Testing](Development-and-Testing#testsrid_e2esh-drone-remote-id)). It sends beacons only: NAN action frames and DJI DroneID are not covered.
+- **Over the air, on 2026-12-13.** A second ESP32-C5, side by side with the receiving board, sent Remote ID at its lowest power with a test serial number and the position 0, 0, from a transmit-only test firmware that is not part of this project. The receiving board, locked on channel 6 and fed through the [Android app](Android-App) into a Kismet built on R1, gave a Drone / UAV device for the drone's beacons, with its test serial number and operator ID. This project's own firmware never transmits Remote ID.
+- **Hopping.** A hopping board hears a drone's beacons only while it is on the drone's channel; lock a board on that channel to follow one ([Channel Control](Channel-Control)).
+
 ## Throughput and dropped frames
 
 The board sends frames to the host over its USB-Serial-JTAG port. The firmware's notes put that link at a few hundred kB/s; the figure has not been measured.

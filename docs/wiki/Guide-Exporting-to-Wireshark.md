@@ -78,7 +78,7 @@ Useful options:
 
 | Option | Does |
 |---|---|
-| `--datasource <uuid>` | Only this source's packets. Repeat it for several. A board's UUID starts `E5C50001` (Wi-Fi), `E5C50002` (802.15.4) or `E5C50003` (BLE) and ends with its MAC |
+| `--datasource <uuid>` | Only this source's packets. Repeat it for several. A board's UUID starts `E5C50001` (Wi-Fi), `E5C50002` (802.15.4), `E5C50003` (BLE) or `E5C50004` (ITS-G5) and ends with its MAC |
 | `--split-datasource` | One file per source, named `<out>-<uuid>` |
 | `--split-packets <n>`, `--split-size <kb>` | Several smaller files, named `<out>-0001`, `<out>-0002` … |
 | `--old-pcap` | A classic `.pcap` file instead of pcapng. A pcap file has one link type, so pick sources of one radio with `--datasource`, or one link type with `--dlt <n>`. Without either, on a log of several radios, the tool files every packet under the first packet's link type without a warning, and the other radios' packets decode as garbage |
@@ -128,7 +128,7 @@ In the test run this stream held the 802.15.4 frames as link type 230, with the 
 curl -s -u admin:choose-a-long-password -o wifi-a.pcapng http://localhost:2501/datasource/pcap/by-uuid/E5C50001-0000-0000-0000-F0F5BD010203/packets.pcapng
 ```
 
-> **Warning:** Ending one of these streams can crash Kismet. At the Kismet commit this project builds, Kismet can die with a segmentation fault the moment a stream's reader goes away: when you press Ctrl+C, or when Wireshark closes. It is a bug in Kismet itself. In almost every test run with simulated boards feeding packets, Kismet crashed within the first four stream ends; on the test Pi the few streams that were ended did not crash it, but little traffic was flowing then. Use a stream only where a Kismet restart does not matter, and otherwise the pcapng log (section 1) or the export from the open log below.
+> **Warning:** Ending one of these streams could crash Kismet at `cfe427074`, the Kismet commit the project built before R1: Kismet could die with a segmentation fault the moment a stream's reader went away, when you pressed Ctrl+C or when Wireshark closed. It is a bug in Kismet itself. In almost every test run with simulated boards feeding packets, Kismet crashed within the first four stream ends; on the test Pi the few streams that were ended did not crash it, but little traffic was flowing then. `kismet-2026-10-R1`, which the project builds now, has the upstream fix (98febef7 and 0d58a114); the runs above were made before it, and ending streams has not been tested again on R1. On an older Kismet, use a stream only where a Kismet restart does not matter, and otherwise the pcapng log (section 1) or the export from the open log below.
 
 To watch the stream in Wireshark as it arrives, pipe it in:
 
@@ -136,7 +136,7 @@ To watch the stream in Wireshark as it arrives, pipe it in:
 curl -s -u admin:choose-a-long-password http://localhost:2501/pcap/all_packets.pcapng | wireshark -k -i -
 ```
 
-This was checked with `tshark -i -`, Wireshark's command-line form, which decoded the packets of all three radios as they arrived; when it closed, Kismet crashed as the warning above describes.
+This was checked with `tshark -i -`, Wireshark's command-line form, which decoded the packets of all three radios as they arrived; when it closed, Kismet (at `cfe427074`) crashed as the warning above describes.
 
 **Packets already in the open log.** This exports from the kismetdb that Kismet is writing, safely, through Kismet itself:
 
@@ -152,7 +152,7 @@ curl -s -u admin:choose-a-long-password -o survey-wifi.pcapng 'http://localhost:
 
 The frequency filters (`frequency`, `frequency_min`, `frequency_max`) do not find 802.15.4 or Bluetooth LE packets: Kismet logs their frequency as 0.
 
-> **Warning:** At the Kismet commit this project builds, this export labels packets wrongly when the log holds more than one radio: a packet can end up under another source's link type, and Wireshark then decodes Wi-Fi or 802.15.4 frames as Bluetooth LE. In a test with all three radios, 814 of 3681 packets were labelled wrongly. Export one radio at a time, with `dlt=` or `datasource=`: every packet is then labelled right, though with `dlt=` the packets of two Wi-Fi boards can all appear under one board's name. `kismetdb_to_pcap` (section 2) does not have this problem.
+> **Warning:** At `cfe427074`, the Kismet commit the project built before R1, this export labelled packets wrongly when the log held more than one radio, and it has not been checked again on R1: a packet can end up under another source's link type, and Wireshark then decodes Wi-Fi or 802.15.4 frames as Bluetooth LE. In a test with all three radios, 814 of 3681 packets were labelled wrongly. Export one radio at a time, with `dlt=` or `datasource=`: every packet is then labelled right, though with `dlt=` the packets of two Wi-Fi boards can all appear under one board's name. `kismetdb_to_pcap` (section 2) does not have this problem.
 
 This export ran repeatedly against a running Kismet fed by simulated boards, with and without these filters, and Kismet kept running.
 

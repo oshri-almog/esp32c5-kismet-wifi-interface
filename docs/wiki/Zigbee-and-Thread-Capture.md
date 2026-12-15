@@ -44,7 +44,9 @@ Kismet's 802.15.4 support reads the MAC header of each frame:
 
 It creates one 802.15.4 device per address and records the channel, frequency and signal it was seen on. In the `TXTEST` run described further down, Kismet logged `Detected new 802.15.4 device 00:01` and `Detected new 802.15.4 device FF:FF`. It showed device `00:01` with 200 packets sent on channel 20 at 2450 MHz, and `FF:FF`, the broadcast address, with 200 received.
 
-Kismet does **not** decode above the MAC layer: no Zigbee network or application layer, no Thread, 6LoWPAN or IPv6, and no PAN ID (its 802.15.4 device record has no PAN field). To read those, export the capture and open it in Wireshark; see [Exporting to Wireshark](Guide-Exporting-to-Wireshark).
+At `cfe427074`, the commit the project built before, Kismet does **not** decode above the MAC layer: no Zigbee network or application layer, no Thread, 6LoWPAN or IPv6, and no PAN ID (its 802.15.4 device record has no PAN field). To read those, export the capture and open it in Wireshark; see [Exporting to Wireshark](Guide-Exporting-to-Wireshark).
+
+**On `kismet-2026-10-R1`**, the release the project builds now, Kismet's 802.15.4 phy reads more. This is read from R1's source and has not been tried with a board or the fake board yet. Each device also gets a PAN ID (`802154.device.pan_id`), a network type (Zigbee, Zigbee Green Power, Thread or 6LoWPAN), a role, and its short and IEEE addresses; a Zigbee or Thread beacon gives its extended PAN ID, a Thread beacon its network name, and a Zigbee beacon its stack profile. R1 also checks secured Zigbee NWK and APS frames against publicly known keys and against keys of your own ([Keys and encryption](#keys-and-encryption)). For the content of the network and application layers, use Wireshark as above.
 
 ## Why the helper rewraps the TAP header
 
@@ -172,7 +174,7 @@ Step 2 runs the project's own Python code, which needs `pyserial`, on Linux as o
 
 3. In Kismet, the source's packet count goes up by 200, and devices `00:01` and `FF:FF` appear on channel 20.
 
-Send `TXTEST 200` again in the same Kismet session and the source's count goes up by another 200, but the devices' counts do not: the frames are the same as the first time, so Kismet takes them for duplicates.
+Send `TXTEST 200` again in the same Kismet session and the source's count goes up by another 200, but the devices' counts do not: the frames are the same as the first time, so Kismet takes them for duplicates. That was seen at `cfe427074`, the commit the project built before; R1 counts a packet as a duplicate only when the same frame came within 1 s of the earlier copy (upstream commit `d764e9379`), so there a second run should count again (read from R1's source, not tried).
 
 In the test runs, board A locked with `channel=20,channel_hop=false` received **200 of 200** frames with each helper: the C helper started by Kismet, the C helper over `--connect`, and the Python remote helper. In the Python run the script above drove board B. Outside Kismet, all 12 pairings of the four test boards received 50 of 50.
 
@@ -182,7 +184,7 @@ If `open_serial` fails with `already in use`, board B is still a source in Kisme
 
 ## Keys and encryption
 
-Kismet records 802.15.4 frames as they are and decrypts nothing. When a frame's header says MAC-layer security is on, Kismet marks the devices involved as encrypted. It has no setting for Zigbee or Thread keys.
+Kismet records 802.15.4 frames as they are. When a frame's header says MAC-layer security is on, Kismet marks the devices involved as encrypted. At `cfe427074` it decrypts nothing and has no setting for Zigbee or Thread keys. On R1 (read from its source, not yet tried) it checks secured Zigbee NWK and APS frames against publicly known keys, and against keys of your own given as `zigbee_key=name,key` (16 octets in hex) in `kismet_site.conf`, and shows on the device whether a known key or one of yours is in use; R1's `kismet_zigbee.conf` describes the option. It has no setting for Thread keys.
 
 To read encrypted traffic, export the capture ([Exporting to Wireshark](Guide-Exporting-to-Wireshark)) and open it in Wireshark with the network's key:
 
@@ -197,8 +199,8 @@ Decrypt only networks you are allowed to. Treat network keys, and captures that 
 
 - **One channel at a time per board.** A network on another channel is invisible until the hop reaches it.
 - **2.4 GHz only.** Channels 11–26, page 0. The sub-GHz 802.15.4 channels are not supported.
-- **No FCS, no LQI and no PAN ID** in Kismet. The FCS is checked in hardware and never passed on.
-- **Kismet decodes the MAC layer only.** Use Wireshark for Zigbee and Thread.
+- **No FCS and no LQI** in Kismet. The FCS is checked in hardware and never passed on. At `cfe427074` there is no PAN ID either; R1 gives one (read from its source, not yet tried).
+- **Kismet at `cfe427074` decodes the MAC layer only**; R1 also tells Zigbee, Thread and 6LoWPAN apart and checks Zigbee keys ([What Kismet decodes](#what-kismet-decodes)). Use Wireshark for the network and application layers.
 - **`TXTEST` is the only transmitter**, and it runs only when you send it.
 - **Before you flash a board you used for Zigbee or Thread, put it back on Wi-Fi** (run a Wi-Fi source on it until it says `capturing`, or send `MODE WIFI`): a board flashed while in 802.15.4 mode can come up deaf to Wi-Fi, a known firmware issue. `MODE BLE` then `MODE WIFI` cures it ([Troubleshooting](Troubleshooting#a-board-that-ran-zigbee-captures-no-wi-fi)).
 

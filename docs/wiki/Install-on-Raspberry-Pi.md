@@ -63,9 +63,9 @@ dpkg --print-architecture
 | | Native build | Docker |
 |---|---|---|
 | Tested with real boards | Yes, all three radios | Yes, all three radios, on this Pi, with the image as of `v0.1.0` |
-| First setup | About 78 minutes of compiling at `-j4`, plus package installs | A pull of about 48 MB (not yet tried on the Pi), or about 80 minutes to build the image yourself |
+| First setup | About 78 minutes of compiling at `-j4`, plus package installs | A pull of about 64 MB for the `0.3.0` image (not yet tried on the Pi), or about 80 minutes to build the image yourself |
 | Needs sudo | Only for `apt-get` (and `usermod` if you are not in `dialout`) | For every `docker` command, unless your user is in the `docker` group |
-| A new version of the C helper | A partial rebuild, not all of Kismet: the helper is compiled again, and one Kismet file plus a relink of `kismet` only when the server-side header changed ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)) | Pull the new image; for your own build, rebuild it: about a minute when only the helper changed, because Kismet stays cached |
+| A new version of the C helper | A partial rebuild, not all of Kismet: the helper is compiled again, and some Kismet files plus a relink of `kismet` only when the server-side header or a phy changed ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)). A move to another Kismet commit, such as the `v0.3.0` move to `kismet-2026-10-R1`, compiles all of Kismet again | Pull the new image; for your own build, rebuild it: about a minute when only the helper changed, because Kismet stays cached |
 | Starting at boot | A systemd service you set up | Docker's restart policy |
 
 The rest of this page follows the native build first. The Docker route comes after it.
@@ -98,7 +98,7 @@ sudo apt-get install -y build-essential git pkg-config autoconf automake python3
 git clone https://github.com/oshri-almog/esp32c5-kismet-wifi-interface.git ~/esp32c5-kismet-wifi-interface
 ```
 
-### 3. Get Kismet at the tested commit
+### 3. Get Kismet at the release the project builds
 
 No Kismet release contains the ESP32-C5 source yet, so Kismet is built from source, at the release the project builds, `kismet-2026-10-R1` (the source was developed and tested at `cfe427074`; see [How It Works](How-It-Works)):
 
@@ -116,34 +116,9 @@ Git says the tree is in "detached HEAD" state. That is expected: you are on a fi
 sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
 ```
 
-It copies the source into the tree, wires it into Kismet's build, fixes seven upstream bugs in Kismet's capture framework, and regenerates `configure`. A first run on a fresh tree prints one line per change:
+It copies the source into the tree, wires it into Kismet's build, adds the ITSG5, RADIOSONDE and IRIDIUM phys and the ADSB phy's extension (for V2X and for the [Android app](Android-App)'s radiosonde and aircraft records), fixes seven upstream bugs in Kismet's capture framework, and regenerates `configure`. A first run on a fresh tree prints one `copied <file>` or `edited <file>` line per change, 55 of them on a clean `kismet-2026-10-R1` tree with `kismet/patches/` applied ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support#what-add-to-kismetsh-changes) shows them all), and ends with:
 
 ```text
-  copied datasource_esp32c5.h
-  copied capture_esp32c5/capture_esp32c5.c
-  copied capture_esp32c5/Makefile.in
-  edited kismet_server.cc
-  edited kismet_server.cc
-  edited Makefile.in
-  edited Makefile.in
-  edited Makefile.in
-  edited Makefile.in
-  edited configure.ac
-  edited configure.ac
-  edited configure.ac
-  edited configure.ac
-  edited configure.ac
-  edited .gitignore
-  edited capture_framework.c
-  edited capture_framework.c
-  edited capture_framework.c
-  edited capture_framework.c
-  edited capture_framework.h
-  edited capture_framework.c
-  edited capture_framework.c
-  edited capture_framework.c
-  edited capture_framework.c
-  edited capture_framework.h
   regenerating configure (needs autoconf and automake)
 Done. Now: cd /home/pi/src/kismet && ./configure && make
 ```
@@ -240,7 +215,7 @@ The first prints the version and exits with status 1, which is normal for Kismet
 Kismet 2026.09.0-cfe427074
 ```
 
-The numbers before the dash are the year and month you built it in, so yours may differ; the part after the dash is Kismet's commit.
+In a build of `cfe427074` the numbers before the dash were the year and month it was built in, and the part after the dash Kismet's commit; an R1 build prints the same line whenever it is built.
 
 The second lists the boards the C helper can see, each four times, once per radio. It writes to stderr (hence `2>&1`) and exits with status 2; both are normal. With one idle board on `ttyACM0`:
 
@@ -320,7 +295,7 @@ To keep sources without typing them, put them in `~/kismet-install/etc/kismet_si
 
 ## Route 2: Docker
 
-The image holds the C helper and a Kismet built from the same Kismet commit with `add-to-kismet.sh` applied. Its `configure` options differ slightly, its programs are stripped of debug information, and it runs Kismet as root inside the container; [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support) lists both `configure` lines. Everything about running it (environment variables, volumes, the web login, Compose) is on [Install with Docker](Install-with-Docker) and [Docker Reference](Docker-Reference). This section covers what is different on a Pi.
+The image holds the C helper and a Kismet built from the same Kismet release, with `kismet/patches/` and `add-to-kismet.sh` applied. Its `configure` options differ slightly, its programs are stripped of debug information, and it runs Kismet as root inside the container; [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support) lists both `configure` lines. Everything about running it (environment variables, volumes, the web login, Compose) is on [Install with Docker](Install-with-Docker) and [Docker Reference](Docker-Reference). This section covers what is different on a Pi.
 
 > **Note:** The image as of `v0.1.0` was built and tested on this Pi with its four real boards on 2026-10-02 (Wi-Fi, 802.15.4 and BLE sources, boards named by their `/dev/serial/by-id` links, and the helper role feeding a Kismet on the Pi). Those runs went through Compose; the `docker run` command below has the same settings.
 
@@ -337,7 +312,7 @@ These packages do not include Docker Compose, so the commands below use plain `d
 
 ### Get the image
 
-Pull the published image. On a 64-bit Pi, Docker picks the arm64 image, about 48 MB to download, and no login is needed. This has not been tried on the Pi with Docker yet: there, the arm64 image was only read from the registry.
+Pull the published image. On a 64-bit Pi, Docker picks the arm64 image, about 64 MB to download for `0.3.0`, and no login is needed. This has not been tried on the Pi with Docker yet: there, the arm64 image was only read from the registry.
 
 ```bash
 sudo docker pull ghcr.io/oshri-almog/esp32c5-kismet:latest
@@ -361,7 +336,7 @@ sudo docker build -f docker/Dockerfile --target kismet -t esp32c5-kismet:latest 
 
 - **Time:** about 80 minutes on the test Pi 4 (8 GB), almost all of it compiling Kismet. Later builds reuse the compiled Kismet: when only the C helper has changed, a rebuild takes about a minute. The build needs internet access (Debian packages, GitHub for Kismet, Docker Hub).
 - **Memory:** the build picks its parallel jobs from free memory, about 1.5 GB per compiler, at most 4 and at least 1, and prints `building with -j<N>`. The 8 GB Pi got `-j4`. To choose, add `--build-arg JOBS=2`; use the same value on later builds, or Docker compiles Kismet again from the start.
-- **Size:** the finished image is 140 MB on the Pi (arm64), and 177 MB on amd64, after stripping debug information.
+- **Size:** the finished image was 140 MB on the Pi (arm64), and 177 MB on amd64, after stripping debug information. Those are sizes from before the ITSG5 phy; with it, the amd64 image was 210 MB ([Docker Reference](Docker-Reference#build-times-and-sizes)).
 - **A long build over SSH:** the test Pi ran the build as a transient systemd unit, so that it survived the SSH session ending:
 
   ```bash
@@ -421,7 +396,7 @@ For Docker, the `--restart unless-stopped` option above (or `restart: unless-sto
 | `... is already in use by another capture ...` | Another source or program holds that board. A board captures with one radio at a time |
 | `ERROR: c5-wifi: no capture from the board on /dev/ttyACM0 for 15 seconds; is it flashed with the esp32c5 sniffer firmware, and is nothing else holding the port?` | The board sent nothing the helper could use: flash it with this project's firmware, and close any serial monitor on the port. Right after a radio switch, the board may instead have dropped off USB, come back and stopped answering, a known issue whose cause is not established ([Troubleshooting](Troubleshooting#a-board-stops-answering-after-a-radio-switch)). Stop Kismet, then reset the board with esptool, set up as on [Flashing the Firmware](Flashing-the-Firmware#get-esptool): `python -m esptool --chip esp32c5 -p /dev/ttyACM0 read_mac` resets it when it finishes. Or replug it. Kismet opens the source again every 5 seconds, which does not cure it; its error then reads only `IPC connection closed`, so the reason is in Kismet's log |
 | A `wifi` source says `capturing (wifi)`, but its packet count stays at 0 | A board that was last used for 802.15.4 (still in 802.15.4 mode) when it was flashed can come up with its Wi-Fi radio deaf, and nothing reports it (a known firmware issue). Switch the board to BLE and back: run a `btle` source on it until it captures, then the `wifi` source again |
-| Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashes this Kismet version as it starts. Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
+| Kismet ends with a segmentation fault a moment after it starts, just after `Found type 'esp32c5' for ...` | Kismet's probe for the source's type, which now and then crashed Kismet at `cfe427074` as it started, and still does on plain `kismet-2026-10-R1` without `kismet/patches/` (R1 with the patches has the upstream fix). Start it again; in `kismet_site.conf` add `type=esp32c5` to each source ([Troubleshooting](Troubleshooting#kismet-crashes-as-it-starts-just-after-found-type-esp32c5)) |
 | `Unable to open KismetDB log at ...` and Kismet exits | Start Kismet in a directory you can write to, as in step 11 |
 | `ERROR: Tried to re-register duplicate alert FLIPPERZERO` | Harmless; it appeared at every start of Kismet at `cfe427074`, not R1 |
 

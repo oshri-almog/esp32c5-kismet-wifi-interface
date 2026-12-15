@@ -468,6 +468,7 @@ The board stores its radio in NVS (namespace `sniffer`, key `mode`, one byte: 0 
 | Flashing the merged image at 0x0 | erased: Wi-Fi |
 | `erase_flash` | erased: Wi-Fi |
 | This project's web flasher | erased: Wi-Fi |
+| The Android app's flasher | kept with the build bundled with the app; erased (Wi-Fi) with a merged image at 0x0 |
 | The sibling project's browser flasher | erased: Wi-Fi |
 
 A board left on 802.15.4 or Bluetooth LE boots into it, sends `<<START>>` and a header with that link type, and then says nothing on the Wi-Fi channels you expected. It reads as a hang. **Always send `MODE` before the first `START`**, even when you think the board is on the right radio; it costs nothing when it is. The Kismet helpers always do, in the first handshake after they open the port.
@@ -562,7 +563,7 @@ Boards flashed from the sibling project's browser flasher, or with its older bui
 
 | Build | Radios | Differences that matter to a host |
 |---|---|---|
-| This project | Wi-Fi, 802.15.4, BLE, ITS-G5 | none |
+| This project, as in the releases `v0.2.0` and `v0.3.0` (the same firmware) | Wi-Fi, 802.15.4, BLE, ITS-G5 | none |
 | This project, ITS-G5 builds from before the NGV detector | Wi-Fi, 802.15.4, BLE, ITS-G5 | no NGV detector: `START`'s `NGV=` is ignored and the answer is a plain marker; `START`'s time is taken when the writer task picks the request up, up to about 0.1 s late |
 | This project's `v0.1.0` | Wi-Fi, 802.15.4, BLE | no ITS-G5: `MODE ITS` is refused as `unknown mode 'ITS'`, and the stream keeps its link type; `CHANNELS` that repeats the lock logs a line every time |
 | Sibling 1.2.0 (the sibling's browser flasher) | Wi-Fi, 802.15.4, BLE | BLE flags `0x0013` and a zeroed CRC; command lines at most 63 characters; channel lists cut at 39 entries, so `CHANNELS 1-177` loses 169, 173 and 177; two of four boards on it did not answer `START` in one test (below) |

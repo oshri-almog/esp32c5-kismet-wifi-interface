@@ -2,7 +2,7 @@ This page covers receiving ITS-G5, the V2X radio that vehicles and roadside unit
 
 > **Warning:** ITS-G5 is receive only. The board never transmits in this mode, and nothing in this project sends at 5.9 GHz: the band is reserved for ITS equipment, and the board is approved for none of it. V2X messages say where a vehicle is, how fast it goes and where it is heading, so recording them can be against the law where you are. Only capture where you are authorised to.
 
-> **Note:** Not yet shown on hardware. 802.11p reception on the ESP32-C5 rests on two undocumented functions of Espressif's PHY library, and no board has received an ITS-G5 frame with this firmware yet: there is no ITS-G5 traffic where it has been tested. What this page says about Kismet was checked with the fake board and with recorded captures. See [Limits](#limits).
+> **Note:** Shown on hardware only over a cable. 802.11p reception on the ESP32-C5 rests on two undocumented functions of Espressif's PHY library. On a cabled bench on 2026-11-24 a board with this project's firmware received 802.11p frames on channel 180 from a signal generator, 996 of 1200 byte for byte ([Guide: Cabled RF Test](Guide-Cabled-RF-Test#3-level-budget)), but no board has received an ITS-G5 frame over the air yet: there is no ITS-G5 traffic where it has been tested. What this page says about Kismet was checked with the fake board and with recorded captures. See [Limits](#limits).
 
 ## At a glance
 
@@ -18,7 +18,7 @@ This page covers receiving ITS-G5, the V2X radio that vehicles and roadside unit
 | Boards | ESP32-C5 with current firmware; the ESP32-S3 has no 5 GHz radio and refuses the mode |
 | Release 2 (802.11bd) | its 802.11p-format frames decoded as any others, and their stations marked as Release 2 ones; NGV-format packets never decoded, only counted, by an experimental detector that is off by default ([Release 2](#release-2-ieee-80211bd-ngv)) |
 | Transmits | never |
-| Received on air so far | nothing: untested on hardware |
+| Received so far | over a cable, 802.11p frames from a signal generator (2026-11-24); on the air, nothing |
 
 ## What it receives, and what it cannot
 
@@ -48,7 +48,7 @@ The phy decodes a CAM's station type, position, altitude, heading, speed, length
 
 - **An ESP32-C5 board.** ITS-G5 mode is the C5's Wi-Fi radio retuned to 5.9 GHz. The same firmware also builds for the ESP32-S3, which has no 5 GHz radio: an S3 refuses the mode, logs `ITS-G5 (802.11p) is not supported on this chip; it has no 5 GHz radio` on its UART0, and stays on the radio it was on.
 - **Firmware with the ITS-G5 mode**, built from the current `firmware/`. Older firmware, the `v0.1.0` release's included, ignores `MODE ITS` and goes on sending in the link type of the radio it is on, Wi-Fi's as a rule. Either way the helpers never say `capturing` and tell you why ([Troubleshooting](Troubleshooting#an-its-g5-source-never-captures-its-firmware-has-no-v2x-its-g5-mode)). [Flashing the Firmware](Flashing-the-Firmware) has the ways to flash it; the [Android app](Android-App) bundles the firmware it was built with.
-- **A Kismet with the ITSG5 phy**: built with this project's current `add-to-kismet.sh` ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)), or the Docker image built from the current files. The published `v0.1.0` images, and a Kismet built with an earlier script, have neither the phy nor a helper that knows the mode.
+- **A Kismet with the ITSG5 phy**: built with this project's current `add-to-kismet.sh` ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)), or the Docker image built from the current files. The published `0.2.0` and later images (`0.3.0`, `latest`) have both; the `v0.1.0` images, and a Kismet built with an earlier script, have neither the phy nor a helper that knows the mode.
 - **A GPS for Kismet**, if you want to know where stations were heard. Every V2X device is placed where the receiver was, as any device is ([What Kismet shows](#what-kismet-shows)). The Android app sends the phone's position with every packet.
 - **An antenna.** How well a board's Wi-Fi antenna does at 5.9 GHz, just above the 5 GHz Wi-Fi band, has not been measured.
 
@@ -75,7 +75,7 @@ To keep it across restarts, put it in `kismet_site.conf` ([Kismet Configuration]
 source=esp32c5its-ttyACM0:name=v2x,type=esp32c5
 ```
 
-`type=esp32c5` skips Kismet's probe for the source's type, which now and then crashes this Kismet version at start ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)).
+`type=esp32c5` skips Kismet's probe for the source's type, which now and then crashed Kismet at start at `cfe427074`, and does on plain R1 without `kismet/patches/` ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)).
 
 From a Windows PC to Kismet elsewhere, with the API key in `KISMET_CAP_APIKEY` ([Remote Capture](Remote-Capture)):
 
@@ -84,7 +84,7 @@ python -m esp32c5_kismet.remote --connect 192.168.1.50:2501 --source esp32c5its-
 ```
 
 - **Docker:** `ESP32C5_MODE=its` puts every board the container finds on ITS-G5, or name each source in `KISMET_SOURCES`, such as `esp32c5-ttyACM0:mode=its,type=esp32c5` ([Docker Reference](Docker-Reference)). The image gives the boards it finds `type=esp32c5` by itself.
-- **The Android app:** the **V2X** chip on the board's card ([Android App](Android-App#v2x)).
+- **The Android app:** the **V2X** chip on the board's card ([Android App](Android-App#v2x)), and under it the chips *Off*, *Candidates* and *All* of the NGV detector below.
 - **The 802.11bd (NGV) detector**, experimental and off by default: `ngv=on` in the definition, such as `esp32c5its-ttyACM0:ngv=on,type=esp32c5` ([The NGV detector](#the-ngv-detector-experimental)).
 
 The first time, the helper sends the board `MODE ITS`, and the board stores the mode and reboots into it. Kismet's messages then say `v2x capturing (its)` for a source named `v2x`. On UART0 ([Firmware Protocol](Firmware-Protocol#uart0-log)) the board logs `802.11p on, channel 180 (5900 MHz), receive only`, and then a status line every 10 s that starts `ITS-G5 ch 180 of 1`. The source's UUID is `E5C50004-0000-0000-0000-<MAC>`: digit 4 is ITS-G5 ([Source Definitions](Source-Definitions#what-kismet-shows-for-a-source)).
@@ -114,7 +114,7 @@ Each is 10 MHz wide, at 5000 + 5 × channel MHz. Wi-Fi's channels 173 and 177 li
 
 ## What Kismet shows
 
-At start, Kismet logs `Registered PHY handler 'ITSG5'` among its phys (as ID 11 at the Kismet commit this project builds).
+At start, Kismet logs `Registered PHY handler 'ITSG5'` among its phys (as ID 11 at `cfe427074`, the commit the project built before; R1 registers five more phys of its own ahead of it, so by the order in its source the ID there is 16).
 
 ### Devices
 
@@ -261,7 +261,7 @@ It boots in Wi-Fi, and the helper switches it to ITS-G5 as it would a board. `--
 
 ### The demo image
 
-The Docker demo runs the fake board in ITS-G5 with `ESP32C5_DEMO=its` ([Try It Without Hardware](Try-It-Without-Hardware#switch-the-demo-radio)). It needs an image built from the current files; the published `v0.1.0` demo has no ITS-G5:
+The Docker demo runs the fake board in ITS-G5 with `ESP32C5_DEMO=its` ([Try It Without Hardware](Try-It-Without-Hardware#switch-the-demo-radio)). The published demo images from `0.2.0` on (`demo`, `0.3.0-demo`) have it, and so does one built from the current files; the `v0.1.0` demo has no ITS-G5. To build it:
 
 ```bash
 docker build -f docker/Dockerfile --target demo -t esp32c5-kismet:demo .
@@ -278,7 +278,7 @@ Kismet replays a pcap file as a source of its own, so a capture of real ITS-G5 t
 kismet -c /path/to/its-capture.pcap:name=replay,realtime=false,type=pcapfile
 ```
 
-`type=pcapfile` opens the file with Kismet's pcap driver at once, without the probe that now and then crashes this Kismet version at start; without it, Kismet's probe finds the same driver. To see where Kismet places the devices, give it a GPS that stays put, in `kismet_site.conf`:
+`type=pcapfile` opens the file with Kismet's pcap driver at once, without the probe that now and then crashed Kismet at start at `cfe427074` (and on R1 without `kismet/patches/`); without it, Kismet's probe finds the same driver. To see where Kismet places the devices, give it a GPS that stays put, in `kismet_site.conf`:
 
 ```ini
 gps=virtual:name=receiver,lat=48.137,lon=11.575,alt=520
@@ -393,7 +393,7 @@ The detector is off unless a source asks for it, and only an ITS-G5 source can.
 | A source definition, either helper | `ngv=on` or `ngv=all`, such as `esp32c5its-ttyACM0:ngv=on,type=esp32c5`. `ngv=off` is the default ([Source Definitions](Source-Definitions#options-the-esp32c5-helpers-read)) |
 | The Python remote helper | `--ngv on` (or `all`) for each ITS-G5 `--source` that has no `ngv=` of its own; other radios ignore it ([Command-Line Reference](Command-Line-Reference#usage)) |
 | Docker | `ESP32C5_NGV=on` (or `all`) for the boards the `kismet` and `helper` roles find in `ESP32C5_MODE=its`, and for an ITS-G5 demo. The definitions in `KISMET_SOURCES` take `ngv=` themselves ([Docker Reference](Docker-Reference#environment-variables)) |
-| The Android app | Not yet: the app never asks for the detector, so its boards send what they always sent. This is future work |
+| The Android app | The chips *Off*, *Candidates* and *All* under *802.11bd (NGV) detector* on a V2X board's card: `ngv=off`, `on` and `all` ([Android App](Android-App#v2x)). The source restarts at once with the detector asked for. Checked by the app's unit tests against the Python helper's `START`, not yet tried on a phone with a board |
 
 | `ngv=` | The helper's `START` | What the board passes on, besides the frames it always does |
 |---|---|---|
@@ -498,7 +498,7 @@ Not checked:
 - **Real NGV traffic.** There is none to record anywhere yet. The generator and the check were both written from the IEEE text by this project, so they could share a misreading of it; only a real NGV transmitter can rule that out.
 - **What the ESP32-C5 does with an NGV packet.** All of it rests on a reading of Espressif's closed Wi-Fi driver: whether frames with a bad FCS reach the firmware at all, with their octets or as metadata only; whether the filter change takes effect while the radio receives; whether reading those octets is safe; which rate code the radio reports for an NGV packet's L-SIG; whether its frame length counts the FCS; and whether it gives up on the packet at the NGV training field, as gr-ieee802-11 did with some of its settings. [A test with a real NGV signal](#a-test-with-a-real-ngv-signal) is how to find out.
 - **The frequency.** The ESP32-C5 datasheet's 5 GHz range ends at 5885 MHz (datasheet v1.5, Table 6-7), so 5900 MHz, channel 180, is outside what Espressif specifies, and so are 178, 182 and 184.
-- **The Android app**, which has no NGV option yet.
+- **The Android app's NGV chips** on a phone with a board: only the app's unit tests have checked them.
 
 ### A test with a real NGV signal
 
@@ -517,17 +517,17 @@ Short of NGV traffic, only a conducted test can show what a board does with an N
 
 ## Limits
 
-- **Not shown on hardware.** No ESP32-C5 has received an ITS-G5 frame with this firmware yet. The mode turns the Wi-Fi radio to 802.11p through two functions of Espressif's PHY library (`libphy.a`) that no header declares and no document describes, `phy_11p_set` and `phy_change_channel`, called the way other ESP32-C5 ITS-G5 receivers call them. What they do was read from a disassembly of ESP-IDF v5.5.5's library, the version the CI builds with; another ESP-IDF version may differ.
+- **Shown on hardware only over a cable.** An ESP32-C5 with this project's firmware has received 802.11p frames only from a signal generator over a cable ([Guide: Cabled RF Test](Guide-Cabled-RF-Test#3-level-budget)), never an ITS-G5 station on the air. The mode turns the Wi-Fi radio to 802.11p through two functions of Espressif's PHY library (`libphy.a`) that no header declares and no document describes, `phy_11p_set` and `phy_change_channel`, called the way other ESP32-C5 ITS-G5 receivers call them. What they do was read from a disassembly of ESP-IDF v5.5.5's library, the version the CI builds with; another ESP-IDF version may differ.
 - **Outside the chip's specified range.** The ESP32-C5 datasheet's 5 GHz range ends at 5885 MHz (datasheet v1.5, Table 6-7); channels 178 to 184, 180 among them, lie above it.
 - **Signal and noise at 10 MHz** come from the Wi-Fi driver, which does not know the radio was retuned. Whether they are right has not been checked.
 - **The channel in each record** is the channel the firmware tuned the PHY to, not one the driver measured: the driver goes on believing it is on Wi-Fi channel 140.
 - **Hopping is untested on hardware.** Every receiver this mode comes from tunes once, at boot. How long a retune between ITS channels takes, and whether it is safe without the driver's own shutdown of the radio, are not known. Hence the default of 180 alone.
 - **Wi-Fi after ITS-G5.** Leaving the mode hands the PHY back to Wi-Fi before the reboot. Whether Wi-Fi then comes up healthy has not been tried; if it does not, see [Troubleshooting](Troubleshooting#a-board-that-ran-zigbee-captures-no-wi-fi), whose cure is the same kind of radio switch.
 - **The ESP32-S3's refusal** has been checked only in the firmware's build and in the fake board, not on a real S3.
-- **The web UI module** has been looked at only in headless Edge, without the map's tiles ([The web UI](#the-web-ui)), and the Docker image with the phy has been built for amd64 only.
+- **The web UI module** has been looked at only in headless Edge, without the map's tiles ([The web UI](#the-web-ui)). The Docker image with the phy is built and smoke-tested by CI for amd64 and arm64 (`.github/workflows/docker.yml`).
 - **Decoding goes only so far.** CAMs and DENMs are decoded in part; SPATEM, MAPEM, IVIM, CPM and VAM are only counted. Signatures are not checked. For everything in a frame, export it to Wireshark.
 - **One radio at a time.** A board on ITS-G5 hears no Wi-Fi, 802.15.4 or Bluetooth LE.
-- **Release 2 only in part.** The 802.11p-format frames of Release 2 stations are decoded, and their stations marked; NGV-format packets never are. The NGV detector that counts them rests on behaviour of the ESP32-C5 no test has shown, and the Android app has no NGV option yet ([What has been checked](#what-has-been-checked-and-what-has-not)).
+- **Release 2 only in part.** The 802.11p-format frames of Release 2 stations are decoded, and their stations marked; NGV-format packets never are. The NGV detector that counts them rests on behaviour of the ESP32-C5 no test has shown, and its chips in the Android app have not been tried on a phone ([What has been checked](#what-has-been-checked-and-what-has-not)).
 
 ## See also
 
@@ -535,5 +535,5 @@ Short of NGV traffic, only a conducted test can show what a board does with an N
 - [Source Definitions](Source-Definitions): every form of the name
 - [Kismet Configuration](Kismet-Configuration): `itsg5_hide_dot11`, `itsg5_log_data`, `itsg5_ngv_detect` and `itsg5_ngv_alert`
 - [Firmware Protocol](Firmware-Protocol): `MODE ITS`, link type 147, the record layout, and the NGV detector's `START` and records
-- [Android App](Android-App): the V2X chip
+- [Android App](Android-App): the V2X chip and the NGV detector's chips
 - [Troubleshooting](Troubleshooting)

@@ -11,6 +11,8 @@ This page gets this project's firmware onto an ESP32-C5 board: from the browser 
 
 The web flasher is the easiest: open the page, press **Install** and pick the board's port. The rest of the page covers the command line in order: download or build the image, get esptool, back up the board, then flash it with `idf.py flash` or with the merged image and esptool ([Two ways to flash your build](#two-ways-to-flash-your-build) compares those two).
 
+A fourth way, from a phone with the board on its USB hub, is the Android app's **Flash** tab: it writes the build bundled with the app, the web flasher's image or a `.bin` file on the phone, and, as this page advises, it switches the board to Wi-Fi before flashing unless you turn that off ([Android App: The flasher](Android-App#the-flasher)). With that switch off, the bundled build keeps the board's stored radio; a merged image at `0x0` always clears it.
+
 ## Before you start
 
 You need:
@@ -52,7 +54,7 @@ The steps:
 
 These steps were tried on Windows 11 with Edge, choosing to erase the device, on a board that was on Wi-Fi. Everything went as written above. Afterwards esptool's `verify_flash` matched the image the page offered at the time, built before `v0.1.0`, and the board captured Wi-Fi at once. Other browsers and systems, installing without erasing, and installing `v0.1.0` from this page have not been tried.
 
-The board then boots this project's firmware in Wi-Fi mode, because the image clears the stored radio, and starts streaming over its USB port at once. Nothing on the board needs setting up: each Kismet source definition chooses the radio (`esp32c5-…` for Wi-Fi, `esp32c5zigbee-…` for Zigbee and Thread, `esp32c5btle-…` for Bluetooth LE), and the helpers switch the board to it. Move the board to the machine it is to feed, if that is another one, and check that it captures as under [Check the result](#check-the-result). Your install page takes it from there ([Choosing a Setup](Choosing-a-Setup) says which).
+The board then boots this project's firmware in Wi-Fi mode, because the image clears the stored radio, and starts streaming over its USB port at once. Nothing on the board needs setting up: each Kismet source definition chooses the radio (`esp32c5-…` for Wi-Fi, `esp32c5zigbee-…` for Zigbee and Thread, `esp32c5btle-…` for Bluetooth LE, `esp32c5its-…` for ITS-G5), and the helpers switch the board to it. Move the board to the machine it is to feed, if that is another one, and check that it captures as under [Check the result](#check-the-result). Your install page takes it from there ([Choosing a Setup](Choosing-a-Setup) says which).
 
 - If the board never starts the new firmware, it may be latched in download mode: unplug it and plug it back in, or press its BOOT button once.
 - If a Wi-Fi source on it says `capturing (wifi)` but its packet count stays at 0, the board was probably on 802.15.4 when it was flashed. Run a BTLE source on it until it says `capturing`, then the Wi-Fi source again ([The radio is kept in flash](#the-radio-is-kept-in-flash)).
@@ -63,9 +65,9 @@ For several boards, flash them one after another. To back up many boards and fla
 
 ## Download the merged image
 
-To flash with esptool without building anything, download a ready-made image. There are two kinds. Both are the same firmware, built from the same commit by separate runs, so their SHA-256 differ: check each against its own `.sha256` file, or the hash its page shows.
+To flash with esptool without building anything, download a ready-made image. There are two kinds. Both are the same firmware source, built by separate runs, so their SHA-256 differ: check each against its own `.sha256` file, or the hash its page shows. The site's build was made from `main` before `v0.2.0` was tagged, so its version reads `v0.1.0-6-g64e739e`; its `firmware/` is the same as `v0.2.0`'s and `v0.3.0`'s, ITS-G5 and the NGV detector included.
 
-- **From a release.** Each release on the [Releases page](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/releases), from `v0.1.0` on, carries the image built from its version tag, as `esp32c5-kismet-<version>-merged.bin`, with its SHA-256 in `esp32c5-kismet-<version>-merged.bin.sha256`: for `v0.1.0`, `esp32c5-kismet-v0.1.0-merged.bin`.
+- **From a release.** Each release on the [Releases page](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/releases), from `v0.1.0` on, carries the image built from its version tag, as `esp32c5-kismet-<version>-merged.bin`, with its SHA-256 in `esp32c5-kismet-<version>-merged.bin.sha256`: for `v0.3.0`, `esp32c5-kismet-v0.3.0-merged.bin`. The firmware of `v0.3.0` is that of `v0.2.0`, built again; `v0.1.0`'s has no ITS-G5 mode. From `v0.2.0` on, a release also carries the Android app (for `v0.3.0`: `kismet-remote-0.3.0.apk`, its source as `kismet-remote-v0.3.0-source-*.tar.gz` and their hashes in `kismet-remote-v0.3.0.sha256`), which is not firmware: leave those files out here.
 - **From the flasher's site**, the latest build from `main`: https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/firmware/esp32c5-kismet-merged.bin, with its SHA-256 in `esp32c5-kismet-merged.bin.sha256` beside it and on the flasher page, which also shows its version. On a Pi with no screen, download it there:
 
   ```bash
@@ -73,7 +75,7 @@ To flash with esptool without building anything, download a ready-made image. Th
   curl -fLO https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/firmware/esp32c5-kismet-merged.bin.sha256
   ```
 
-Before you flash it, compare the file's SHA-256 with the published one. On Linux, `sha256sum -c esp32c5-kismet-merged.bin.sha256`, with both files in one folder, does it for you and ends its line with `OK` (for a release, use its own files: `sha256sum -c esp32c5-kismet-v0.1.0-merged.bin.sha256` for `v0.1.0`). Or print the hash and compare it yourself:
+Before you flash it, compare the file's SHA-256 with the published one. On Linux, `sha256sum -c esp32c5-kismet-merged.bin.sha256`, with both files in one folder, does it for you and ends its line with `OK` (for a release, use its own files: `sha256sum -c esp32c5-kismet-v0.3.0-merged.bin.sha256` for `v0.3.0`). Or print the hash and compare it yourself:
 
 ```bash
 sha256sum esp32c5-kismet-merged.bin        # Linux
@@ -433,6 +435,7 @@ A board remembers its radio in flash (NVS namespace `sniffer`, key `mode`) and b
 |---|---|
 | Resets and power cycles | Flashing the merged image at `0x0` |
 | `idf.py flash` | esptool's `erase_flash`, or `idf.py erase-flash` |
+| The Android app's flasher with the build bundled with the app | The Android app's flasher with a merged image at `0x0`, the web flasher's included |
 | | This project's web flasher, which writes the merged image, whether or not you let it erase the flash |
 | | The sibling's browser flasher (its merged image covers the stored radio, whether or not you let it erase the flash) |
 

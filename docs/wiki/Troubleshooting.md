@@ -29,6 +29,7 @@ The Linux commands on this page are written for the home-directory install used 
 | The source opens but never logs "capturing" | [The source opens but never captures](#the-source-opens-but-never-captures) |
 | "capturing", but few or no packets or devices | [Few or no packets](#few-or-no-packets) |
 | A remote helper cannot connect, or keeps reconnecting | [Remote capture](#remote-capture) |
+| The Android app's aircraft, satellite or radiosonde records: a dongle that hears nothing, a source that stops, or records Kismet makes nothing of | [The Android app's RTL-SDR decoders](#the-android-apps-rtl-sdr-decoders) |
 | Something only Windows does | [Windows](#windows) |
 | Kismet's login, logs or build | [Kismet itself](#kismet-itself) |
 
@@ -352,7 +353,7 @@ or the same with `NGV=OFF`.
 **Causes and fixes.**
 
 - **There is no NGV traffic.** None has been found on any public road yet, so a detector that finds nothing is what to expect almost everywhere ([Release 2](ITS-G5-Capture#release-2-ieee-80211bd-ngv)).
-- **The detector is off.** The V2X tab's panel says `No FCS-failed frames from an ITS-G5 source. The NGV detector is off unless a source has ngv=on (or ngv=all) in its definition, and Kismet's itsg5_ngv_detect is true (the default).`: no source passed on a frame with a bad FCS, or Kismet does not look at them (below). Give the ITS-G5 source `ngv=on` ([Source Definitions](Source-Definitions#options-the-esp32c5-helpers-read)), `--ngv on` to the Python remote helper, or `ESP32C5_NGV=on` to the Docker image. Kismet's messages then say `<name> capturing (its, NGV detector on)`. The Android app has no NGV option yet.
+- **The detector is off.** The V2X tab's panel says `No FCS-failed frames from an ITS-G5 source. The NGV detector is off unless a source has ngv=on (or ngv=all) in its definition, and Kismet's itsg5_ngv_detect is true (the default).`: no source passed on a frame with a bad FCS, or Kismet does not look at them (below). Give the ITS-G5 source `ngv=on` ([Source Definitions](Source-Definitions#options-the-esp32c5-helpers-read)), `--ngv on` to the Python remote helper, or `ESP32C5_NGV=on` to the Docker image. Kismet's messages then say `<name> capturing (its, NGV detector on)`. In the Android app, choose *Candidates* or *All* on the V2X board's card, which work as `ngv=on` and `ngv=all` ([Android App](Android-App#v2x)); that option has not been tried on a phone yet.
 - **The board hears nothing with errors.** The stats message, `<name>: NGV detector on: the board heard 0 frames with errors ...`, comes at the start of each stream and counts only from it, so it usually says 0 then; a changed one follows at most once a minute. Wait a minute, or read the board's UART0, whose `NGV CAND since START: seen ...` line comes every 10 s ([Firmware Protocol](Firmware-Protocol#the-ngv-detector-start--ngv)). Whether an ESP32-C5 passes NGV packets on at all has not been shown ([what is not known](ITS-G5-Capture#what-has-been-checked-and-what-has-not)).
 - **Frames arrive, but none is an NGV PPDU**, as the panel says under its rows: its tooltips show how many were too short, at another rate or of a length no NGV packet has. With `ngv=all` these are mostly frames of other stations received with errors; [A test with a real NGV signal](ITS-G5-Capture#a-test-with-a-real-ngv-signal) says what each count means.
 - **The panel says `NGV activity is not available from this Kismet server.`** The Kismet was built with an earlier `add-to-kismet.sh`, or is an older image: rebuild it ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)).
@@ -605,6 +606,50 @@ On Linux, install into a virtual environment and run the helper with its Python,
 | `Removed 2 channels from the channel list because the source could not tune to them: 15, 38` | In Kismet's log, not the helper's: a hop list held channels the radio does not have, here in Wi-Fi mode. The rest are hopped. |
 
 `<definition>` is the source's definition as given with `--source`; `<name>` is the source's name, its `name=` or else the part of the definition before the first `:`.
+
+## The Android app's RTL-SDR decoders
+
+The app's own table, [Android App: Troubleshooting](Android-App#troubleshooting), has more of its cards' messages. The aircraft presets have so far received test recordings only, over a cable ([Aircraft and Radiosondes](Aircraft-and-Radiosondes#the-app-on-a-cabled-bench-2026-12-14)), so these entries come from the code and from that bench, not from real traffic.
+
+### Kismet makes nothing of the app's VDL2, ACARS, HFDL, FLARM-band, Aero or Iridium records
+
+**Symptom.** The dongle's source runs in Kismet and the card shows records sent, but Kismet makes no aircraft, ground station or Iridium satellite of them.
+
+**Cause.** The Kismet is from before v0.3.0. These links need v0.3.0's ADSB phy extension, and the Iridium satellites and activity its `IRIDIUM` phy; the v0.2.0 images and source builds have only the UAT and radiosonde parts. A Kismet without them ignores those record types, which then reach only the kismetdb's `data` table. Kismet's start-up log lists each phy it has as `Registered PHY handler '<name>'`: one built with v0.3.0 lists `IRIDIUM`.
+
+**Fix.** Use the `0.3.0` or `latest` image; or move the Kismet tree to `kismet-2026-10-R1` with `kismet/patches/`, run v0.3.0's `add-to-kismet.sh`, then `configure`, `make` and `make install` ([Guide: Updating](Guide-Updating#from-v020-to-v030)).
+
+### A dongle on HFDL hears nothing
+
+**Cause.** Most often the dongle. Below 24 MHz the app samples HF directly on an R820T's Q branch, from the same SMA input; a generic R820T dongle without the Q-branch input that an RTL-SDR Blog V3 adds hears nothing there, and the card gives no error. A Blog V3 hears HF that way, with less sensitivity and no tuner gain, and Android's log says `HF by direct sampling (Q branch)`. A Blog V4 or V4 Lite receives HF through its own upconverter, with direct sampling off; HF on a V4 has not been tried yet. The rest is the antenna and the band: HF needs a long wire or an HF antenna, not a whip for 433 MHz, and which HFDL band carries traffic changes with the time of day and the distance.
+
+**Fix.** A Blog V3, V4 or V4 Lite and an HF antenna; then other bands, with *Window's centre* under *More options* ([Android App: HFDL](Android-App#hfdl) lists the centres). On a V4 start at 30 dB, and lower the gain if the card says the signal clips. An external HF upconverter does not help: the app has no upconverter offset.
+
+### A dongle on Inmarsat Aero hears no channel
+
+**Symptom.** The card says *0 of 18 channels heard*.
+
+**Cause and fix.** In order:
+
+- **No signal.** The satellite is not in the antenna's view, or the antenna has no LNA, which L band needs, or the LNA is not powered: `-T` under *More options* powers it through a dongle's bias-T.
+- **The dongle is too far off its frequency.** kr-aero looks for the dongle's error within 3 kHz by default, and a dongle without a TCXO may be further off. kr-aero's log line says how far off it found the dongle (*the dongle is +1781 Hz off*). Give `--search 20000` under *More options*; on the cabled bench of 2026-12-14 the R820T dongle was run with `--search 30000`.
+- **Another satellite.** The preset decodes one beam's plan (Alphasat); another satellite needs its channels in `--channels`.
+
+### A dongle on Iridium hears nothing
+
+**Symptom.** The card says *nothing heard yet*.
+
+**Cause and fix.** Iridium is weak on the ground, and the card's default gain of 40 dB is low for it: choose 49.6 dB, as the card's hint says, with an L-band patch or an active GPS antenna that passes 1626 MHz, outdoors with the sky in view; `-T` under *More options* powers an active antenna. If the card says *iridium-sniffer falls behind* instead, the phone does not keep up with 2.4 MS/s: raise the burst threshold, `-d 20`, under *More options*.
+
+### A decoder's source stops: "... ended 5 times in a row, each within 10 s of its start"
+
+```text
+<name>: <decoder> ended 5 times in a row, each within 10 s of its start; the last: <why>
+```
+
+**Cause.** The app starts a decoder program (dumpvdl2, acarsdec, dumphfdl, iridium-sniffer or kr-aero) again 3 s after it ends. After five runs in a row that each ended within 10 s of their start, such as a program that cannot run on the phone or crashes at every start, it stops the source instead, with the last reason. Options the decoder refuses stop the source at once, with its reason on the card.
+
+**Fix.** Read the reason after `the last:`, and correct or remove what *More options* gives the decoder. A source stopped this way stays stopped: the app does not connect it to Kismet again, and its card says `stopped:` and why, until its settings change or the capture is started again. If it keeps happening with the preset's own settings, report it with the app's log ([Contributing](Contributing)).
 
 ## Windows
 

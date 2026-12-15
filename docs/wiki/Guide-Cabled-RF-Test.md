@@ -1,10 +1,12 @@
-This guide is a cabled receive test of an ESP32-C5 board in the firmware's ITS-G5 mode: a HackRF One plays test files into the board's antenna connector through a coaxial cable and 30 dB of attenuators. It answers two questions that only a real signal can: does the board receive 802.11p frames on channel 180 (5900 MHz, 10 MHz wide), and what does it do with an 802.11bd (NGV) packet ([the NGV detector](ITS-G5-Capture#the-ngv-detector-experimental)). Neither has been tried with RF yet.
+This guide is a cabled receive test of an ESP32-C5 board in the firmware's ITS-G5 mode: a HackRF One plays test files into the board's antenna connector through a coaxial cable and 30 dB of attenuators. It answers two questions that only a real signal can: does the board receive 802.11p frames on channel 180 (5900 MHz, 10 MHz wide), and what does it do with an 802.11bd (NGV) packet ([the NGV detector](ITS-G5-Capture#the-ngv-detector-experimental)). A first bench on 2026-11-24 answered the first: a board received the 802.11p file on channel 180, 996 of 1200 frames byte for byte (section 3). The second has not been tried with RF yet.
 
 The HackRF is used **only as a signal generator, over a cable, through attenuators, with no antenna anywhere**; it never receives in this test, and the board never transmits. The test files come from the project's test-signal generators in `tools/rf-testgen/`, which only write files: nothing in this repository transmits. Playing a file is transmitting, with a signal source of your own, so it needs the right to use 5.9 GHz where you are. The 5855 to 5925 MHz band is reserved for ITS, which is safety-related: everything here stays inside the coax.
 
+This guide covers the board's ITS-G5 mode only. The Android app's RTL-SDR presets (UAT, the radiosondes and the aircraft links) were tested on a bench of the same kind, a HackRF playing test recordings over a cable through 60 dB of attenuators into an RTL-SDR dongle, with nothing sent over the air: the results are on [Aircraft and Radiosondes](Aircraft-and-Radiosondes#what-has-been-checked-and-what-has-not). Those recordings, and the programs that made them, are not in the repository.
+
 The sections are in the order to follow. Do not skip the safety checklist (section 1); it is repeated as a gate just before the transmit command (6.5). The test files' own notes (`NAME.json` of the NGV files) point at these section numbers.
 
-> **Note:** Generate the test files into a local folder on an SSD, outside the repository and outside any cloud-synced folder (OneDrive, Dropbox and the like), such as `C:\hwtest\`. Each 30 s file is 1.2 GB, and `hackrf_transfer` reads it at 40 MB/s (25 MB/s for the 12.5 MS/s files); a synced or slow drive can starve it. Both generators write only to the folder given with `--out`, the 802.11p one refuses a folder inside the repository, and the repository's `.gitignore` keeps IQ files out of it.
+> **Note:** Generate the test files into a local folder on an SSD, outside the repository and outside any cloud-synced folder (OneDrive, Dropbox and the like), such as `D:\rf-test\`. Each 30 s file is 1.2 GB, and `hackrf_transfer` reads it at 40 MB/s (25 MB/s for the 12.5 MS/s files); a synced or slow drive can starve it. Both generators write only to the folder given with `--out`, the 802.11p one refuses a folder inside the repository, and the repository's `.gitignore` keeps IQ files out of it.
 
 > **Note:** A 20 MS/s file needs a PC that keeps `hackrf_transfer` fed at **40 MB/s**, without a break. On the first cabled bench (2026-11-24) a Windows PC delivered only about 26 to 30 MB/s with every Windows build of the HackRF tools tried (PothosSDR 2021, radioconda 2024.02.1, conda-forge 2026.01.3), on a hub or a root port alike, so every 20 MS/s file underran, and even a 9.6 MS/s file did. An underrun silently corrupts frames, long ones first. Check the rate first (6.6). For such a PC the 802.11p files and the 10 MHz NGV files also come at **12.5 MS/s** (25 MB/s), the same frames resampled; a 5/8 resample of the 20 MS/s file gave 996 of 1200 802.11p frames byte-exact there. The 20 MHz files (`ngv20` and the control file) need a host that sustains 40 MB/s, Linux for example.
 
@@ -89,13 +91,13 @@ The level at the board is `P_board = P_HackRF - attenuation - about 1.5 dB` (cab
 - **A hotter file is optional.** The test files back off 6 dB. A peak at -1 dBFS gives 5 dB more with no clipping: the generator scales to the largest peak and counts clipped samples (it prints `clipped samples: cs8 0`). Make one only if 30 dB at full gain is still not enough (never take out attenuation instead), from the repository root:
 
   ```bash
-  python tools/rf-testgen/its11p/its11p_iq.py tools/rf-testgen/vectors/its11p/its_ch180_scenario_30s.pcap -o C:/hwtest/its/its_ch180_6mbps_20msps_hot --rate 6 --fs 20e6 --timing pcap --duration-s 30 --seed random --random-seed 180 --backoff-db 1 --formats cs8
+  python tools/rf-testgen/its11p/its11p_iq.py tools/rf-testgen/vectors/its11p/its_ch180_scenario_30s.pcap -o D:/rf-test/its/its_ch180_6mbps_20msps_hot --rate 6 --fs 20e6 --timing pcap --duration-s 30 --seed random --random-seed 180 --backoff-db 1 --formats cs8
   ```
 
   For a PC that plays only the 12.5 MS/s files (6.6), the same at 12.5 MS/s, played with `-s 12500000 -b 10000000 -n 750000000` like the other 12.5 MS/s files:
 
   ```bash
-  python tools/rf-testgen/its11p/its11p_iq.py tools/rf-testgen/vectors/its11p/its_ch180_scenario_30s.pcap -o C:/hwtest/its12p5/its_ch180_6mbps_12p5msps_hot --rate 6 --fs 12.5e6 --timing pcap --duration-s 30 --seed random --random-seed 180 --backoff-db 1 --formats cs8
+  python tools/rf-testgen/its11p/its11p_iq.py tools/rf-testgen/vectors/its11p/its_ch180_scenario_30s.pcap -o D:/rf-test/its12p5/its_ch180_6mbps_12p5msps_hot --rate 6 --fs 12.5e6 --timing pcap --duration-s 30 --seed random --random-seed 180 --backoff-db 1 --formats cs8
   ```
 - **Kismet's dBm in ITS-G5 mode is not calibrated**: the driver does not know the radio was retuned to 10 MHz ([ITS-G5 Capture](ITS-G5-Capture#limits)). Note it, but trust the packet counts.
 
@@ -106,15 +108,15 @@ The level at the board is `P_board = P_HackRF - attenuation - about 1.5 dB` (cab
 The files are not in the repository; they are made from it, the same bytes every time. You need Python 3 with numpy (they were made with Python 3.13.2 and numpy 2.5.4 on Windows). From the repository root:
 
 ```bash
-python tools/rf-testgen/its11p/make_test_files.py --out C:/hwtest/its
-python tools/rf-testgen/ngv/tools/make_outputs.py --seconds 30 --out C:/hwtest/ngv
+python tools/rf-testgen/its11p/make_test_files.py --out D:/rf-test/its
+python tools/rf-testgen/ngv/tools/make_outputs.py --seconds 30 --out D:/rf-test/ngv
 ```
 
 For a PC that cannot feed 40 MB/s (6.6), the 12.5 MS/s sets, each into its own folder:
 
 ```bash
-python tools/rf-testgen/its11p/make_test_files.py --msps 12.5 --out C:/hwtest/its12p5
-python tools/rf-testgen/ngv/tools/make_outputs.py --seconds 30 --fs 12.5e6 --out C:/hwtest/ngv12p5
+python tools/rf-testgen/its11p/make_test_files.py --msps 12.5 --out D:/rf-test/its12p5
+python tools/rf-testgen/ngv/tools/make_outputs.py --seconds 30 --fs 12.5e6 --out D:/rf-test/ngv12p5
 ```
 
 | Command | Writes | Size | Time on the test PC |
@@ -128,7 +130,7 @@ Both scripts write only files. `tools/rf-testgen/its11p/README.md` and `tools/rf
 
 ### What to play
 
-All in `C:\hwtest\its\` and `C:\hwtest\ngv\`. Check each copy's MD5 with `certutil -hashfile C:\hwtest\its\its_ch180_6mbps_20msps.cs8 MD5` in PowerShell, or `md5sum` on Linux.
+All in `D:\rf-test\its\` and `D:\rf-test\ngv\`. Check each copy's MD5 with `certutil -hashfile D:\rf-test\its\its_ch180_6mbps_20msps.cs8 MD5` in PowerShell, or `md5sum` on Linux.
 
 | File | What it is | MD5 |
 |---|---|---|
@@ -140,7 +142,7 @@ All in `C:\hwtest\its\` and `C:\hwtest\ngv\`. Check each copy's MD5 with `certut
 | `wifi11a_ch177_12mbps_play20msps.cs8` | **Control file**: the same 1200 frames as a standard 20 MHz 802.11a signal at 12 Mb/s. Played at 20 MS/s on Wi-Fi channel 177 (5885 MHz), 15.000 s a loop, 80 frames a second (section 8) | `e993f992b4848df95e6efde719b5ca3e` |
 | `ngv10_mcs0.cs8`, `ngv10_mcs3.cs8`, `ngv10_dcm.cs8`, `mixed.cs8`, `ngv20.cs8` | The NGV files (section 10) | in section 10 |
 
-The 12.5 MS/s files, in `C:\hwtest\its12p5\` (`hackrf_transfer -s 12500000 -b 10000000`, 25 MB/s): the same frames, scrambler seeds and timing, resampled 5/4 from 10 MS/s, 750 MB per 30 s.
+The 12.5 MS/s files, in `D:\rf-test\its12p5\` (`hackrf_transfer -s 12500000 -b 10000000`, 25 MB/s): the same frames, scrambler seeds and timing, resampled 5/4 from 10 MS/s, 750 MB per 30 s.
 
 | File | What it is | MD5 |
 |---|---|---|
@@ -167,7 +169,7 @@ All three are fictitious, the frames of the [fake board](Development-and-Testing
 
 The gain cannot change while `hackrf_transfer` runs: each step is one run, which `-n` ends by itself after 60 s (two loops; 6.6), and then the same command with the next value. Write down Kismet's packet count for the source before and after each step, and report the difference: **Kismet's counts are cumulative** over its run, so a reading after a step includes every earlier step's frames. Reading the source's rate (frames a second) during the step does as well.
 
-**Each station's reception comes from `compare_capture.py` on that step's own pcapng, not from the device counts.** Kismet's duplicate filter (section 7) carries over from step to step, and every step plays the same 1200 frames (the 3 and 12 Mb/s files too). After one step with partial reception, which an upward sweep always has where reception begins, the stations' device counts stay well under what the board received (often a fifth to a half) at every later step, even at full reception, from the step's first second. Even on a Kismet started afresh, a step received at under about 90 % undercounts in its second loop (section 7), and those are the steps where reception starts and the sensitivity sweep. So for the station figures, restart Kismet before each step with pcapng logging on (`-T kismet,pcapng`, section 7), so each step has its own `Kismet-….pcapng`, and run `compare_capture.py` on that file with `--seconds 60`: it counts duplicates. It reads the whole file and cannot pick a part of it; a pcapng that covers several steps must first be cut, for example with Wireshark's `editcap -A "<step start>" -B "<step end>" Kismet-….pcapng step.pcapng`. Device counts are good only for the first 30 s after a fresh start, or for a step received at 90 % or more. Without restarts, judge each step by the source's count or UART0's `captured`, which keep duplicates.
+**Each station's reception comes from `compare_capture.py` on that step's own pcapng, not from the device counts.** On a Kismet at `cfe427074` (R1 differs, section 7), Kismet's duplicate filter (section 7) carries over from step to step, and every step plays the same 1200 frames (the 3 and 12 Mb/s files too). After one step with partial reception, which an upward sweep always has where reception begins, the stations' device counts stay well under what the board received (often a fifth to a half) at every later step, even at full reception, from the step's first second. Even on a Kismet started afresh, a step received at under about 90 % undercounts in its second loop (section 7), and those are the steps where reception starts and the sensitivity sweep. So for the station figures, restart Kismet before each step with pcapng logging on (`-T kismet,pcapng`, section 7), so each step has its own `Kismet-….pcapng`, and run `compare_capture.py` on that file with `--seconds 60`: it counts duplicates. It reads the whole file and cannot pick a part of it; a pcapng that covers several steps must first be cut, for example with Wireshark's `editcap -A "<step start>" -B "<step end>" Kismet-….pcapng step.pcapng`. Device counts are good only for the first 30 s after a fresh start, or for a step received at 90 % or more. Without restarts, judge each step by the source's count or UART0's `captured`, which keep duplicates.
 
 1. **30 dB in the chain.** `-a 0` with `-x` = 0, 10, 20, 30, 36, 40, 44, 47.
 2. **Still 30 dB, amp on.** `-a 1` with `-x` = 20, 30, 36, 40, 44, 47. On the first bench reception came at `-a 1 -x 40`.
@@ -179,13 +181,13 @@ The gain cannot change while `hackrf_transfer` runs: each step is one run, which
 ### 6.1 Before any cabling (no RF)
 
 1. **Generate and check the files** (section 4).
-2. **A Kismet with the ITSG5 phy**: one built with the current `kismet/add-to-kismet.sh` ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)), or a Docker image built from the current files ([Docker Reference](Docker-Reference)); the published v0.1.0 images do not have it. At start Kismet logs `Registered PHY handler 'ITSG5'`.
+2. **A Kismet with the ITSG5 phy**: one built with the current `kismet/add-to-kismet.sh` ([Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support)), or a Docker image built from the current files ([Docker Reference](Docker-Reference)). The published images from `0.2.0` on (`0.3.0`, `latest`) have it; the v0.1.0 images do not. At start Kismet logs `Registered PHY handler 'ITSG5'`.
 3. **The board on the current firmware**, which has the ITS-G5 mode and the NGV detector ([Flashing the Firmware](Flashing-the-Firmware)).
 4. **Start the board's source in ITS-G5 mode on channel 180** and check that it is idle. Use your board's port:
    - Linux: `kismet -c esp32c5its-ttyACM0:name=v2x,type=esp32c5`
    - Windows, with the board on `COM5` and Kismet on another machine (API key in `KISMET_CAP_APIKEY`): `python -m esp32c5_kismet.remote --connect <kismet-host>:2501 --source esp32c5its-COM5:name=v2x`
    - Docker: `KISMET_SOURCES=esp32c5-ttyACM0:mode=its,name=v2x,type=esp32c5`, or `ESP32C5_MODE=its`, which names each board it finds after its port
-   - The Android app: the board card's **V2X** chip.
+   - The Android app: the board card's **V2X** chip, with *Off* under *802.11bd (NGV) detector*.
 
    Expect Kismet's message `v2x capturing (its)`: the first word is the source's name, which is the port's (such as `esp32c5its-COM5` or `esp32c5-ttyACM0`) when no `name=` is given. Expect also the source UUID `E5C50004-0000-0000-0000-<MAC>`. On UART0 ([Firmware Protocol](Firmware-Protocol#uart0-log)) the board logs `802.11p on, channel 180 (5900 MHz), receive only`, then every 10 s a line `ITS-G5 ch 180 of 1 (... ms) | captured N | dropped: ...`. Note N now: it should stay flat, since nothing is on the air. (UART0 needs the USB-to-UART adapter of section 2.)
 5. **Stop the source, or unplug the board,** before cabling.
@@ -238,7 +240,7 @@ hackrf_transfer -t its_ch180_6mbps_20msps.cs8 -f 5900000000 -s 20000000 -x 0 -a 
 Windows PowerShell, with `hackrf_transfer.exe` from radioconda, conda-forge's `hackrf` package or the HackRF release, 2024.02.1 or later (use your path; PothosSDR's is too old for `-B`, 6.3):
 
 ```powershell
-& "C:\Program Files\HackRF\bin\hackrf_transfer.exe" -t C:\hwtest\its\its_ch180_6mbps_20msps.cs8 -f 5900000000 -s 20000000 -x 0 -a 0 -p 0 -n 1200000000 -R -B
+& "C:\Program Files\HackRF\bin\hackrf_transfer.exe" -t D:\rf-test\its\its_ch180_6mbps_20msps.cs8 -f 5900000000 -s 20000000 -x 0 -a 0 -p 0 -n 1200000000 -R -B
 ```
 
 The same at 12.5 MS/s, for a PC that cannot feed 40 MB/s:
@@ -272,7 +274,7 @@ What the console should show, once a second:
 
 The average power is -36.2 dBfs (6 Mb/s), -35.0 (3 Mb/s), -38.6 (12 Mb/s) or -35.9 (control). That is low because the bursts fill only about 1.2 % of the time.
 
-Then step the gain as in section 5. Each step is one run of 60 s, then the same command with the next `-x` or `-a`. For another file, change the file's name; the single CAM is `its_ch180_6mbps_20msps_single.cs8` (10 frames a second from `02:1A:2B:3C:4D:5E`). Every repeat is the same frame, so Kismet's duplicate filter keeps that station's device count at 1 (section 7): judge that file by the source's count and UART0's `captured`, and measure reception with the main file.
+Then step the gain as in section 5. Each step is one run of 60 s, then the same command with the next `-x` or `-a`. For another file, change the file's name; the single CAM is `its_ch180_6mbps_20msps_single.cs8` (10 frames a second from `02:1A:2B:3C:4D:5E`). Every repeat is the same frame, so on a Kismet at `cfe427074` the duplicate filter keeps that station's device count at 1 (section 7): judge that file by the source's count and UART0's `captured`, and measure reception with the main file.
 
 ### 6.7 Stop
 
@@ -293,10 +295,12 @@ At a working level (frames steady, about -80 to -65 dBm by the estimate):
 | **Device details, V2X (ITS-G5)** | car 1: DENM cause `stationaryVehicle` (94/0). The signed station: ITS-AID 36, signer `127cff384ce0b890`, secured |
 | **UART0** | `captured N` rising by about 400 every 10 s |
 | **Signal** | Kismet's dBm rises with `-x`, though not necessarily 1:1 (section 3) |
-| **Byte for byte** | after the run, from the repository root: `python tools/rf-testgen/its11p/compare_capture.py tools/rf-testgen/vectors/its11p/its_ch180_scenario_30s.pcap <Kismet-….pcapng> --seconds <play time>` says `RESULT: byte-exact`, with a reception ratio for each station (the same pcap is also in whichever folder `make_test_files.py` wrote, `C:\hwtest\its\` or `C:\hwtest\its12p5\`). Records that the board passed on with errors (the NGV detector's, if the source has `ngv=on` or `all`) carry the radiotap bad-FCS flag; `compare_capture.py` counts them on a line of their own, `not compared`. **Kismet writes no pcapng by default**, only its `.kismet` log: start it with `-T kismet,pcapng` (or put `log_types+=pcapng` in `kismet_site.conf`), or convert the `.kismet` log afterwards with `kismetdb_to_pcap -i Kismet-….kismet -o capture.pcapng` ([Guide: Exporting to Wireshark](Guide-Exporting-to-Wireshark)). Both keep the duplicates |
+| **Byte for byte** | after the run, from the repository root: `python tools/rf-testgen/its11p/compare_capture.py tools/rf-testgen/vectors/its11p/its_ch180_scenario_30s.pcap <Kismet-….pcapng> --seconds <play time>` says `RESULT: byte-exact`, with a reception ratio for each station (the same pcap is also in whichever folder `make_test_files.py` wrote, `D:\rf-test\its\` or `D:\rf-test\its12p5\`). Records that the board passed on with errors (the NGV detector's, if the source has `ngv=on` or `all`) carry the radiotap bad-FCS flag; `compare_capture.py` counts them on a line of their own, `not compared`. **Kismet writes no pcapng by default**, only its `.kismet` log: start it with `-T kismet,pcapng` (or put `log_types+=pcapng` in `kismet_site.conf`), or convert the `.kismet` log afterwards with `kismetdb_to_pcap -i Kismet-….kismet -o capture.pcapng` ([Guide: Exporting to Wireshark](Guide-Exporting-to-Wireshark)). Both keep the duplicates |
 | **Rel. 2** | an empty cell for all three stations (the tooltip: `No sign: Duration/ID 0 in N group-addressed frames ...`): all send Duration/ID 0 in these files (section 4) |
 
-**Kismet's duplicate filter and the loop.** Kismet drops a packet as a duplicate when it matches one of the last 1024 ([Kismet Configuration](Kismet-Configuration#filters-and-names)). A duplicate still counts in the source's packet count, the kismetdb and the pcapng, but not in a **device's** count. The file repeats every 30 s, with 1199 other frames between a frame and its repeat. So on a freshly started Kismet, if the board receives **less than 85 %** of them (1024 of 1199), the repeats of the second and later loops fall inside the window, and the device counts stall while the source's count goes on. **The window carries over** from run to run and from file to file for as long as Kismet runs, and all the 802.11p files and the control file carry the same 1200 frames: after a step with partial reception, the device counts stay low (often a fifth to a half of what was received; a step received at about 85 % or better leaves the next step's counts nearly intact) even at full reception, from the start of every later step, until Kismet is restarted (section 5). Unique packets from Kismet's other sources move the window on too, so with other boards capturing the threshold is lower. **A file whose loop holds fewer than 1024 distinct frames stalls the device counts from the second loop on at any reception**, because the whole first loop is still in the window: the single-CAM file (one frame, repeated, so its station's device count stays at 1) and `mixed` of section 10 (about 600 frames a loop, so `02:BD:00:00:00:0A` stops at 150 and `02:11:00:00:00:0C` at 300 at full reception). Measure reception by the **source's count**, UART0's `captured`, or `compare_capture.py` on the pcapng, which keeps duplicates; the device counts serve only for the first 30 s after Kismet was started afresh.
+**Kismet's duplicate filter and the loop** (a Kismet at `cfe427074`, the commit the project built before, which the bench used; R1 differs, below). Kismet drops a packet as a duplicate when it matches one of the last 1024 ([Kismet Configuration](Kismet-Configuration#filters-and-names)). A duplicate still counts in the source's packet count, the kismetdb and the pcapng, but not in a **device's** count. The file repeats every 30 s, with 1199 other frames between a frame and its repeat. So on a freshly started Kismet, if the board receives **less than 85 %** of them (1024 of 1199), the repeats of the second and later loops fall inside the window, and the device counts stall while the source's count goes on. **The window carries over** from run to run and from file to file for as long as Kismet runs, and all the 802.11p files and the control file carry the same 1200 frames: after a step with partial reception, the device counts stay low (often a fifth to a half of what was received; a step received at about 85 % or better leaves the next step's counts nearly intact) even at full reception, from the start of every later step, until Kismet is restarted (section 5). Unique packets from Kismet's other sources move the window on too, so with other boards capturing the threshold is lower. **A file whose loop holds fewer than 1024 distinct frames stalls the device counts from the second loop on at any reception**, because the whole first loop is still in the window: the single-CAM file (one frame, repeated, so its station's device count stays at 1) and `mixed` of section 10 (about 600 frames a loop, so `02:BD:00:00:00:0A` stops at 150 and `02:11:00:00:00:0C` at 300 at full reception). Measure reception by the **source's count**, UART0's `captured`, or `compare_capture.py` on the pcapng, which keeps duplicates; the device counts serve only for the first 30 s after Kismet was started afresh.
+
+**On `kismet-2026-10-R1`**, the release the project builds now, a packet is a duplicate only when the same frame reached Kismet within 1 s of the earlier copy (upstream commit `d764e9379`). So the repeats of a 30 s loop, of a step or of another file count as new packets, and the stalls above should not happen there. That is read from R1's source; it has not been tried on the bench.
 
 **What counts as a pass.** The three stations appear with their decoded fields, the source's count runs at about 40 a second at the higher gain steps, and `compare_capture.py` says byte-exact. A partial pass is some frames at the highest levels only. Write down the level step where reception starts.
 
@@ -310,7 +314,7 @@ If ITS-G5 mode shows nothing, this tells whether the HackRF and the cabling work
    - Linux: `kismet -c 'esp32c5-ttyACM0:name=wifi,type=esp32c5,channel=177,channel_hop=false'`
    - Windows: `python -m esp32c5_kismet.remote --connect <kismet-host>:2501 --source 'esp32c5-COM5:name=wifi,channel=177,channel_hop=false'`
 
-   `type=esp32c5` skips Kismet's probe of the port, which now and then crashes this Kismet at start ([ITS-G5 Capture](ITS-G5-Capture)).
+   `type=esp32c5` skips Kismet's probe of the port, which now and then crashed Kismet at start at `cfe427074`, and does on R1 without `kismet/patches/` ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)).
 
    `channel=` alone does not lock a Wi-Fi source; `channel_hop=false` does ([Channel Control](Channel-Control#locking-a-source-on-one-channel)).
 2. The gate S1 to S8, with `-f 5885000000`. Then:
@@ -345,9 +349,9 @@ If ITS-G5 mode shows nothing, this tells whether the HackRF and the cabling work
 | The control works, ITS-G5 does not | the 802.11p setting of the PHY does not give reception at 5900 MHz, outside the datasheet's 5885 MHz top | Report it with the counts. Try the 3 Mb/s file. Try `-f 5899980000` and `-f 5900020000` (±20 kHz) in case of a large frequency offset |
 | Some frames, well under 40 a second | close to the sensitivity, or a USB rate short of 2 × the sample rate | Check the MB/s line first (6.6): underruns hit long frames hardest too. Then raise the level. The long signed CAM (363 octets) fails first near the sensitivity, the CAMs (123) last |
 | The source's count far above 40 a second in Wi-Fi mode | real networks heard through the pigtail and cable | Count the three test MACs only (section 8) |
-| Station counts stop after about 30 s, the source's count goes on | Kismet's duplicate filter at the loop point: with the 1200-frame 802.11p files, reception under 85 %; with the single-CAM file (count stays at 1) and `mixed` (150 and 300), at any reception, as their loops hold fewer than 1024 distinct frames (section 7) | Judge by the source's count, UART0, `compare_capture.py`, or the first 30 s of device counts after a fresh start of Kismet (for `mixed`, also the NGV panel, which counts every frame of the source) |
-| Station counts low from the start of a step (well under what the source's count says the board received, often a fifth to a half), while the source's count runs at about 40 a second | Kismet's duplicate filter left over from an earlier step or file with partial reception in the same Kismet run: every 802.11p file plays the same 1200 frames (sections 5 and 7) | Restart Kismet (with pcapng on) before each step and judge each station by `compare_capture.py` on that step's own pcapng; or judge by the source's count or UART0's `captured` |
-| Frames under IEEE802.11 (Wi-Fi Clients) but no V2X devices | a Kismet without the ITSG5 phy | A Kismet built with the current `add-to-kismet.sh`, or an image built from the current files |
+| Station counts stop after about 30 s, the source's count goes on | Kismet's duplicate filter at the loop point (a Kismet at `cfe427074`; R1 counts a repeat after 1 s again): with the 1200-frame 802.11p files, reception under 85 %; with the single-CAM file (count stays at 1) and `mixed` (150 and 300), at any reception, as their loops hold fewer than 1024 distinct frames (section 7) | Judge by the source's count, UART0, `compare_capture.py`, or the first 30 s of device counts after a fresh start of Kismet (for `mixed`, also the NGV panel, which counts every frame of the source) |
+| Station counts low from the start of a step (well under what the source's count says the board received, often a fifth to a half), while the source's count runs at about 40 a second | Kismet's duplicate filter (at `cfe427074`; section 7) left over from an earlier step or file with partial reception in the same Kismet run: every 802.11p file plays the same 1200 frames (sections 5 and 7) | Restart Kismet (with pcapng on) before each step and judge each station by `compare_capture.py` on that step's own pcapng; or judge by the source's count or UART0's `captured` |
+| Frames under IEEE802.11 (Wi-Fi Clients) but no V2X devices | a Kismet without the ITSG5 phy | A Kismet built with the current `add-to-kismet.sh`, a published image from `0.2.0` on, or an image built from the current files |
 | `compare_capture.py` reports MISMATCHES | a corrupted frame that passed the FCS check, or a capture from another test | Send its output; it should never happen. (Frames the board passed on with a bad FCS, with `ngv=on` or `all`, are not mismatches: it counts them apart, `not compared`) |
 | Kismet's dBm does not follow `-x` | ITS-G5 mode's signal level is not calibrated | Use the packet counts |
 | A frequency offset suspected | each ppm of crystal error is 5.9 kHz at 5.9 GHz; 802.11 allows ±20 ppm at each end (IEEE 802.11-2024, 17.3.9.5) | GNU Radio's decoder tolerated a +59 kHz (10 ppm) offset in the generator's checks; try the ±20 kHz steps above. `hackrf_transfer -C <ppm>` corrects a known error |
@@ -368,7 +372,7 @@ Made by `make_outputs.py` (section 4), each 30.000 s at 20 MS/s (the 10 MHz ones
 | `mixed.cs8` | `02:BD:00:00:00:0A` alternates an NGV packet (NGV-MCS 3) with an 802.11p-format CAM with Duration/ID 2, and `02:11:00:00:00:0C` sends a plain 802.11p CAM (Duration/ID 0) 50 ms after each: 600 bursts | `10 MHz, NGV-MCS 3, LTF 2x, midamble 8`; in the V2X tab `02:BD:00:00:00:0A` is Rel. 2 "yes" and `02:11:00:00:00:0C`'s cell is empty | `ff3c5c0af476326f90c1043598236e76` |
 | `ngv20.cs8` | 20 MHz NGV-MCS 5 (64-QAM 2/3), NGV-LTF-1x, midamble 4, two DENMs from `02:BD:00:00:00:0D`; channels 180 and 182, centre 5905 MHz | `20 MHz, NGV-MCS 5, LTF 1x, midamble 4; seen through one 10 MHz half` | `5047d65143e42f160c7b501ac70224c2` |
 
-The 12.5 MS/s files (`make_outputs.py --fs 12.5e6`, in `C:\hwtest\ngv12p5\`): the same bursts, resampled 5/4. There is none of `ngv20`, a 20 MHz signal, which needs a PC that sustains 40 MB/s.
+The 12.5 MS/s files (`make_outputs.py --fs 12.5e6`, in `D:\rf-test\ngv12p5\`): the same bursts, resampled 5/4. There is none of `ngv20`, a 20 MHz signal, which needs a PC that sustains 40 MB/s.
 
 | File | MD5 |
 |---|---|
@@ -402,7 +406,7 @@ Give the ITS-G5 source the detector ([Turning it on](ITS-G5-Capture#turning-it-o
 - Linux: `kismet -c 'esp32c5its-ttyACM0:name=v2x,type=esp32c5,ngv=all'`
 - Windows: `python -m esp32c5_kismet.remote --connect <kismet-host>:2501 --source esp32c5its-COM5:name=v2x --ngv all`
 - Docker: `ESP32C5_MODE=its` with `ESP32C5_NGV=all`; or, with `KISMET_SOURCES` (6.1), add `ngv=all` to the definition there, `KISMET_SOURCES=esp32c5-ttyACM0:mode=its,name=v2x,type=esp32c5,ngv=all`, because `ESP32C5_NGV` is not applied to `KISMET_SOURCES`
-- The Android app has no NGV option yet.
+- The Android app: the *All* chip under *802.11bd (NGV) detector* on the V2X board's card, then *Candidates* for `ngv=on` ([Android App](Android-App#v2x)). Not yet tried on a phone with a board.
 
 Kismet's messages then say `v2x capturing (its, NGV detector all)` (or `on`; the first word is the source's name, the port's without `name=`). The board needs the current firmware; older firmware gives `the board's firmware has no NGV (802.11bd) detector` ([Troubleshooting](Troubleshooting#the-ngv-detector-the-boards-firmware-has-no-ngv-80211bd-detector)).
 
@@ -412,7 +416,7 @@ Kismet's messages then say `v2x capturing (its, NGV detector all)` (or `on`; the
 
 ### Steps
 
-1. `mixed` with `ngv=all`, at the gain step where the 802.11p test received steadily, with the same USB rate check (6.6). Its 802.11p-format frames show that the signal reaches the board, and the Rel. 2 column shows the Duration/ID rule on real hardware. A loop of `mixed` holds only about 600 distinct frames, so from the second loop on Kismet's duplicate filter stops both stations' device counts (at 150 and 300 at full reception) and the Rel. 2 tooltip's frame count, at any reception (section 7): judge reception by the source's count, UART0's `captured`, the NGV panel (it counts duplicates too) or the device counts of the first 30 s after a Kismet restart.
+1. `mixed` with `ngv=all`, at the gain step where the 802.11p test received steadily, with the same USB rate check (6.6). Its 802.11p-format frames show that the signal reaches the board, and the Rel. 2 column shows the Duration/ID rule on real hardware. A loop of `mixed` holds only about 600 distinct frames, so from the second loop on, at `cfe427074`, Kismet's duplicate filter stops both stations' device counts (at 150 and 300 at full reception) and the Rel. 2 tooltip's frame count, at any reception (section 7): judge reception by the source's count, UART0's `captured`, the NGV panel (it counts duplicates too) or the device counts of the first 30 s after a Kismet restart.
 2. `ngv10_mcs0`, `ngv10_mcs3`, `ngv10_dcm` and `ngv20` with `ngv=all`, each for more than 60 s.
 3. The same with `ngv=on`.
 4. If NGV packets match: step the attenuation and gain as in section 5 and note the matches against the NGV bursts sent (10 a second, 5 in `mixed`) at each step.

@@ -21,6 +21,7 @@ Say what you did, what you expected and what happened instead, and whether it ha
 | This project's version | The commit you built or run from: `git rev-parse --short HEAD` in your clone |
 | The Python remote helper's packages | `python --version` and `python -m pip show pyserial msgpack websocket-client` |
 | The board and firmware | The board model; how it is connected (a powered hub or not; how many boards). Which firmware it runs: installed from this project's web flasher (the version its page showed), a release's image (which release), built from this repository (which commit), or installed from the esp32c5-wireshark-sniffer browser flasher. |
+| The Android app | The release whose APK you installed, or the commit you built it from; the phone and its Android version; for a dongle, its model (such as an RTL-SDR Blog V3, a V4 or another R820T dongle), the preset and anything under *More options* |
 | The source definitions | Exactly as you gave them: `-c`, `source=`, `--source` or `KISMET_SOURCES` |
 | The boards the helpers see | `kismet_cap_esp32c5 --list 2>&1` (it exits with status 2; that is normal), or `python -m esp32c5_kismet.remote --list`. On Linux both leave out a board that another capture holds, with all four of its names (the Python remote helper says so in a `Left out, in use by another capture: ...` line): run them with Kismet and the helpers stopped, or say which boards were in use. |
 | Messages | Kismet's output for the source: the lines with its name or `esp32c5`. For the Python remote helper, its output with `--debug` added. For Docker, `docker compose logs kismet \| grep -v "web login"` (which leaves out the line with a made-up web password) or `docker compose logs helper`. |
@@ -55,7 +56,7 @@ Only capture on networks and devices you own or are authorised to test.
 
 ### Results from platforms nobody has tested
 
-The project has been tested on a Raspberry Pi 4 with Debian 13, on Windows 11 feeding Kismet in WSL2, in Docker Desktop and on the Pi across the network, and on WSL2 Ubuntu 24.04. macOS, FreeBSD, OpenBSD, NetBSD, Fedora and Arch have not been tested. The C helper has never been compiled on macOS or a BSD, and the Python remote helper has never run there.
+The project has been tested on a Raspberry Pi 4 with Debian 13, on Windows 11 feeding Kismet in WSL2, in Docker Desktop and on the Pi across the network, and on WSL2 Ubuntu 24.04; the Android app on one phone, a Samsung Galaxy S10 with Android 12. macOS, FreeBSD, OpenBSD, NetBSD, Fedora and Arch have not been tested. The C helper has never been compiled on macOS or a BSD, and the Python remote helper has never run there.
 
 A report from one of those is useful even when everything works. Say what you ran and what happened, and include:
 
@@ -87,7 +88,13 @@ For a small fix, send the pull request. For anything larger, open an issue first
    - whether you tested with the fake board or with real boards, and on which firmware;
    - what you could not test.
 
-CI runs the Docker smoke test and builds the firmware, nothing else. On pushes to `main` and on pull requests the smoke test runs only when `kismet/`, `docker/`, `.dockerignore`, `tools/fake_board.py`, `tests/docker_smoke.sh` or its workflow change, and the firmware build only when `firmware/`, `web/` or its workflow change; both also run for version tags and for manual runs. The firmware build checks that the firmware and the web flasher's page build, not that the firmware works on a board. For everything else, the list of tests you ran is the only record that the change works. [CI](Development-and-Testing#ci) on Development and Testing has the details.
+CI runs three workflows of tests and builds, and nothing more:
+
+- **Docker image:** the ITS-G5 decoder's tests and the record parsers' tests (`tests/c/run_its.sh`, `run_adsb_ext.sh`, `run_radiosonde.sh`), then on amd64 and arm64 the demo image's build, the Docker smoke test and `tests/rid_e2e.sh`. On pushes to `main` and on pull requests it runs only when `kismet/`, `docker/`, `.dockerignore`, `tools/fake_board.py`, `tests/docker_smoke.sh`, `tests/rid_e2e.sh`, those tests' files in `tests/c/`, `tests/sdr/` or its workflow change.
+- **Firmware and web flasher:** the firmware and the web flasher's page build, when `firmware/`, `web/` or its workflow change. It checks that they build, not that the firmware works on a board.
+- **Android app:** the firmware for the app to bundle, the app's native tests and JVM unit tests, and the APK, when `android/`, `firmware/`, `tests/sdr/` or its workflow change.
+
+All three also run for version tags and for manual runs. For everything else, among it the Python remote helper and its tests, the C harness (`tests/c/run.sh`, with the firmware host test) and the Kismet end-to-end tests, the list of tests you ran is the only record that the change works. [CI](Development-and-Testing#ci) on Development and Testing has the details.
 
 Write commit messages as one summary line in the imperative that says what changes, with a body when the reason is not obvious. The sibling project's history shows the style: "Read a channel spec in the numbering of the radio it is for", "Explain the board that prints `<<START>>` and then goes quiet".
 
@@ -99,6 +106,7 @@ Write commit messages as one summary line in the imperative that says what chang
 | The line protocol or the stream format: a command, the start marker, a record layout | The firmware, both helpers and the fake board, and [Firmware Protocol](Firmware-Protocol). Check whether it breaks boards flashed for esp32c5-wireshark-sniffer ([below](#firmware-shared-with-esp32c5-wireshark-sniffer)). |
 | `capture_esp32c5.c`, `datasource_esp32c5.h` or `capture_esp32c5/Makefile.in` | `add-to-kismet.sh`, if the build wiring changes |
 | The Docker entrypoint's roles or variables | `compose.yaml`, `tests/docker_smoke.sh` and [Docker Reference](Docker-Reference) |
+| A JSON record the Android app sends to Kismet: its type, a field or a range | The app's adapter and its tests, the parser in `kismet/` (`adsb_ext_records.h` or `radiosonde_records.h`) and its test, the example and hostile files in `tests/sdr/`, and [JSON Contracts](JSON-Contracts) |
 | A default, a limit or a measured number the wiki states | The wiki pages that state it |
 
 ## Code style
@@ -125,21 +133,23 @@ Where the two helpers report the same thing, make the texts match. A board alrea
 
 ### Tests
 
-Each test is a plain script. A small `check` function prints `PASS <name>` or `FAIL <name>`, and a clean run ends with `ALL OK`. This holds for the Python files, the C harness and the shell scripts alike. Add your case in the same way, next to the cases it belongs with. The tests never open a port of the machine they run on: they use the fake board, or a fake of their own. Keep it that way, so that nobody's boards are reset by a test run.
+Each test is a plain script. A small `check` function prints `PASS <name>` or `FAIL <name>`, and a clean run ends with `ALL OK`. This holds for the Python files, the C harness and the shell scripts alike. Add your case in the same way, next to the cases it belongs with. The Android app is the exception: its native tests print `PASS: <name>` and end with `all native tests passed`, and its Kotlin code has JUnit tests in `android/app/src/test/`, run by Gradle ([The Android app's tests](Development-and-Testing#the-android-apps-tests)). The tests never open a port of the machine they run on: they use the fake board, or a fake of their own. Keep it that way, so that nobody's boards are reset by a test run.
 
 ## Licences
 
 | Part | Licence | Why |
 |---|---|---|
-| Everything outside `kismet/`: the firmware, the Python remote helper, the fake board, the tests, the Docker files | MIT ([LICENSE](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/LICENSE)) | The project's own licence, the same as esp32c5-wireshark-sniffer's |
+| Everything outside `kismet/` and `android/native/`: the firmware, the Python remote helper, the fake board, the tests, the Docker files, the Android app's Kotlin code | MIT ([LICENSE](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/LICENSE)) | The project's own licence, the same as esp32c5-wireshark-sniffer's |
 | `kismet/` | GPL-2.0-or-later ([kismet/COPYING.md](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/kismet/COPYING.md)) | It is written to become part of Kismet, which is GPL-2.0-or-later, and the C helper links against Kismet's capture framework. Each C file and header carries Kismet's licence header; `add-to-kismet.sh` has an SPDX line. |
+| `android/native/` | GPL-2.0-or-later, but for `patches/iridium-sniffer-kr.patch`, GPL-3.0-or-later ([android/native/COPYING.md](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/android/native/COPYING.md)) | The app's native library holds librtlsdr, and the patch changes a GPL-3.0-or-later program |
 | The Docker image | GPL-2.0-or-later | It contains Kismet. The image is labelled `org.opencontainers.image.licenses=GPL-2.0-or-later`. |
+| The Android app's APK | An aggregate: each part keeps its own licence | The app (MIT), its native library (GPL-2.0-or-later) and each decoder, a program of its own: `android/native/COPYING.md` lists them. A release with an APK attaches the corresponding source of its GPL programs |
 
 What this means for a contribution:
 
-- A change is contributed under the licence of the files it changes: MIT, or GPL-2.0-or-later in `kismet/`. No `Signed-off-by` line and no contributor agreement are needed.
+- A change is contributed under the licence of the files it changes: MIT, or GPL-2.0-or-later in `kismet/` and `android/native/`. No `Signed-off-by` line and no contributor agreement are needed.
 - A new C file or header in `kismet/` starts with Kismet's licence header, as the others do. A new script there carries the line `# SPDX-License-Identifier: GPL-2.0-or-later`, as `add-to-kismet.sh` does.
-- Code from Kismet, or from `kismet/`, cannot be copied into the MIT parts.
+- Code from Kismet, or from `kismet/` or `android/native/`, cannot be copied into the MIT parts.
 - [CREDITS.md](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/CREDITS.md) says that everything in the repository was written for it, except where a file says otherwise. If you bring in code from elsewhere, three things are needed:
   - its licence must allow it in that part of the repository;
   - the file must say where the code came from;
@@ -156,7 +166,7 @@ No Kismet release has them yet. `add-to-kismet.sh` copies them into a Kismet sou
 - it adds the helper to `configure.ac`;
 - it adds the helper binary to `.gitignore`.
 
-The Docker image is built the same way. The source has not been merged into Kismet. <!-- VERIFY: OWNER: has the esp32c5 source been offered to Kismet upstream (a pull request or a mail)? If so, add the link and its state; if not, the sentence stands (decide, then remove) -->
+The same script also copies in and registers this project's phys and their web UI modules (ITSG5, the ADSB phy's extension, RADIOSONDE and IRIDIUM); this section is about the `esp32c5` source. The Docker image is built the same way. The source has not been merged into Kismet. <!-- VERIFY: OWNER: has the esp32c5 source been offered to Kismet upstream (a pull request or a mail)? If so, add the link and its state; if not, the sentence stands (decide, then remove) -->
 
 What this means for a change to `kismet/`:
 

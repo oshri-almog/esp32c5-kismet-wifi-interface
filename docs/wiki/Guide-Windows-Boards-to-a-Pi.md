@@ -28,7 +28,7 @@ The examples use the Pi at `192.168.1.50`, boards on `COM14` and `COM15`, and th
 The Pi needs a Kismet that knows the `esp32c5` source type. A Kismet from a distribution package does not; it would log `Kismet could not find a datasource driver for incoming remote source 'esp32c5' ...` when the helper connects. Pick one:
 
 - **Native build:** follow [Install on Raspberry Pi](Install-on-Raspberry-Pi), or steps 3 and 4 of [Guide: First Capture](Guide-First-Capture). About 78 minutes of unattended compiling on a Pi 4.
-- **Docker:** follow [Install with Docker](Install-with-Docker). The image already has the source. `docker compose up` downloads the published arm64 image, about 48 MB, so nothing is compiled on the Pi. <!-- VERIFY: the published image pulls on a Pi 4 (its arm64 image is on ghcr.io, but has not been pulled there with Docker yet) -->
+- **Docker:** follow [Install with Docker](Install-with-Docker). The image already has the source. `docker compose up` downloads the published arm64 image, about 64 MB for `0.3.0`, so nothing is compiled on the Pi. <!-- VERIFY: the published image pulls on a Pi 4 (its arm64 image is on ghcr.io, but has not been pulled there with Docker yet) -->
 
 The Pi needs no boards of its own for this guide.
 
@@ -129,14 +129,16 @@ To withdraw the key later, delete it under **Settings → API Keys**, or call `/
        --source esp32c5-COM14
        --source esp32c5zigbee-COM14
        --source esp32c5btle-COM14
+       --source esp32c5its-COM14
    COM15  F0:F5:BD:01:02:04
        --source esp32c5-COM15
        --source esp32c5zigbee-COM15
        --source esp32c5btle-COM15
+       --source esp32c5its-COM15
    One source per board: it captures with one radio at a time. Every ESP32 on its native USB port has this USB ID, so a board listed here need not be an ESP32-C5 sniffer.
    ```
 
-   Each board is listed with its MAC and its three source names, one per radio. Pick one per board. `--list` never opens a port, so it is safe to run at any time.
+   Each board is listed with its MAC and its four source names, one per radio: Wi-Fi, 802.15.4, Bluetooth LE and ITS-G5 (V2X, which needs an ESP32-C5 with current firmware; [ITS-G5 Capture](ITS-G5-Capture)). Pick one per board. `--list` never opens a port, so it is safe to run at any time.
 
    The boards need this project's firmware. If they do not have it yet, flash them from this laptop with the [web flasher](https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/) in Chrome or Edge ([Flashing the Firmware](Flashing-the-Firmware#flash-from-the-browser)).
 
@@ -183,7 +185,7 @@ If a board last used another radio, it reboots into the one asked for first. On 
 INFO: New remote source win-wifi (E5C50001-0000-0000-0000-F0F5BD010203) connected
 ```
 
-In the web UI, **Data Sources** lists `win-wifi` and `win-btle` as remote sources, running, with climbing packet counts, and devices appear in the device list. The project's tests checked this through the REST API below, not in a browser. The ID Kismet shows is built from the board's MAC and the radio (`E5C50001` Wi-Fi, `E5C50002` 802.15.4, `E5C50003` BLE), so the same board on the same radio is always the same source, whatever COM port it is on.
+In the web UI, **Data Sources** lists `win-wifi` and `win-btle` as remote sources, running, with climbing packet counts, and devices appear in the device list. The project's tests checked this through the REST API below, not in a browser. The ID Kismet shows is built from the board's MAC and the radio (`E5C50001` Wi-Fi, `E5C50002` 802.15.4, `E5C50003` BLE, `E5C50004` ITS-G5), so the same board on the same radio is always the same source, whatever COM port it is on.
 
 **Over the REST API,** in a terminal on the Pi, with the admin login (the `datasource` key is not allowed to read the source list). The command uses bash quoting and `python3`, so it does not work in PowerShell on the laptop:
 

@@ -91,7 +91,7 @@ git -C ~/src/kismet apply ~/esp32c5-kismet-wifi-interface/kismet/patches/*.patch
 sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
 ```
 
-`kismet-2026-10-R1` is the Kismet release the project builds (the source was developed and tested at `cfe427074`; see [How It Works](How-It-Works)); Git reports a "detached HEAD", which is expected. No Kismet release contains the source yet, so Kismet has to be built this way. `add-to-kismet.sh` prints an `edited <file>` line for each change and ends by suggesting `./configure && make`; use the `configure` command below instead.
+`kismet-2026-10-R1` is the Kismet release the project builds (the source was developed and tested at `cfe427074`; see [How It Works](How-It-Works)); Git reports a "detached HEAD", which is expected. No Kismet release contains the source yet, so Kismet has to be built this way. `add-to-kismet.sh` prints a `copied <file>` or `edited <file>` line for each change (it adds the ESP32-C5 source, the ITSG5, RADIOSONDE and IRIDIUM phys and the ADSB phy's extension; [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support#what-add-to-kismetsh-changes) lists them) and ends by suggesting `./configure && make`; use the `configure` command below instead.
 
 ### Configure
 

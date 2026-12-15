@@ -70,6 +70,7 @@ With one board plugged in, the output should look like this, with your port and 
     --source esp32c5-cu.usbmodem1101
     --source esp32c5zigbee-cu.usbmodem1101
     --source esp32c5btle-cu.usbmodem1101
+    --source esp32c5its-cu.usbmodem1101
 One source per board: it captures with one radio at a time. Every ESP32 on its native USB port has this USB ID, so a board listed here need not be an ESP32-C5 sniffer.
 ```
 
@@ -105,7 +106,7 @@ python -m esp32c5_kismet.remote --connect 192.168.1.50:2501 --source esp32c5-cua
 
 Why the port has to be in the definition there: both helpers take the part of a source name after the first `-` as the port `/dev/<name>` when it starts with `tty`, `cu.`, `cua`, `dty` or `pts/`, whether or not that port exists at the moment. So `esp32c5-cuaU0` is `/dev/cuaU0` and `esp32c5-dtyU0` is `/dev/dtyU0`, plugged in or not. If the board is not there, the Python remote helper logs `/dev/cuaU0 is not there; is the board plugged in? (waiting for it)` and tries again every 5 s. Any other name, such as a bare `esp32c5` or `esp32c5-kitchen`, names no port, and the helper then has to find the board by itself, which it cannot do on a BSD. <!-- VERIFY: on a BSD, that esp32c5-cuaU0 (esp32c5-dtyU0 on NetBSD) and device=/dev/cuaU0 open the board, and that with the board unplugged the Python remote helper logs the "is not there ... (waiting for it)" line and picks the board up when it is plugged in -->
 
-For the other radios, use the names `esp32c5zigbee-cu.usbmodem1101` and `esp32c5btle-cu.usbmodem1101` on macOS, `esp32c5zigbee-cuaU0` and `esp32c5btle-cuaU0` on the BSDs, or `mode=zigbee` and `mode=btle` with `device=`. Repeat `--source` for more boards; each is one board on one radio. [Source Definitions](Source-Definitions) has every form.
+For the other radios, use the names `esp32c5zigbee-cu.usbmodem1101`, `esp32c5btle-cu.usbmodem1101` and `esp32c5its-cu.usbmodem1101` (ITS-G5, [ITS-G5 Capture](ITS-G5-Capture)) on macOS, `esp32c5zigbee-cuaU0`, `esp32c5btle-cuaU0` and `esp32c5its-cuaU0` on the BSDs, or `mode=zigbee`, `mode=btle` and `mode=its` with `device=`. Repeat `--source` for more boards; each is one board on one radio. [Source Definitions](Source-Definitions) has every form.
 
 The key in `KISMET_CAP_APIKEY` stays off the helper's command line, which other users of the machine may be able to read in the process list. To stop the helper, press Ctrl+C, or send it SIGTERM (`kill` with its process ID). It closes its connections, releases the ports and exits with status 0. <!-- VERIFY: connecting, capturing and stopping with the Python remote helper on macOS and on a BSD -->
 
@@ -113,7 +114,7 @@ The key in `KISMET_CAP_APIKEY` stays off the helper's command line, which other 
 
 ### What differs from Linux and Windows
 
-- **The source's ID in Kismet.** On macOS the helper should read the board's MAC, so its Kismet ID is the usual `E5C50001-0000-0000-0000-<MAC>` (1 for Wi-Fi, 2 for 802.15.4, 3 for Bluetooth LE). On the BSDs it has no MAC: the ID is made from a hash of the device path, and Kismet shows the hardware as plain `ESP32-C5`. The same board on another port then becomes another source in Kismet. To keep one ID, give it yourself with `uuid=`, for example `esp32c5:device=/dev/cuaU0,mode=wifi,uuid=E5C50001-0000-0000-0000-000000000001`. <!-- VERIFY: on macOS, the MAC-based ID; on a BSD, the ID from a hash of the device path, the hardware label ESP32-C5, and that uuid= keeps the ID -->
+- **The source's ID in Kismet.** On macOS the helper should read the board's MAC, so its Kismet ID is the usual `E5C50001-0000-0000-0000-<MAC>` (1 for Wi-Fi, 2 for 802.15.4, 3 for Bluetooth LE, 4 for ITS-G5). On the BSDs it has no MAC: the ID is made from a hash of the device path, and Kismet shows the hardware as plain `ESP32-C5`. The same board on another port then becomes another source in Kismet. To keep one ID, give it yourself with `uuid=`, for example `esp32c5:device=/dev/cuaU0,mode=wifi,uuid=E5C50001-0000-0000-0000-000000000001`. <!-- VERIFY: on macOS, the MAC-based ID; on a BSD, the ID from a hash of the device path, the hardware label ESP32-C5, and that uuid= keeps the ID -->
 - **A board that comes back on another port.** On Linux and Windows the helper checks, by MAC, which board is on a port it reopens, and follows a board that moved. On macOS it cannot check which board is on a port that opens, and trusts the port name; only when that port does not open does it look for the board's MAC among the ports pyserial lists, and follow it there. On the BSDs it knows no MAC, so it only waits for the port it was given. <!-- VERIFY: that on macOS the helper reopens the named port without checking which board is on it, and follows the board's MAC to another port when the named one does not open; that on a BSD it waits on the named port -->
 - **One program per port.** The helper takes an exclusive `flock` on the port, the same lock as the C helper and esptool, so they keep out of each other's way. Like the C helper it also puts the port in exclusive mode (TIOCEXCL), which on these systems keeps out every other open of it except by root. A second capture on the same board gets `... is already in use by another capture (an esp32c5 source or another program holds it); a board captures with one radio at a time`. Close serial terminals before starting the helper: on these boards the DTR and RTS lines drive reset and boot mode, and a terminal that raises them can reboot the board. The helper itself clears them in a safe order. <!-- VERIFY: on macOS and a BSD, that the helper's flock and exclusive mode keep out a second helper, the C helper, esptool and a program that takes no lock, the exact message, and that opening the port does not reset the board -->
 - **Permissions.** Your user needs read and write access to the port. `ls -l /dev/cuaU0` (or the macOS port) shows its owner and group. On the BSDs the dial-out ports usually belong to the group `dialer`: add your user to it (on FreeBSD `pw groupmod dialer -m <user>`, on OpenBSD and NetBSD `usermod -G dialer <user>`), then log out and back in. On macOS the `cu.` ports are usually open to every user. <!-- VERIFY: the owner, group and permissions of the board's port on macOS, FreeBSD, OpenBSD and NetBSD; the group commands, and that usermod -G on OpenBSD and NetBSD adds the group without removing the user's other groups -->
@@ -129,7 +130,7 @@ Kismet runs on macOS and documents a Homebrew install and a source build ([Kisme
    brew install autoconf automake
    ```
 
-2. Get Kismet at the tested commit and add the ESP32-C5 source, as on Linux:
+2. Get Kismet at the release the project builds, apply its upstream fixes and add the ESP32-C5 source, as on Linux:
 
    ```bash
    git clone https://github.com/kismetwireless/kismet.git ~/src/kismet
@@ -187,7 +188,7 @@ The C helper runs inside Kismet for boards plugged into the Kismet machine. Its 
 
 ## Kismet on the BSDs
 
-Kismet's documentation has install pages for Linux, macOS and Windows, and none for the BSDs, and this project has not tried to build Kismet there. `add-to-kismet.sh` adds the ESP32-C5 source to Kismet's build on every platform, and the C helper knows the BSD port names, so a Kismet that builds on a BSD should take `-c 'esp32c5-cuaU0'` (or `esp32c5-dtyU0` on NetBSD), with the same limits as on macOS above. Until someone tries, run the Python remote helper on the BSD machine and Kismet on Linux. <!-- VERIFY: that Kismet's documentation has no install page for the BSDs; whether Kismet at cfe427074 with add-to-kismet.sh builds on FreeBSD, OpenBSD and NetBSD; and that it then takes -c esp32c5-cuaU0 (esp32c5-dtyU0 on NetBSD) -->
+Kismet's documentation has install pages for Linux, macOS and Windows, and none for the BSDs, and this project has not tried to build Kismet there. `add-to-kismet.sh` adds the ESP32-C5 source to Kismet's build on every platform, and the C helper knows the BSD port names, so a Kismet that builds on a BSD should take `-c 'esp32c5-cuaU0'` (or `esp32c5-dtyU0` on NetBSD), with the same limits as on macOS above. Until someone tries, run the Python remote helper on the BSD machine and Kismet on Linux. <!-- VERIFY: that Kismet's documentation has no install page for the BSDs; whether Kismet at kismet-2026-10-R1 with kismet/patches/ and add-to-kismet.sh builds on FreeBSD, OpenBSD and NetBSD; and that it then takes -c esp32c5-cuaU0 (esp32c5-dtyU0 on NetBSD) -->
 
 ## Docker Desktop on macOS
 

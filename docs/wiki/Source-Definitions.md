@@ -174,7 +174,7 @@ Kismet reads these from every definition, whichever helper opens it. Everything 
 | `add_channels="a,b"` | quoted list | Add channels to the helper's list. Ignored when `channels=` is given. |
 | `block_channels="a,b"` | quoted list | Remove channels from the helper's list. Ignored when `channels=` is given. |
 | `channel_hop=` | `true` or `false` | `false`: Kismet never hops this source. |
-| `channel_hoprate=` | `<n>/sec`, `<n>/min` or `<n>/dwell` | A hop rate for this source, **only honoured when Kismet splits the channel list between this source and at least one other running source of the same type that can tune to the same channels** (a different `channels=` list does not prevent that; a different `block_channels=` list does). A lone source hops at the global `channel_hop_speed`. |
+| `channel_hoprate=` | `<n>/sec`, `<n>/min` or `<n>/dwell` | A hop rate for this source. At `cfe427074` it was **only honoured when Kismet splits the channel list between this source and at least one other running source of the same type that can tune to the same channels** (a different `channels=` list does not prevent that; a different `block_channels=` list does), and a lone source hopped at the global `channel_hop_speed`. At `kismet-2026-10-R1`, Kismet's code takes it for a lone source too, and with `split_source_hopping=false`; that has not been tried. |
 | `retry=` | `true` or `false` | Re-open a local source after an error. Default `true`. Kismet never re-opens a remote source; the remote helper reconnects. |
 | `timestamp=` | `true` or `false` | Remote sources only: `true` (the default) replaces packet times with Kismet's arrival time. |
 | `metagps=` | a name | Attach a named GPS to the source. |
@@ -318,8 +318,8 @@ The Data Sources panel's buttons have REST equivalents. They need the admin logi
 
 | Call | Effect |
 |---|---|
-| `.../close_source.cmd` | Close the source; Kismet does not re-open it, and its error reads `Source disabled`. A local source's helper ends, and the board's port is free. A remote source's helper connects again about 5 s later and Kismet runs the source again; to stop a remote source, stop its helper. |
-| `.../disable_source.cmd` | Exactly the same at this Kismet commit. |
+| `.../close_source.cmd` | Close the source; Kismet does not re-open it. At `cfe427074` its error read `Source disabled`. A local source's helper ends, and the board's port is free. A remote source's helper connects again about 5 s later and Kismet runs the source again; to stop a remote source, stop its helper. |
+| `.../disable_source.cmd` | At `cfe427074`, exactly the same. At `kismet-2026-10-R1` the two differ: only this one marks the source disabled, with the error `Source disabled`, while `close_source.cmd` just stops it (read from Kismet's code). |
 | `.../open_source.cmd` | Open a closed source again (`source already running` if it runs). |
 | `.../pause_source.cmd`, `.../resume_source.cmd` | Stop and start using its packets without closing it (`Source already paused`, `Source already running`). |
 

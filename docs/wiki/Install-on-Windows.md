@@ -100,10 +100,11 @@ COM14  F0:F5:BD:01:02:03
     --source esp32c5-COM14
     --source esp32c5zigbee-COM14
     --source esp32c5btle-COM14
+    --source esp32c5its-COM14
 One source per board: it captures with one radio at a time. Every ESP32 on its native USB port has this USB ID, so a board listed here need not be an ESP32-C5 sniffer.
 ```
 
-- Each board appears once, with its MAC address, and then with three source definitions: Wi-Fi, 802.15.4 (Zigbee and Thread) and Bluetooth LE. They are alternatives. A board listens with one radio at a time, so use one of the three.
+- Each board appears once, with its MAC address, and then with four source definitions: Wi-Fi, 802.15.4 (Zigbee and Thread), Bluetooth LE and ITS-G5 (V2X; [ITS-G5 Capture](ITS-G5-Capture)). They are alternatives. A board listens with one radio at a time, so use one of the four.
 - The MAC stays with the board whatever COM number Windows gives it. Use it to tell boards apart.
 - The helper finds boards by their USB ID, `303a:1001`. Every Espressif chip on its native USB port has that ID (ESP32-C3, C6, S3 and others), so another ESP32 plugged in shows up too.
 - `--list` never opens a port, so it is safe to run while the boards are capturing. On Windows it lists a board that is in use too, since it cannot tell without opening the port.
@@ -225,6 +226,7 @@ The radio is part of the source definition:
 | `esp32c5-COM14` | Wi-Fi, 2.4 and 5 GHz, on COM14 |
 | `esp32c5zigbee-COM14` | IEEE 802.15.4 (Zigbee and Thread) on COM14 |
 | `esp32c5btle-COM14` | Bluetooth LE advertising on COM14 |
+| `esp32c5its-COM14` | ITS-G5 (V2X, 802.11p at 5.9 GHz, receive only) on COM14; needs an ESP32-C5 with current firmware ([ITS-G5 Capture](ITS-G5-Capture)) |
 | `esp32c5:device=COM14,mode=btle` | Bluetooth LE on COM14, with the port and radio given as options: the same as `esp32c5btle-COM14` |
 | `esp32c5-COM14:name=desk-wifi` | Wi-Fi, shown in Kismet as `desk-wifi` |
 | `esp32c5zigbee-COM14:channel=20,channel_hop=false` | 802.15.4, staying on channel 20 |

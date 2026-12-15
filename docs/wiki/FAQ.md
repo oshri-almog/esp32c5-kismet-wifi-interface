@@ -60,6 +60,8 @@ The one exception is the firmware's `TXTEST` command, which sends 802.15.4 test 
 
 In ITS-G5 mode the board only receives, and nothing in the project ever transmits at 5.9 GHz: that band is for ITS equipment, and the board is approved for none of it.
 
+The Android app's RTL-SDR dongles only receive as well. The project's cabled tests use a HackRF One as a signal generator, only over a cable through attenuators into the board or dongle, never with an antenna ([Guide: Cabled RF Test](Guide-Cabled-RF-Test)); the HackRF is test equipment, not a capture source of this project.
+
 ## Can it receive V2X?
 
 ITS-G5, the V2X of European vehicles and roadside units (IEEE 802.11p at 5.9 GHz), in principle; it has not been shown yet. An ESP32-C5 with current firmware has an ITS-G5 mode (`esp32c5its-ttyACM0`), and Kismet built with this project's script gets a phy for it, `ITSG5`, which makes a device of each station, with its reported position, speed, station ID and messages, and adds a V2X tab with a map to the web UI. The phy and the helpers pass their tests with the fake board and with recorded captures, checked against Wireshark. But the mode turns the Wi-Fi radio to 802.11p through undocumented functions of Espressif's PHY library, and no board has received an ITS-G5 frame with it yet: there is no ITS-G5 traffic near the project's test site.
@@ -73,6 +75,16 @@ In part, and not yet shown on hardware. A Release 2 station must also be able to
 ## What about C-V2X (LTE-V2X, 5G NR-V2X)?
 
 No. C-V2X is the 3GPP cellular family: LTE-V2X and 5G NR-V2X, which stations send to each other over the sidelink (the PC5 interface). It is not 802.11, so no 802.11 receiver can decode it, whatever its channel, and nothing in this project is meant for it. ITS-G5 Release 2 is a different thing: 802.11bd, an amendment of 802.11 (see the answer above).
+
+## Can it show aircraft, satellites or radiosondes?
+
+Not with the boards: with RTL-SDR dongles on the [Android app](Android-App). Its presets decode, on the phone, ADS-B (1090 MHz), UAT (978 MHz, used in the United States only), VDL2, VHF ACARS, the FLARM band (ADS-L, and FLARM identities only; OGN is not decoded in the APK), HFDL, Iridium and Inmarsat Aero, and radiosondes on 400-406 MHz. Kismet, built with this project's `add-to-kismet.sh` or run from the `0.3.0` image, makes one device per aircraft whichever links heard it, with a **Heard via** column, one per radiosonde, and Iridium satellites in an IRIDIUM phy of their own. Only identifiers, positions and link metadata reach Kismet: never a message's text, voice, pager text or a handset's identity. A Kismet without these parts ignores the records, which then reach only the kismetdb's `data` table.
+
+None of it has been received on the air yet: it was checked with recordings, replays into Kismet and the app on a phone receiving test recordings over a cable. HF (HFDL) needs a suitable dongle ([Hardware](Hardware#rtl-sdr-dongles-for-the-android-app)). See [Aircraft and Radiosondes](Aircraft-and-Radiosondes).
+
+## Can it see drones (Remote ID)?
+
+Yes, through Kismet itself: Kismet `kismet-2026-10-R1`, the release this project builds, decodes Open Drone ID (ASTM F3411). A board on Wi-Fi hears it in beacons, and a board on Bluetooth LE in legacy advertisements, and Kismet makes a *Drone / UAV* device of the drone. Remote ID sent in BLE 5 extended advertising is not received, as the boards capture legacy advertising only (see the next answer). `tests/rid_e2e.sh`, which CI runs on each architecture's demo image, sends a drone's Basic ID and Location messages from the fake board, in a Wi-Fi beacon and in BLE advertisements, through the C helper into Kismet ([Development and Testing](Development-and-Testing#testsrid_e2esh-drone-remote-id)). On 2026-12-13 a board received Remote ID over the air, on Wi-Fi and on BLE, from a second ESP32-C5 running a transmit-only test firmware that is not part of this project ([Wi-Fi Capture](Wi-Fi-Capture#drone-remote-id), [Bluetooth LE Capture](Bluetooth-LE-Capture#drone-remote-id)); this project's firmware never transmits Remote ID. It has not been tried with a real drone.
 
 ## Can it capture Bluetooth LE connections?
 
@@ -124,8 +136,9 @@ A stock Kismet refuses these sources, local or remote: the source type has to be
 
 ## Can I record where devices were seen?
 
-Location comes from Kismet's own GPS support, which has not been tried with these boards; see [Kismet's documentation](https://www.kismetwireless.net/docs/readme/intro/kismet/). What relates to these boards:
+With the boards on the Kismet machine or a helper, location comes from Kismet's own GPS support, which has not been tried with these boards; see [Kismet's documentation](https://www.kismetwireless.net/docs/readme/intro/kismet/). What relates to these boards:
 
 - `metagps=<name>` in a source definition attaches a named GPS to that source ([Source Definitions](Source-Definitions)).
 - The C helper, as a remote helper, takes `--fixed-gps <lat>,<lon>[,<alt>]` and `--gps-name <name>` for a board at a fixed place. These are options of Kismet's capture framework ([Command-Line Reference](Command-Line-Reference)), and have not been tried with these boards either. The Python remote helper has no GPS option.
 - `kismetdb_to_kml`, `kismetdb_to_gpx` and `kismetdb_to_wiglecsv` turn a log with locations into maps and WiGLE files. `kismet --override wardrive` loads Kismet's wardriving settings, which add a WiGLE CSV log and stop tracking Wi-Fi devices other than access points.
+- **The Android app** puts the phone's GPS fix, when it is less than 10 s old, on every packet of its boards and dongles, and Kismet places the devices by it as it would by a GPS of its own. On the 2026-11-22 test run, 98 of the 191 devices Kismet had after 50 s already had the phone's location ([Android App](Android-App#what-was-tested)). Aircraft, radiosondes and Iridium satellites differ: an aircraft's reported location is the position it reports itself (on Kismet R1, an aircraft heard on 1090 MHz also gets the phone's position as its location, from Kismet's own ADSB phy; the other links' aircraft get none), a sonde's device is placed at its own position unless `radiosonde_location=receiver`, and a satellite at the point below it from a ring alert ([Aircraft and Radiosondes](Aircraft-and-Radiosondes#where-an-aircraft-is)).

@@ -8,6 +8,7 @@ This page runs Kismet with the ESP32-C5 source from the project's Docker image, 
 | No boards yet | the `demo` service, with a fake board | [Try It Without Hardware](Try-It-Without-Hardware) |
 | Windows or macOS with Docker Desktop, boards on the same computer | Kismet in Docker Desktop, fed by the Python remote helper | [Docker Desktop on Windows and macOS](#docker-desktop-on-windows-and-macos) |
 | Boards on this machine, Kismet on another | the `helper` service | [Boards here, Kismet elsewhere: the helper service](#boards-here-kismet-elsewhere-the-helper-service) |
+| Boards or RTL-SDR dongles on a phone with the Android app | the `kismet` service, as the Kismet server the phone feeds; it needs no boards of its own | [Kismet with boards on Linux or a Raspberry Pi](#kismet-with-boards-on-linux-or-a-raspberry-pi), or [Docker Desktop](#kismet-in-docker-desktop-boards-through-the-python-remote-helper) up to its API key, then [Android App](Android-App) |
 
 If you are still deciding between Docker and a native build, [Choosing a Setup](Choosing-a-Setup) compares them. [How It Works](How-It-Works) explains the pieces.
 
@@ -24,7 +25,9 @@ If you are still deciding between Docker and a native build, [Choosing a Setup](
   - `docker run` without the device rules left the boards out and logged which rule was missing.
 - **Windows 11, Docker Desktop 4.92 (Docker Engine 29.8, amd64):** the image build, the smoke test, the Compose demo, and Kismet in a container fed by the Python remote helper from a real board on a COM port. These runs used an image built from an earlier version of the Docker files, and an earlier Python remote helper.
 - **Windows 11, Docker Desktop 4.92.0 (Docker Engine 29.8.0, amd64), 2026-10-02, the published `v0.1.0` images:** `docker pull` of `latest` and `demo` without a login; the Compose demo, which pulled its image instead of building it, and the demo with `docker run`, in all three radios; the `kismet` service with Compose, and its update with `docker compose pull`, then `docker compose up -d`; the `docker run` form of step 2 of [Kismet in Docker Desktop, boards through the Python remote helper](#kismet-in-docker-desktop-boards-through-the-python-remote-helper); and an API key made with `curl` from Git Bash and with `curl.exe` from Windows PowerShell 5.1. No boards were involved.
-- **The current image, since `v0.1.0`:** with ITS-G5 and its 802.11bd (NGV) detector, and with `type=esp32c5` given to each board the `kismet` service finds, it has passed the smoke test's 45 checks with the fake board, in all four radios, the ITS-G5 demo with `ESP32C5_NGV=on` and the `helper` role, on Docker Desktop (amd64) only. It has not run in CI, on arm64 or with real boards.
+- **The image between `v0.1.0` and `v0.2.0` (Kismet `cfe427074`), 2026-11-24, Docker Desktop (amd64):** with ITS-G5 and its 802.11bd (NGV) detector, and with `type=esp32c5` given to each board the `kismet` service finds, it has passed the smoke test's 45 checks with the fake board, in all four radios, the ITS-G5 demo with `ESP32C5_NGV=on` and the `helper` role. No board was plugged into the machine of the `kismet` or `helper` service.
+- **The project's CI, `v0.2.0` (2026-11-28) and `v0.3.0` (2026-12-15), amd64 and arm64:** the images that were published passed the smoke test's 45 checks on both architectures; the `v0.3.0` ones, on Kismet R1, also the Remote ID test ([Docker Reference](Docker-Reference#the-remote-id-test)), a drone from the fake board on Wi-Fi and BTLE. No real boards were involved.
+- **The Android app's RTL-SDR records, 2026-12-14 and 2026-12-15:** on a cabled bench, a Kismet image built from the integration tree just before the release (2026-12-14), and one built from the `v0.3.0` source (2026-12-15), took the records of the app's VDL2, VHF ACARS, FLARM/OGN/ADS-L, HFDL, Iridium, Inmarsat Aero, UAT and radiosonde presets ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)). On 2026-11-22 the project's image took the app's five boards, as `esp32c5` sources, and its dongles, as `rtl433` and `rtladsb` sources ([Android App](Android-App#what-was-tested)).
 - **Not tested yet:** the published images on a Raspberry Pi (their arm64 image was only read from the registry, not pulled with Docker) and with real boards, boards passed into Docker Desktop through usbipd, macOS, Fedora, Arch, rootless Docker and Podman, and Kismet's web UI in a browser, apart from the V2X tab and the V2X device details, looked at in headless Edge (the tests checked its REST API). On the Pi: the login reset, a `kismet_site.conf` of your own, and a restart after a reboot.
 
 ## Before you start
@@ -116,7 +119,7 @@ By default every board found becomes a Wi-Fi source. To put one board on each ra
 KISMET_SOURCES="esp32c5-ttyACM0:mode=wifi,type=esp32c5 esp32c5-ttyACM1:mode=zigbee,type=esp32c5 esp32c5-ttyACM2:mode=btle,type=esp32c5"
 ```
 
-Or put every board found on one radio with `ESP32C5_MODE=zigbee` (or `btle`, or `its` for ITS-G5, which needs an image built from the current files; see [ITS-G5 Capture](ITS-G5-Capture)).
+Or put every board found on one radio with `ESP32C5_MODE=zigbee` (or `btle`, or `its` for ITS-G5, which the `v0.1.0` images lack; see [ITS-G5 Capture](ITS-G5-Capture)).
 
 A source can also name a board by its `/dev/serial/by-id` link, which stays right when the `ttyACM` numbers change. The container makes the same links as the host:
 
@@ -138,7 +141,7 @@ The project's `.gitignore` lists `.env`, so git leaves it out of your commits.
 sudo docker compose up -d
 ```
 
-The first time, Compose pulls `ghcr.io/oshri-almog/esp32c5-kismet:latest`, published for amd64 and arm64; Docker picks the one that matches the machine. No login is needed. The download is about 48 MB, and the image takes 177 MB on disk on amd64. Compose pulls only when no image of that name is on the machine: an image you built under that name ([Building the image yourself](#building-the-image-yourself)) is used as it is, until `sudo docker compose pull` replaces it with the published one. If the pull fails, Compose builds the image locally instead, which takes about 18.5 minutes on a fast PC and about 80 minutes on a Raspberry Pi 4.
+The first time, Compose pulls `ghcr.io/oshri-almog/esp32c5-kismet:latest`, published for amd64 and arm64; Docker picks the one that matches the machine. No login is needed. The download is about 64 MB for the `0.3.0` image; the `v0.1.0` one was about 48 MB, and took 177 MB on disk on amd64. Compose pulls only when no image of that name is on the machine: an image you built under that name ([Building the image yourself](#building-the-image-yourself)) is used as it is, until `sudo docker compose pull` replaces it with the published one. If the pull fails, Compose builds the image locally instead, which takes about 18.5 minutes on a fast PC and about 80 minutes on a Raspberry Pi 4.
 
 On Docker Desktop (amd64), Compose pulled the published demo image this way on its first start, and `docker compose pull` pulled `latest`. On the Pi, `docker compose` has not yet been run with the published image.
 
@@ -394,7 +397,7 @@ This is the tested way to use real boards with Docker on Windows: Kismet runs in
    docker compose up -d
    ```
 
-   The container finds no board, waits 30 s, then starts Kismet without sources and logs the no-board message. That is expected here: the sources arrive from the remote helper. `ESP32C5_WAIT=0` in `.env` skips the wait. The first time, Compose pulls the image, about 48 MB. On the test PC, with the image already pulled, Kismet answered about 32 s after `docker compose up -d`, after the 30 s wait, with no sources.
+   The container finds no board, waits 30 s, then starts Kismet without sources and logs the no-board message. That is expected here: the sources arrive from the remote helper. `ESP32C5_WAIT=0` in `.env` skips the wait. The first time, Compose pulls the image, about 64 MB. On the test PC, with the image already pulled, Kismet answered about 32 s after `docker compose up -d`, after the 30 s wait, with no sources.
 
    Or, without Compose, publishing Kismet on this computer only and skipping the wait:
 
@@ -672,6 +675,8 @@ A later build with the same `KISMET_REF` takes Kismet from Docker's cache, even 
 | Kismet image (`:latest`) | 177 MB | 140 MB |
 | Demo image (`:demo`) | 227 MB | 177 MB |
 
+These are the images of `v0.1.0`. Later ones are larger, with the phys this project added: [Docker Reference](Docker-Reference#build-times-and-sizes) has the sizes measured since.
+
 ## Updating
 
 Your login, API keys and logs are in the volumes, so an update keeps them.
@@ -683,9 +688,9 @@ sudo docker compose pull
 sudo docker compose up -d
 ```
 
-On Docker Desktop (amd64), with `v0.1.0` already pulled, `docker compose pull` printed `Image ghcr.io/oshri-almog/esp32c5-kismet:latest Pulled`, and `docker compose up -d` left the running container as it was, since the image had not changed. Compose recreates the container when the image has changed; with only one version published, an update that brings a new image has not been tried yet.
+On Docker Desktop (amd64), with `v0.1.0` already pulled, `docker compose pull` printed `Image ghcr.io/oshri-almog/esp32c5-kismet:latest Pulled`, and `docker compose up -d` left the running container as it was, since the image had not changed. Compose recreates the container when the image has changed. An update that brings a new image, such as from `v0.2.0` to `v0.3.0`, has not been tried.
 
-<!-- VERIFY: an update that brings a new image (needs a second release): the container is recreated and keeps its volumes and the login. A forced recreate on 2026-10-02 kept both named volumes, but the login was passed again in the environment, so it does not show that the login survives in the volume -->
+<!-- VERIFY: an update that brings a new image: the container is recreated and keeps its volumes and the login. A forced recreate on 2026-10-02 kept both named volumes, but the login was passed again in the environment, so it does not show that the login survives in the volume -->
 
 **With an image you build:**
 

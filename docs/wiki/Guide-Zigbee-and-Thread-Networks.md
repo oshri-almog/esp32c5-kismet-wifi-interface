@@ -56,7 +56,7 @@ What the addresses mean:
 - Eight bytes: a 64-bit extended address.
 - `FF:FF`: the broadcast address. Kismet lists it as a device because frames are sent to it.
 
-Kismet's 802.15.4 device record has no PAN ID, so Kismet cannot tell you which network a device belongs to. The channel is the useful clue here.
+At `cfe427074`, the commit the project built before, Kismet's 802.15.4 device record has no PAN ID, so Kismet cannot tell you which network a device belongs to, and the channel is the useful clue. On `kismet-2026-10-R1` each device also has a PAN ID (`802154.device.pan_id`) and a network type, and beacons give an extended PAN ID and, for Thread, a network name; this is read from R1's source and has not been tried with a board yet ([Zigbee and Thread Capture](Zigbee-and-Thread-Capture)).
 
 To list the 802.15.4 devices with their channel and packet count over the REST API:
 
@@ -185,7 +185,7 @@ What Kismet does with 802.15.4:
 
 - It reads the MAC header of each frame: the frame type (beacon, data, acknowledgement, MAC command), the source and destination addresses, and whether MAC-layer security is on. Frames with security on are shown as encrypted.
 - It makes one device per address, with the channel, the frequency (2405 + 5 × (channel − 11) MHz) and the signal it was heard at. The packets themselves get frequency 0 in the kismetdb log's packets table, whatever the helper sends: a limit of Kismet's, which does not affect the devices.
-- It does **not** decode anything above the MAC layer: no Zigbee network or application layer, no Thread, 6LoWPAN or IPv6, no PAN ID, and it has no place for network keys.
+- At `cfe427074` it does **not** decode anything above the MAC layer: no Zigbee network or application layer, no Thread, 6LoWPAN or IPv6, no PAN ID, and it has no place for network keys. On R1 (read from its source, not yet tried) it also gives a PAN ID, a network type (Zigbee, Zigbee Green Power, Thread or 6LoWPAN) and, from beacons, the extended PAN ID and a Thread network name, and it checks secured Zigbee frames against publicly known keys and your own (`zigbee_key=name,key`).
 
 The frames reach Kismet, and its logs, as link type 230, "IEEE 802.15.4 without FCS": the radio checks each frame's FCS in hardware and never hands it over. The link quality (LQI) and the radio's own timestamp are not passed on. [Zigbee and Thread Capture](Zigbee-and-Thread-Capture) explains why.
 

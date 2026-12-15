@@ -38,7 +38,7 @@ source=esp32c5:device=/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit
 log_prefix=/home/pi/kismet-logs/
 ```
 
-Kismet started without `-c` picks these sources up; that was checked with simulated boards (the runs with real boards gave their sources with `-c`, and without `type=esp32c5`). Keep `type=esp32c5` on each: a service starts Kismet unattended, and without it the probe for the source's type now and then crashes this Kismet version as it starts ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)).
+Kismet started without `-c` picks these sources up; that was checked with simulated boards (the runs with real boards gave their sources with `-c`, and without `type=esp32c5`). Keep `type=esp32c5` on each: a service starts Kismet unattended, and without it the probe for the source's type now and then crashed Kismet as it started at `cfe427074`, and does on R1 without `kismet/patches/` ([Source Definitions](Source-Definitions#probing-and-when-to-add-typeesp32c5)). R1 with the patches has the fix, but the line costs nothing.
 
 Name the boards by their `/dev/serial/by-id/` links, not by `ttyACM` numbers, which follow the order in which the boards come up. A board that is not there yet when Kismet starts is no problem: Kismet reports the source's error and tries to open it again every 5 s until the board appears.
 
@@ -344,7 +344,7 @@ kis_log_duplicate_packets=false
 
 A pcapng log can be split into files of a set size with `pcapng_log_max_mb=1000`. Kismet's `kismet_logging.conf` also has options that remove old records from a running kismetdb: `kis_log_packet_timeout`, `kis_log_device_timeout`, `kis_log_message_timeout`, `kis_log_alert_timeout` and `kis_log_snapshot_timeout`, each in seconds (86400 for a day), all off by default. Read their comments in that file before you use them. Nothing deletes old log files, so check the free space in `log_prefix` now and then. [Kismet Configuration](Kismet-Configuration#logging) lists the logging options.
 
-These options were checked with simulated boards against a Kismet built from this project's commit: with `kis_log_packets=false` the kismetdb kept devices, messages and alerts but no packets; with `kis_log_duplicate_packets=false` it kept no duplicates; and each timeout removed older records while Kismet ran (packets every 15 s, the other records once a minute). None of them changes the pcapng log.
+These options were checked with simulated boards against a Kismet built at `cfe427074`, the commit the project built before R1: with `kis_log_packets=false` the kismetdb kept devices, messages and alerts but no packets; with `kis_log_duplicate_packets=false` it kept no duplicates; and each timeout removed older records while Kismet ran (packets every 15 s, the other records once a minute). None of them changes the pcapng log.
 
 ## See also
 

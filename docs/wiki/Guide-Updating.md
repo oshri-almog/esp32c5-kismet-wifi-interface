@@ -1,4 +1,4 @@
-This guide updates each part of a setup to a newer version of this project: the boards' firmware, Kismet with the C helper, the Python remote helper, and the Docker images. It says what each update keeps, what it resets, and how long it takes. It is for anyone with a working setup who has pulled a newer version, or wants to.
+This guide updates each part of a setup to a newer version of this project: the boards' firmware, Kismet with the C helper, the Python remote helper, the Docker images and the Android app. It says what each update keeps, what it resets, and how long it takes. It is for anyone with a working setup who has pulled a newer version, or wants to.
 
 ## What to update, and in what order
 
@@ -7,7 +7,8 @@ This guide updates each part of a setup to a newer version of this project: the 
 | [Firmware](#the-firmware) | Reflash each board: with the web flasher, with a release's image and esptool, or from your own build | With `idf.py flash`, the radio the board remembers; the web flasher and the merged image reset it to Wi-Fi | A few minutes per board |
 | [Kismet and the C helper](#kismet-and-the-c-helper-native-build) | Re-run `add-to-kismet.sh`, `make`, `make install` | Your `kismet_site.conf`, login, API keys and logs | Seconds to minutes for a helper change; about 78 minutes on a Pi 4 when Kismet itself must be recompiled |
 | [Python remote helper](#the-python-remote-helper) | `git pull`, then `pip install -r requirements.txt` | Everything: it has no settings of its own | A minute |
-| [Docker images](#docker-images) | Pull, or rebuild, then recreate the containers | The login, API keys and logs, in the volumes | A pull: about 48 MB to download. A rebuild on a Pi: about a minute for a helper change, about 80 minutes when Kismet is recompiled |
+| [Docker images](#docker-images) | Pull, or rebuild, then recreate the containers | The login, API keys and logs, in the volumes | A pull: about 64 MB to download for the `0.3.0` image (the `v0.1.0` one was about 48 MB). A rebuild on a Pi: about a minute for a helper change, about 80 minutes when Kismet is recompiled |
+| [Android app](#the-android-app) | Install the new release APK over the old one | The app's settings, when both are release APKs | An APK install (not timed) |
 
 A sensible order: stop everything that uses the boards, update the software on the computers, reflash the boards, then start again.
 
@@ -20,6 +21,20 @@ The parts do not all have to move together, but the firmware has limits:
 So reflash when the firmware has changed: the helpers' fix-ups are for compatibility, not a replacement.
 
 The examples use the project in `~/esp32c5-kismet-wifi-interface`, Kismet's source in `~/src/kismet` and its install in `~/kismet-install`, as in [Install on Raspberry Pi](Install-on-Raspberry-Pi). Change the paths to yours.
+
+## From v0.2.0 to v0.3.0
+
+`v0.3.0` changes Kismet and the Android app; the firmware, the C helper and the Python remote helper are as they were in `v0.2.0`. What that means for each part:
+
+| Part | What to do |
+|---|---|
+| Firmware | Nothing: a board flashed with `v0.2.0` needs no reflash |
+| Kismet, native build | The update moves Kismet from commit `cfe427074` to the release `kismet-2026-10-R1`, with the upstream fixes in `kismet/patches/`. Follow [A newer Kismet](#a-newer-kismet), then `./configure` with your options, `make` and `make install`: all of Kismet is compiled again. The script adds the IRIDIUM phy and the ADSB phy extension's new links ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)) |
+| Docker images | Pull `0.3.0` (or `latest`, `0.3`; `demo` for the demo), then recreate the containers ([Docker images](#docker-images)). The `v0.2.0` images have the UAT and radiosonde parts, but not the other aircraft links or the IRIDIUM phy: a Kismet without them ignores those records, which then reach only the kismetdb's `data` table |
+| Python remote helper | Nothing; a `git pull` does no harm |
+| Android app | Install `kismet-remote-0.3.0.apk` over the `v0.2.0` app ([The Android app](#the-android-app)) |
+
+The new settings of `v0.3.0` (`adsb_ext_reg_map_max`, `adsb_ext_reg_map_expiry`, `adsb_ext_hfdl_link_expiry` and `iridium_max_devices`) have stock values that apply without a line in `kismet_site.conf` ([Kismet Configuration](Kismet-Configuration#aircraft-and-radiosondes)).
 
 ## Before you start: free the boards
 
@@ -110,7 +125,7 @@ The C helper is built as part of Kismet's source tree. An update of this project
    git pull
    ```
 
-2. Copy it into Kismet's tree. The script copies the helper and its server-side header only where they changed, and skips every edit that is already there:
+2. Copy it into Kismet's tree. The script copies the helper, its server-side header and the phys' files only where they changed, and skips every edit that is already there:
 
    ```bash
    sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
@@ -123,11 +138,13 @@ The C helper is built as part of Kismet's source tree. An update of this project
    make
    ```
 
-   `make` rebuilds only what the update changed. A new helper alone takes seconds. A new server-side header, `datasource_esp32c5.h`, or a new ITSG5 phy (`phy_itsg5.cc`, `phy_itsg5.h`, `its_decode.c`, `its_decode.h`), also recompiles `kismet_server.cc`, which includes them, and relinks the `kismet` program: minutes, not a full rebuild of Kismet (about 3 on a Pi 4, in a test rebuild that also relinked every capture helper). If the update brings a fix for Kismet's capture framework that this tree does not have yet, every capture helper is rebuilt once as well. That alone does not touch `kismet`, and took 8.5 s on the test Pi 4 with `make -j4`.
+   `make` rebuilds only what the update changed. A new helper alone takes seconds. A new server-side header, `datasource_esp32c5.h`, or a new ITSG5 phy (`phy_itsg5.cc`, `phy_itsg5.h`, `its_decode.c`, `its_decode.h`), also recompiles `kismet_server.cc`, which includes them, and relinks the `kismet` program: minutes, not a full rebuild of Kismet (about 3 on a Pi 4, in a test rebuild that also relinked every capture helper). A new file of the ADSB phy's extension or of the RADIOSONDE or IRIDIUM phy is compiled and relinks `kismet` the same way, and a new header of them also recompiles `kismet_server.cc`; a new `phy_adsb_ext.h` also recompiles `phy_adsb.cc` and `datasource_rtladsb.cc`. If the update brings a fix for Kismet's capture framework that this tree does not have yet, every capture helper is rebuilt once as well. That alone does not touch `kismet`, and took 8.5 s on the test Pi 4 with `make -j4`.
 
    If the script changed Kismet's `Makefile.in` or regenerated `configure`, which a helper update rarely does, `make` prints `'Makefile.in' or 'configure' are more current than this Makefile.  You should re-run 'configure'.` It is only a notice: `make` carries on and builds. When you see it, or when the update changed `kismet/capture_esp32c5/Makefile.in`, from which `configure` writes the helper's Makefile, re-run `./configure` with the options you used the first time. Running `configure` again with the same options does not make Kismet compile again.
 
    **The update that brings UAT aircraft and radiosondes** ([Aircraft and Radiosondes](Aircraft-and-Radiosondes)) is such an update: its script adds the ADSB phy's extension and the RADIOSONDE phy to Kismet's `Makefile.in`. Here `make` does not get as far: it compiles with the Makefile `configure` wrote before, which lacks the two new objects, and the link of `kismet` fails, with `kis_adsb_ext` and `kis_radiosonde_phy` undefined. Re-run `./configure` with your options, or `./config.status Makefile`, which only writes the Makefile again, then `make`. The update also recompiles `phy_adsb.cc` and `datasource_rtladsb.cc`.
+
+   **The update to `v0.3.0`** adds the IRIDIUM phy's object to `Makefile.in` the same way, but it also moves Kismet to `kismet-2026-10-R1`, so it is not a "same Kismet" update: follow [A newer Kismet](#a-newer-kismet).
 
 4. Install, with the same variables as the first time. For the home-directory install:
 
@@ -161,7 +178,7 @@ sh ~/esp32c5-kismet-wifi-interface/kismet/add-to-kismet.sh ~/src/kismet
 
 Change `<commit>` to the one you want. `git checkout -- .` undoes the script's edits, and `git clean -xfd` removes the files it added and everything the build produced, which a new commit has to rebuild anyway. [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support#trying-a-newer-kismet) has the same steps.
 
-To move from the earlier `cfe427074` to `kismet-2026-10-R1`, the release the project now builds, use `kismet-2026-10-R1` as `<commit>`, and apply the project's upstream Kismet fixes, `kismet/patches/`, after the `checkout` and before `add-to-kismet.sh` (get the new version of the project first, step 1 of "Same Kismet, newer helper", so that it has them). The one `git apply` applies all of them or, if any does not apply, none:
+To move from the earlier `cfe427074` to `kismet-2026-10-R1`, the release the project now builds (the update from `v0.2.0` or earlier to `v0.3.0`), use `kismet-2026-10-R1` as `<commit>`, and apply the project's upstream Kismet fixes, `kismet/patches/`, after the `checkout` and before `add-to-kismet.sh` (get the new version of the project first, step 1 of "Same Kismet, newer helper", so that it has them). The one `git apply` applies all of them or, if any does not apply, none:
 
 ```bash
 git -C ~/src/kismet checkout -- .
@@ -215,7 +232,7 @@ Your login, API keys and logs are in the named volumes `kismet-home` and `kismet
 
 ### Published images
 
-The images are published as `ghcr.io/oshri-almog/esp32c5-kismet`, with the tags `latest`, a version number such as `0.1.0`, and `demo` ([Docker Reference](Docker-Reference#tags)). On Docker Desktop (amd64), these steps ran with `v0.1.0`: the pull worked, and as the image had not changed, the container kept running as it was. Only one version has been published so far, so an update to a newer image has not been tried. A pull also replaces an image you built under the same name. From the project folder:
+The images are published as `ghcr.io/oshri-almog/esp32c5-kismet`, with the tags `latest`, a version number such as `0.1.0`, and `demo` ([Docker Reference](Docker-Reference#tags)). On Docker Desktop (amd64), these steps ran with `v0.1.0`: the pull worked, and as the image had not changed, the container kept running as it was. Versions `0.2.0` and `0.3.0` have been published since; a move from one version to the next with these steps has not been recorded. A pull also replaces an image you built under the same name. From the project folder:
 
 ```bash
 sudo docker compose pull
@@ -267,9 +284,18 @@ sudo docker rm -f esp32c5-kismet
 
 A helper feeding a Kismet that is being recreated reconnects on its own once Kismet is back. The Python remote helper was capturing again about 7 s after a container restart; the C helper retries every 5 s. Kismet recognises each source by its ID and reuses it.
 
+## The Android app
+
+Download the new `kismet-remote-<version>.apk` from the [Releases](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/releases) page and install it as the first time ([Android App](Android-App#install)). Release APKs are all signed with the project's release key (`v0.3.0`'s certificate is the one `v0.2.0` was signed with), so Android installs the new one over the old one and the app keeps its settings.
+
+A build of the app signed with a debug key (a CI artifact, or one built by hand without the release keystore) has another signature: Android refuses to install a release APK over it, or it over a release APK. Uninstall the app first, and enter its settings again afterwards.
+
+The app's aircraft and radiosonde records need a Kismet that knows them: update Kismet to the same version, or the records of the new links reach only the kismetdb's `data` table (see [From v0.2.0 to v0.3.0](#from-v020-to-v030)).
+
 ## See also
 
 - [Flashing the Firmware](Flashing-the-Firmware): every way to flash, and backups
 - [Building Kismet with ESP32-C5 Support](Building-Kismet-with-ESP32-C5-Support): the native build in detail
 - [Install with Docker](Install-with-Docker) and [Docker Reference](Docker-Reference): images, tags, build arguments
+- [Android App](Android-App): installing and setting up the app
 - [Development and Testing](Development-and-Testing): the tests to run after changing the code yourself

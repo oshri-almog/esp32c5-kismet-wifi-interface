@@ -7,6 +7,7 @@ This page covers remote capture: boards plugged into one machine feeding a Kisme
 - **Boards on a Windows PC.** The Python remote helper feeds them to Kismet in WSL2, in Docker Desktop, on a Raspberry Pi or on a Linux PC. See [Install on Windows](Install-on-Windows).
 - **Kismet in Docker Desktop.** Its containers do not see USB boards. Attaching them to WSL with usbipd should pass them in, but that has not been tested, so the tested set-up keeps the boards on Windows and a helper feeds them in.
 - **Boards on one machine, Kismet on another.** For example, a Raspberry Pi with the boards in one room and the Kismet server elsewhere, or several machines feeding one Kismet.
+- **Boards and RTL-SDR dongles on an Android phone.** The [Android App](Android-App) is a third sender: it feeds the boards on its hub as `esp32c5` sources, and its dongles as `rtl433` and `rtladsb` sources, over the same websocket and with the same kind of API key. This page covers the two helpers; the app's page covers the app.
 
 When the boards and Kismet are on the same Linux machine you do not need any of this. Kismet starts the C helper itself for each local source ([Source Definitions](Source-Definitions)).
 
@@ -63,7 +64,7 @@ A Kismet without this project's source cannot take these sources, so check first
 curl -s -u admin:PASSWORD http://192.168.1.50:2501/datasource/types.json | grep -o esp32c5
 ```
 
-It prints `esp32c5` when the type is there, and nothing when it is not. The type's description in that list reads `ESP32-C5 sniffer board: Wi-Fi (2.4/5 GHz), 802.15.4, or BTLE advertising`. A `datasource` API key cannot read this list (Kismet answers HTTP 401), so use the admin login.
+It prints `esp32c5` when the type is there, and nothing when it is not. The type's description in that list reads `ESP32-C5 sniffer board: Wi-Fi (2.4/5 GHz), 802.15.4, BTLE advertising, or ITS-G5 (802.11p, 5.9 GHz)` (a Kismet built before ITS-G5 was added says `Wi-Fi (2.4/5 GHz), 802.15.4, or BTLE advertising`). A `datasource` API key cannot read this list (Kismet answers HTTP 401), so use the admin login.
 
 ## Step 1: Create an API key
 
@@ -89,7 +90,7 @@ curl -u admin:PASSWORD --data-urlencode 'json={"name": "windows-helper", "role":
 The answer is the key itself, 32 hex characters such as `3F9A6C1E07B24D58A1C9E2F4608B7D35`. This call was tested against Kismet in Docker and on the test Pi.
 
 - **Names must be unique.** A second key with the same name fails with `cannot create duplicate auth`.
-- **Keys do not expire** at this Kismet version, whatever `duration` says.
+- **Expiry.** At `cfe427074` keys did not expire, whatever `duration` said. At `kismet-2026-10-R1`, which the Docker image and `add-to-kismet.sh` now use, Kismet's code keeps a key made with a `duration` above 0 for that many seconds only; that has not been tried. With `duration` 0, as above, a key never expires.
 - **Keys are kept** in `.kismet/session.db` in the home directory of the user Kismet runs as, and survive restarts. In Docker they are in the `/root/.kismet` volume; a key survived `docker restart` in the tests.
 - **List and revoke** keys with the same login:
 
@@ -158,7 +159,7 @@ kismet_cap_esp32c5 --connect 192.168.1.50:2501 --source esp32c5zigbee-ttyACM0:na
 
 **The Docker image's `helper` role** runs the C helper for every board it finds, or for the sources in `KISMET_SOURCES`. It takes the server from `KISMET_SERVER` and the key from `KISMET_APIKEY`, and restarts each helper 5 s after it stops. Both are required: without `KISMET_SERVER` the container stops with `KISMET_SERVER must be HOST:PORT of the Kismet to feed`, and without a key or login with `helper: set KISMET_APIKEY, or KISMET_USER and KISMET_PASSWORD`.
 
-The steps below need Docker Compose and the project files. On Debian, Compose is the `docker-compose` package, which the test Pi used beside `docker.io`; [Install with Docker](Install-with-Docker) lists the packages, and covers doing without Compose with plain `docker run`. The first start pulls the published image, about 48 MB, for amd64 or arm64.
+The steps below need Docker Compose and the project files. On Debian, Compose is the `docker-compose` package, which the test Pi used beside `docker.io`; [Install with Docker](Install-with-Docker) lists the packages, and covers doing without Compose with plain `docker run`. The first start pulls the published image, about 64 MB for `0.3.0`, for amd64 or arm64.
 
 1. In the project folder, next to `compose.yaml`, create a file named `.env` with the server's address and the key. Change both to yours:
 
@@ -252,7 +253,7 @@ INFO: Sleeping 5 seconds before attempting to reconnect to remote server
 That covers a Kismet server that is not up yet (`FATAL: Datasource could not connect websocket`, then the 5 s wait; seen in the Docker tests), a Kismet restart, and a board that stayed away for 15 s. Before each connection the helper checks its definition. When it cannot offer the source, it stops that attempt without connecting, with `FATAL: Could not probe local source prior to connecting to the remote host: <reason>`, and the framework tries again 5 s later, for as long as the helper runs (with `--disable-retry` it exits instead). It cannot offer the source:
 
 - when a definition that names no port (a bare `esp32c5`, or a free-form name such as `esp32c5-kitchen`) finds no board, or more than one;
-- when the definition has an unknown `mode=` (not `wifi`, `zigbee` or `btle`) or a `channel=` the radio does not have;
+- when the definition has an unknown `mode=` (not `wifi`, `zigbee`, `btle` or `its`, or one of their other names) or a `channel=` the radio does not have;
 - on Linux, when another capture holds the board (above).
 
 A definition that names a port (`esp32c5-ttyACM0`, `device=`, a `/dev/serial/by-id/` link) whose board is missing connects anyway, and the open fails. Kismet logs why, for example `Error connecting new remote source esp32c5-ttyACM0 (<uuid>) - cannot open /dev/ttyACM0: No such file or directory`, next to a `Data source ... encountered an error` line with the same reason, and does not add a source whose first open failed to its list. The `<uuid>` there comes from the device path, as there is no board to read a MAC from. The helper tries again every 5 s, and once the board is there the source appears under the board's own UUID, with no second entry. This was seen on the test Pi, with the board's arrival simulated by a link.
