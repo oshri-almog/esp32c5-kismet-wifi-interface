@@ -15,11 +15,14 @@
 # page ("Make the merged image") describes. firmware/CMakeLists.txt sets no version, so ESP-IDF
 # takes the App version from git describe: the checkout needs the full history and the tags.
 #
-# Asset names: esp32c5-kismet-<version>-merged.bin and .sha256, where <version> is the tag for a
-# release and git describe (the App version) otherwise. On the site the image is always
-# firmware/esp32c5-kismet-merged.bin; the manifest's "version", the page's version, commit and
-# SHA-256, and the ?sha256= cache key on the manifest's and the image's URLs are filled in from
-# @...@ placeholders.
+# Two targets are built from the same source: ESP32-C5 (Wi-Fi 2.4/5 GHz, 802.15.4, BLE, V2X) and
+# ESP32-S3 (Wi-Fi 2.4 GHz and BLE only). Asset names: esp32c5-kismet-<version>-merged.bin /
+# esp32s3-kismet-<version>-merged.bin and their .sha256, where <version> is the tag for a release
+# and git describe (the App version) otherwise. On the site the images are always
+# firmware/esp32c5-kismet-merged.bin and firmware/esp32s3-kismet-merged.bin; the manifest's
+# "version", the page's version, commit and per-image SHA-256/size, and the ?sha256= cache keys on
+# the manifest's and the images' URLs are filled in from @...@ placeholders (@SHA256@/@SIZE@ for
+# the C5, @SHA256_S3@/@SIZE_S3@ for the S3).
 #
 # The Pages site must be set to "GitHub Actions" as its source (Settings, Pages) before the first
 # deploy, or actions/configure-pages stops with an error.
@@ -86,14 +89,22 @@ jobs:
 
       # Steps run through docker exec, not the image's entrypoint, so ESP-IDF's environment is
       # set up here. set-target on a fresh checkout makes the sdkconfig from sdkconfig.defaults.
-      - name: Build the firmware and the merged image
+      - name: Build the firmware and the merged images
         working-directory: firmware
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
+          # ESP32-C5 (the primary target): Wi-Fi 2.4 and 5 GHz, 802.15.4, BLE and V2X. Default
+          # build dir, so the steps below keep reading firmware/build for it.
           idf.py set-target esp32c5
           idf.py build
           idf.py merge-bin -o esp32c5-kismet-merged.bin
           idf.py --version | tee build/idf-version.txt
+          # ESP32-S3: the same firmware, Wi-Fi 2.4 GHz and BLE only (no 5 GHz, no 802.15.4, no
+          # V2X — the chip has none). Its own build dir, built after the C5 bin is already made,
+          # since set-target rewrites the shared sdkconfig.
+          idf.py -B build_s3 set-target esp32s3
+          idf.py -B build_s3 build
+          idf.py -B build_s3 merge-bin -o esp32s3-kismet-merged.bin
 
       # The version is read back from the build, so it is the App version the board reports. It
       # must match git describe as ESP-IDF runs it: if ESP-IDF could not run git, it says "1".
@@ -111,8 +122,21 @@ jobs:
           size_text=$(python3 -c 'import sys; print(f"{int(sys.argv[1]):,}")' "$size")
           echo "App version: $version, ESP-IDF $idf_version, commit $commit"
           echo "$image: $size bytes, SHA-256 $sha256"
+
+          # The ESP32-S3 image, built from the same source and so the same App version.
+          image_s3=firmware/build_s3/esp32s3-kismet-merged.bin
+          version_s3=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["project_version"])' firmware/build_s3/project_description.json)
+          sha256_s3=$(sha256sum "$image_s3" | cut -d ' ' -f 1)
+          size_s3=$(stat -c %s "$image_s3")
+          size_text_s3=$(python3 -c 'import sys; print(f"{int(sys.argv[1]):,}")' "$size_s3")
+          echo "$image_s3: $size_s3 bytes, SHA-256 $sha256_s3"
+
           if [ "$version" != "$described" ]; then
             echo "::error::The App version is '$version', but git describe gives '$described'"
+            exit 1
+          fi
+          if [ "$version_s3" != "$version" ]; then
+            echo "::error::The ESP32-S3 App version is '$version_s3', not the ESP32-C5's '$version'"
             exit 1
           fi
           case $version in
@@ -136,20 +160,27 @@ jobs:
           done
 
           name="esp32c5-kismet-$asset_version-merged.bin"
+          name_s3="esp32s3-kismet-$asset_version-merged.bin"
           mkdir -p dist/release
           cp "$image" "dist/release/$name"
           (cd dist/release && sha256sum "$name" > "$name.sha256")
+          cp "$image_s3" "dist/release/$name_s3"
+          (cd dist/release && sha256sum "$name_s3" > "$name_s3.sha256")
 
           mkdir -p dist/site/firmware
           cp -R web/. dist/site/
           cp "$image" dist/site/firmware/esp32c5-kismet-merged.bin
           (cd dist/site/firmware && sha256sum esp32c5-kismet-merged.bin > esp32c5-kismet-merged.bin.sha256)
+          cp "$image_s3" dist/site/firmware/esp32s3-kismet-merged.bin
+          (cd dist/site/firmware && sha256sum esp32s3-kismet-merged.bin > esp32s3-kismet-merged.bin.sha256)
           sed -i \
             -e "s|@VERSION@|$version|g" \
             -e "s|@COMMIT@|$commit|g" \
             -e "s|@COMMIT_SHORT@|${commit:0:7}|g" \
             -e "s|@SHA256@|$sha256|g" \
             -e "s|@SIZE@|$size_text|g" \
+            -e "s|@SHA256_S3@|$sha256_s3|g" \
+            -e "s|@SIZE_S3@|$size_text_s3|g" \
             -e "s|@IDF_VERSION@|$idf_version|g" \
             dist/site/index.html dist/site/manifest.json
           if grep -n '@[A-Z][A-Z0-9_]*@' dist/site/index.html dist/site/manifest.json; then
@@ -161,13 +192,12 @@ jobs:
           {
             echo "### Firmware $version"
             echo
-            echo "| | |"
-            echo "|---|---|"
-            echo "| Release file | \`$name\` |"
-            echo "| Size | $size_text bytes |"
-            echo "| SHA-256 | \`$sha256\` |"
-            echo "| Commit | \`$commit\` |"
-            echo "| ESP-IDF | $idf_version |"
+            echo "| Target | Release file | Size | SHA-256 |"
+            echo "|---|---|---|---|"
+            echo "| ESP32-C5 | \`$name\` | $size_text bytes | \`$sha256\` |"
+            echo "| ESP32-S3 | \`$name_s3\` | $size_text_s3 bytes | \`$sha256_s3\` |"
+            echo
+            echo "Commit \`$commit\`, ESP-IDF $idf_version."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -239,10 +269,10 @@ jobs:
             pages="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/"
             wiki="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/wiki"
             cat > "$RUNNER_TEMP/notes.md" <<EOF
-          Firmware for ESP32-C5 boards, built from $TAG by the Firmware and web flasher workflow.
+          Firmware for ESP32-C5 and ESP32-S3 boards, built from $TAG by the Firmware and web flasher workflow. The ESP32-C5 captures Wi-Fi (2.4 and 5 GHz), 802.15.4 (Zigbee/Thread), Bluetooth LE and V2X; the ESP32-S3 captures Wi-Fi (2.4 GHz) and Bluetooth LE only.
 
-          - **From the browser:** the [web flasher]($pages), in Chrome or Edge 89 or newer on a computer. It installs the latest build from main.
-          - **With esptool:** flash \`esp32c5-kismet-$TAG-merged.bin\` at offset \`0x0\`, for example \`python -m esptool --chip esp32c5 -p COM14 write_flash 0x0 esp32c5-kismet-$TAG-merged.bin\`. The \`.sha256\` file holds its checksum.
+          - **From the browser:** the [web flasher]($pages), in Chrome or Edge 89 or newer on a computer. It detects the chip and installs the matching build (latest from main).
+          - **With esptool:** flash the image for your chip at offset \`0x0\`. For example \`python -m esptool --chip esp32c5 -p COM14 write_flash 0x0 esp32c5-kismet-$TAG-merged.bin\`, or \`--chip esp32s3 ... esp32s3-kismet-$TAG-merged.bin\`. Each \`.sha256\` file holds its image's checksum.
           - A board last used for Zigbee or Thread can come up deaf to Wi-Fi after any flash: run a Wi-Fi source on it first. [Flashing the Firmware]($wiki/Flashing-the-Firmware) in the wiki has this, backups and how to check the result.
           EOF
             prerelease=()

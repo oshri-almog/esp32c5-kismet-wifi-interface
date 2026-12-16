@@ -4,10 +4,24 @@ This page covers the hardware: which boards work, antennas, cables and hubs, how
 
 Any ESP32-C5 board works if its **native USB port** is wired to a USB connector. That port is the chip's own USB-Serial-JTAG interface, USB ID `303a:1001`. The firmware sends the capture stream over it and nothing else.
 
-- **ESP32-C5.** The firmware is built for the `esp32c5` target. The same source also builds for the ESP32-S3, which has 2.4 GHz Wi-Fi and Bluetooth LE only: no 5 GHz, no 802.15.4 and no ITS-G5 ([`firmware/README.md`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/firmware/README.md)). Other ESP32 chips do not run it.
+- **ESP32-C5.** The firmware's main target, built for `esp32c5`, and the only chip here with every radio: Wi-Fi on 2.4 and 5 GHz, 802.15.4 (Zigbee and Thread), Bluetooth LE, and ITS-G5 / V2X at 5.9 GHz.
+- **ESP32-S3.** The same source also builds for the `esp32s3` target, which has 2.4 GHz Wi-Fi and Bluetooth LE only — no 5 GHz, no 802.15.4 and no ITS-G5 ([`firmware/README.md`](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/blob/main/firmware/README.md)). The [web flasher](https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/) detects an S3 and flashes the matching build; see [Flashing the Firmware](Flashing-the-Firmware). Other ESP32 chips do not run this firmware.
+- **Wi-Fi HaLow (802.11ah) boards.** A separate family. A Morse Micro MM6108 802.11ah modem sits on an SPI bus and is driven by a host ESP32-S3. Used here: Heltec's HT-HC32 ("RC32"), and a Seeed Studio XIAO ESP32-S3 carrying a HaLow module (from Elecrow, or Seeed's own). Their monitor firmware is a **separate project**: it links Morse Micro's `morselib` under the Morse Micro Binary Distribution Licence, so it is not in this repository and the web flasher does not host it. See [Flashing the Firmware](Flashing-the-Firmware#wi-fi-halow-80211ah).
 - **Flash: 2 MB or more.** The firmware's partition table lays out exactly 2 MB (the application partition ends at 2 MB), so any ESP32-C5 module with 2 MB or more works. The firmware image itself is about 1.1 MB. On a bigger flash the firmware uses the first 2 MB.
 - **Boards with two USB connectors.** Many development boards have one connector for the native USB port and one marked "UART", which goes through a USB-to-serial chip to the chip's UART0. Plug into the **native USB** one, for capturing and for flashing alike, with the [web flasher](https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/) or with esptool. The UART connector carries only the firmware's log (115200 baud), which is useful for troubleshooting but carries no capture.
 - **Boards with one USB-C connector**, such as the Seeed Studio XIAO ESP32C5, use it for the native USB port. To read the firmware's log on such a board you need a USB-to-serial adapter on UART0: TX is GPIO11, RX is GPIO12. <!-- VERIFY: which header pins GPIO11 and GPIO12 are on the XIAO ESP32C5 -->
+
+### Which chip captures what
+
+A board advertises the radios its firmware can capture with, and the [Android app](Android-App) reads that — the firmware's `CAPS` reply, see [Firmware Protocol](Firmware-Protocol) — and offers only those. The chips differ:
+
+| Chip / board | Wi-Fi 2.4 GHz | Wi-Fi 5 GHz | 802.15.4 (Zigbee/Thread) | Bluetooth LE | ITS-G5 / V2X (5.9 GHz) | Wi-Fi HaLow (802.11ah) |
+|---|---|---|---|---|---|---|
+| ESP32-C5 | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| ESP32-S3 | ✓ | — | — | ✓ | — | — |
+| HaLow board (ESP32-S3 + MM6108) | — | — | — | — | — | ✓ |
+
+HaLow needs the Morse Micro modem and its own firmware: the ESP32-C5 and ESP32-S3 sniffer firmware does not capture it, and a HaLow board does not capture the other radios. In the app the radios a board cannot do are greyed out, so a plain ESP32-C5 no longer offers HaLow, and a HaLow board offers HaLow alone.
 
 ### Boards that have been used
 

@@ -40,15 +40,17 @@ Serial terminals differ here too. In the Linux test above, picocom and miniterm 
 Commands are ASCII lines ending in `\n`.
 
 - Tokens are separated by spaces or tabs. A trailing `\r` is ignored, so CRLF line ends work. Empty lines are ignored.
-- **Command words are case-sensitive**: `START`, `CHANNELS` (or `CHANNEL`), `DWELL`, `MODE`, `TXTEST`. A lower-case `start` is refused as `unknown command 'start'`. The arguments of `MODE`, and `AUTO`, are not case-sensitive.
+- **Command words are case-sensitive**: `START`, `CAPS`, `CHANNELS` (or `CHANNEL`), `DWELL`, `MODE`, `TXTEST`. A lower-case `start` is refused as `unknown command 'start'`. The arguments of `MODE`, and `AUTO`, are not case-sensitive.
 - A line may hold up to **255 characters** before the `\n`. A longer line is ignored entirely, without a word.
-- **The board answers only `START`.** Every other result, accepted or refused, shows up only as a log line on UART0. A refused command leaves the previous state unchanged.
+- **The board answers `START` and `CAPS`.** Every other result, accepted or refused, shows up only as a log line on UART0. A refused command leaves the previous state unchanged. Firmware from before the `CAPS` reply ([below](#caps)) answers nothing to it.
 - One task handles the commands, in the order they arrive. `TXTEST` holds that task while it transmits.
 
 | Command | What it does | Answer on USB |
 |---|---|---|
 | `START [<unix time in µs>\|0] [<nonce>] [NGV=OFF\|CAND\|ALL]` | Restart the stream: marker line, PCAP global header, records. Optionally set the clock, and in ITS-G5 mode turn the NGV detector on. | yes |
+| `CAPS` (also `CAP`, `IDENTIFY`) | Name the board: the chip, the radios it can capture, and on HaLow firmware the region. | yes (one line) |
 | `CHANNELS <spec>` (also `CHANNEL`) | Set the channel list: one channel locks, several hop. `0` or `AUTO` restores the built-in list. | no |
+| `REGION <cc>\|ALL` | HaLow monitor firmware only: choose the regulatory channel plan. | no |
 | `DWELL <ms>` | Time on each channel of a list: 20 to 60000 ms. | no |
 | `MODE WIFI\|802154\|BLE\|ITS` | Choose the radio. Another radio than the current one reboots the board. | no (the board reboots and restarts the stream) |
 | `TXTEST [n]` | Transmit `n` 802.15.4 test frames. 802.15.4 mode only. | no |
@@ -121,6 +123,35 @@ I (123456) sniffer: NGV CAND since START: seen 120 (errored 120, misc 0, candida
 
 None of this has run on a board: whether the radio passes frames with a bad FCS to the firmware at all, with their octets, and whether the filter change takes effect at once, are not known. The detector's code was checked by building both targets and by running the firmware's source on a PC against the fake board's records, in `tests/c/run_fw.sh` ([Development and Testing](Development-and-Testing#the-firmware-host-test)), whose Wi-Fi driver is a model.
 
+### CAPS
+
+```text
+CAPS
+```
+
+`CAPS` (also `CAP`, and `IDENTIFY` in any case) asks the board to name itself. It is the one command besides `START` that the board answers on the USB port, and it answers in a single line, with a **leading `\n`** before the marker as `START` has:
+
+```text
+\n<<CAPS>> v=1 chip=<idf-target> radios=<csv>[ region=<cc> regions=<csv>,ALL]\n
+```
+
+Sync on `<<CAPS>>` the way you sync on the `START` marker. The whole line is a compile-time constant on this project's firmware, so it comes in one USB write.
+
+- **`v=1`** — the reply's version, so a host knows how to read the rest of the line. Later firmware may raise it and add words; read past the ones you know and ignore the rest.
+- **`chip=`** — the ESP-IDF target the firmware was built for: `esp32c5`, `esp32s3`, and so on.
+- **`radios=`** — a comma-separated list, in no fixed order, of the radios this build can capture. The tokens are `wifi`, `ble`, `802154` (Zigbee and Thread), `its` (V2X, ITS-G5) and `halow` (Wi-Fi HaLow). A host offers only the radios on the list, rather than offering every `MODE` and learning from a refusal which ones the chip lacks ([MODE](#mode)).
+- **`region=` and `regions=`** — only on the HaLow monitor firmware. `region=` is the regulatory region in force now, a two-letter code or `ALL`; `regions=` lists every region the firmware offers, with `ALL` last. Every other build leaves both words out. See [REGION](#region) and [Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture).
+
+Examples:
+
+| Board and firmware | Reply |
+|---|---|
+| ESP32-C5 sniffer | `<<CAPS>> v=1 chip=esp32c5 radios=wifi,ble,802154,its` |
+| ESP32-S3 sniffer (the same source, fewer radios) | `<<CAPS>> v=1 chip=esp32s3 radios=wifi,ble` |
+| HaLow monitor firmware | `<<CAPS>> v=1 chip=esp32s3 radios=halow region=US regions=AU,CA,EU,GB,IN,JP,KR,NZ,US,ALL` |
+
+**Firmware without `CAPS` answers nothing**, or logs `unknown command 'CAPS'` on UART0 and sends nothing on USB. A host must tolerate that: send `CAPS`, wait briefly for a line that begins `<<CAPS>>`, and when none comes treat the board's capabilities as unknown and fall back to offering every radio, as the Kismet helpers do for a board that cannot say what it is. `CAPS` changes nothing on the board and is safe to send before `START`.
+
 ### CHANNELS
 
 ```text
@@ -184,6 +215,24 @@ Examples in Wi-Fi mode: `6`, `1,6,11`, `1-11`, `1-13,36,149-165`, `1-177` (all 4
 | ITS-G5 | `180` | locked on 180, the control channel, whatever the build's Wi-Fi settings |
 
 A host that never sends `CHANNELS` gets exactly this. The Kismet helpers send one channel at a time, and Kismet does the hopping.
+
+### REGION
+
+```text
+REGION <cc>
+REGION ALL
+REGION *
+```
+
+**HaLow monitor firmware only.** `REGION` chooses the regulatory channel plan the board captures under: a two-letter region code such as `US`, `EU` or `JP`, or `ALL` (also `*`) for every region at once. The main sniffer firmware has no HaLow radio and logs `unknown command 'REGION'`; `CAPS` tells a host which firmware it is talking to (`region=`/`regions=` present), so it sends `REGION` only to a board that has it.
+
+Wi-Fi HaLow channel numbers are unique only within a region — `US` channel 1 is 902.5 MHz, `EU` channel 1 is 863.5 MHz — so the region has to be set before a channel list means anything:
+
+- Under a specific region, `CHANNELS <numbers>` takes that region's channel numbers.
+- Under `REGION ALL`, the numbers collide across regions, so `CHANNELS *` sweeps the cross-region union of channels by frequency instead; a list of plain numbers has no single meaning there.
+- The region also fixes the default scan set — the region's 8 MHz channels, or every channel where the region has none that wide.
+
+The Android app drives all of this: as you pick a region, a bandwidth and a channel set, it sends `REGION <code>` and then `CHANNELS <numbers>` or `CHANNELS *` ([Android App](Android-App)). The regions and their channels are set out in [Channel Control](Channel-Control#wi-fi-halow-regions-and-sub-ghz-channels), and the capture as a whole in [Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture).
 
 ### DWELL
 
@@ -563,7 +612,8 @@ Boards flashed from the sibling project's browser flasher, or with its older bui
 
 | Build | Radios | Differences that matter to a host |
 |---|---|---|
-| This project, as in the releases `v0.2.0` and `v0.3.0` (the same firmware) | Wi-Fi, 802.15.4, BLE, ITS-G5 | none |
+| This project, `v0.4.0` | Wi-Fi, 802.15.4, BLE, ITS-G5 | none |
+| This project, `v0.2.0` and `v0.3.0` (the same firmware) | Wi-Fi, 802.15.4, BLE, ITS-G5 | no `CAPS` reply: `CAPS` is logged as `unknown command 'CAPS'` on UART0 and nothing comes back on USB, so a host falls back to offering every radio |
 | This project, ITS-G5 builds from before the NGV detector | Wi-Fi, 802.15.4, BLE, ITS-G5 | no NGV detector: `START`'s `NGV=` is ignored and the answer is a plain marker; `START`'s time is taken when the writer task picks the request up, up to about 0.1 s late |
 | This project's `v0.1.0` | Wi-Fi, 802.15.4, BLE | no ITS-G5: `MODE ITS` is refused as `unknown mode 'ITS'`, and the stream keeps its link type; `CHANNELS` that repeats the lock logs a line every time |
 | Sibling 1.2.0 (the sibling's browser flasher) | Wi-Fi, 802.15.4, BLE | BLE flags `0x0013` and a zeroed CRC; command lines at most 63 characters; channel lists cut at 39 entries, so `CHANNELS 1-177` loses 169, 173 and 177; two of four boards on it did not answer `START` in one test (below) |
@@ -602,5 +652,6 @@ With hopping on, the built-in 5 GHz list has 25 channels and leaves out 169, 173
 - [Flashing the Firmware](Flashing-the-Firmware): building and flashing, backups, erasing.
 - [Channel Control](Channel-Control): channels as Kismet drives them.
 - [ITS-G5 Capture](ITS-G5-Capture): what Kismet makes of the ITS-G5 records, and what is not yet known about the mode.
+- [Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture): the separate HaLow monitor firmware, its regions and its sub-GHz S1G channels.
 - [Troubleshooting](Troubleshooting): boards that stay quiet, reset, or disappear.
 - [Development and Testing](Development-and-Testing): the fake board, which speaks this protocol on a pseudo-terminal.

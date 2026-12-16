@@ -6,9 +6,13 @@ Any ESP32-C5 board that you connect by its native USB port (the chip's USB-Seria
 
 The project was tested with four ESP32-C5 boards (chip revision v1.0, 8 MB flash) on a powered USB hub. Use a **powered** hub for several boards: an unpowered one browns out and produces failures that look like firmware bugs. [Hardware](Hardware) has the details.
 
+## Why does the app offer only some radios on my board?
+
+The Android app asks each board what it is, with a `CAPS` query, and the board answers with its chip and the radios its firmware has. The app then offers only those: an ESP32-C5 sniffer reports `wifi,ble,802154,its`, an ESP32-S3 reports `wifi,ble` (no 5 GHz, no 802.15.4 and no ITS-G5), and a Wi-Fi HaLow board reports `halow` with its region. A greyed-out radio needs different hardware or firmware, not a setting. Firmware too old to answer the query is treated as a full ESP32-C5 and every radio is offered, so an older board may show radios it cannot actually use. See [Firmware Protocol](Firmware-Protocol) and [Android App](Android-App#board-capabilities).
+
 ## Do I need ESP-IDF to flash a board?
 
-No. The [web flasher](https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/) installs this project's firmware from Chrome or Edge 89 or newer on a desktop computer, with nothing to install: plug the board in by its native USB port, press **Install** and choose its port. A ready-made image can be downloaded for esptool, from the flasher's site or from each release since `v0.1.0` (a separate build of the same firmware, with its own SHA-256), which suits a machine without a desktop browser, such as a Pi with no screen. ESP-IDF 5.5 is needed only to build the firmware yourself, for example to change a build option. [Flashing the Firmware](Flashing-the-Firmware) has all three ways, and backups.
+No. The [web flasher](https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/) installs this project's firmware from Chrome or Edge 89 or newer on a desktop computer, with nothing to install: plug the board in by its native USB port, press **Install** and choose its port. It detects the chip and installs the matching build, ESP32-C5 or ESP32-S3. A ready-made image can be downloaded for esptool, from the flasher's site or from each release since `v0.1.0` (the ESP32-S3 image from `v0.4.0` on; each a separate build of the same firmware, with its own SHA-256), which suits a machine without a desktop browser, such as a Pi with no screen. HaLow boards are flashed separately (see below). ESP-IDF 5.5 is needed only to build the firmware yourself, for example to change a build option. [Flashing the Firmware](Flashing-the-Firmware) has all three ways, and backups.
 
 One thing to know whichever way you flash: a board last used for Zigbee or Thread can come up deaf to Wi-Fi afterwards. Run a Wi-Fi source on it before you flash it, or afterwards run a BLE source on it once and then the Wi-Fi source again ([Troubleshooting](Troubleshooting#a-board-that-ran-zigbee-captures-no-wi-fi)).
 
@@ -75,6 +79,10 @@ In part, and not yet shown on hardware. A Release 2 station must also be able to
 ## What about C-V2X (LTE-V2X, 5G NR-V2X)?
 
 No. C-V2X is the 3GPP cellular family: LTE-V2X and 5G NR-V2X, which stations send to each other over the sidelink (the PC5 interface). It is not 802.11, so no 802.11 receiver can decode it, whatever its channel, and nothing in this project is meant for it. ITS-G5 Release 2 is a different thing: 802.11bd, an amendment of 802.11 (see the answer above).
+
+## Can it capture Wi-Fi HaLow (802.11ah)?
+
+Yes, but on different hardware and with firmware this project does not publish. HaLow is sub-GHz S1G Wi-Fi and needs a Morse Micro MM6108 modem; the boards used here pair one with an ESP32-S3 host (a Heltec HT-HC32 "RC32", or a Seeed XIAO ESP32-S3 with a HaLow module). The monitor firmware for it is a separate project that links Morse Micro's `morselib`, which is under the Morse Micro Binary Distribution Licence, so no HaLow image is hosted on the web flasher or in this repository — you build it from your own MM-IoT-SDK checkout and flash it with esptool. The [Android app](Android-App#wi-fi-halow) then runs the board as a remote source, lets you pick the regulatory region (US, CA, AU, NZ, JP, KR, EU, GB, IN, or all at once), and Kismet makes a device per S1G station. The stream from board to host has been proven; the full path through Kismet has not been run on the air here. See [Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture).
 
 ## Can it show aircraft, satellites or radiosondes?
 

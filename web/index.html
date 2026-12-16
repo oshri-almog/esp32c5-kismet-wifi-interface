@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>ESP32-C5 Kismet Flasher</title>
-<meta name="description" content="Flash an ESP32-C5 board from the browser with the firmware that makes it a Kismet capture source for Wi-Fi, Zigbee/Thread and Bluetooth LE advertising.">
+<title>ESP32 Kismet Flasher</title>
+<meta name="description" content="Flash an ESP32-C5 or ESP32-S3 board from the browser with the firmware that makes it a Kismet capture source for Wi-Fi, Zigbee/Thread, Bluetooth LE and V2X. The page detects the chip and installs the matching build.">
 
 <!-- The workflow (.github/workflows/firmware.yml) fills the @...@ placeholders on this page and in
      manifest.json when it builds the site, and puts the image at firmware/esp32c5-kismet-merged.bin.
@@ -87,13 +87,31 @@
 <body>
 <main>
 
-  <h1>ESP32-C5 Kismet firmware</h1>
+  <h1>ESP32 Kismet firmware</h1>
   <p class="sub">
-    Flash an ESP32-C5 board from this page and it becomes a capture source for
-    <a href="https://www.kismetwireless.net/">Kismet</a> on three radios: Wi-Fi on 2.4 and 5&nbsp;GHz,
-    IEEE&nbsp;802.15.4 for Zigbee and Thread, and Bluetooth&nbsp;LE advertising. A board listens with
-    one radio at a time, and Kismet's source definition picks it.
+    Flash an ESP32-C5 or ESP32-S3 board from this page and it becomes a capture source for
+    <a href="https://www.kismetwireless.net/">Kismet</a>. The page detects the chip and installs the
+    matching build: on an <strong>ESP32-C5</strong>, Wi-Fi on 2.4 and 5&nbsp;GHz, IEEE&nbsp;802.15.4
+    for Zigbee and Thread, Bluetooth&nbsp;LE advertising, and V2X (ITS-G5); on an
+    <strong>ESP32-S3</strong>, Wi-Fi on 2.4&nbsp;GHz and Bluetooth&nbsp;LE. A board listens with one
+    radio at a time, and Kismet's source definition picks it. Wi-Fi&nbsp;HaLow (802.11ah) needs
+    <a href="#halow">different hardware and firmware</a>.
   </p>
+
+  <section class="card" aria-labelledby="what">
+    <h2 id="what" style="margin-top:0">What each board captures</h2>
+    <p>The firmware is the same for both chips; each chip exposes the radios it has. The board reports
+      this to the Android app (which then offers only those radios), and it is what the matching build
+      flashes here.</p>
+    <dl class="build">
+      <dt>ESP32-C5</dt>
+      <dd>Wi-Fi 2.4 and 5&nbsp;GHz · IEEE&nbsp;802.15.4 (Zigbee/Thread) · Bluetooth&nbsp;LE · V2X (ITS-G5, 5.9&nbsp;GHz)</dd>
+      <dt>ESP32-S3</dt>
+      <dd>Wi-Fi 2.4&nbsp;GHz · Bluetooth&nbsp;LE <span class="muted">(no 5&nbsp;GHz, no 802.15.4, no V2X — the chip has none)</span></dd>
+      <dt>Wi-Fi&nbsp;HaLow</dt>
+      <dd>802.11ah on a Morse Micro MM6108 board — <a href="#halow">separate firmware, not flashed here</a></dd>
+    </dl>
+  </section>
 
   <section class="card" aria-labelledby="install">
     <h2 id="install" style="margin-top:0">Install from the browser</h2>
@@ -170,7 +188,8 @@
       is a COM port on Windows, <code>ttyACM</code> on Linux and <code>cu.usbmodem</code> on macOS. If
       you are not sure which one it is, unplug the board and watch which entry goes away.
     </li>
-    <li>In the window that opens, choose <strong>Install ESP32-C5 Kismet firmware</strong>.</li>
+    <li>In the window that opens, choose <strong>Install ESP32 Kismet firmware</strong>. The page has
+      already matched the build to the chip it detected.</li>
     <li>
       <strong>Erase device</strong> asks whether to erase the whole flash first. Either way works, and
       either way the board starts on Wi-Fi, because the image overwrites the place where the board
@@ -241,6 +260,24 @@
     </p>
   </section>
 
+  <section class="note" aria-labelledby="halow">
+    <h3 id="halow">Wi-Fi HaLow (802.11ah): different hardware, flashed separately</h3>
+    <p>
+      Wi-Fi HaLow is sub-GHz (around 900&nbsp;MHz) Wi-Fi. It is not an ESP32 radio: it needs a
+      <strong>Morse Micro MM6108</strong> modem — on a Heltec HT-HC32 (&ldquo;RC32&rdquo;) board, or a
+      Seeed Studio XIAO ESP32-S3 with a HaLow module — driven over SPI by an ESP32-S3 host.
+    </p>
+    <p>
+      This page does not flash the HaLow monitor firmware. That firmware links Morse Micro's
+      <code>morselib</code>, which is under the Morse Micro Binary Distribution License rather than an
+      open-source one, so it is not hosted here. Build it from your own copy of the Morse Micro
+      MM-IoT-SDK and flash it with esptool (<code>--chip esp32s3</code>), then the Android app selects
+      the HaLow radio, region and channels. See
+      <a href="https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/wiki/Wi-Fi-HaLow-Capture">Wi-Fi HaLow Capture</a>
+      in the wiki.
+    </p>
+  </section>
+
   <h2 id="next">Next steps</h2>
   <p>The board is half of it. Kismet needs this project's <code>esp32c5</code> source:</p>
   <ul>
@@ -269,21 +306,23 @@
 
   <h2 id="without-the-browser">Without the browser: esptool</h2>
   <p>
-    This page's image is
-    <a href="firmware/esp32c5-kismet-merged.bin?sha256=@SHA256@" download="esp32c5-kismet-merged.bin">esp32c5-kismet-merged.bin</a>,
-    with its SHA-256 <a href="#this-build">below</a>. Releases from v0.1.0 on
-    carry the same kind of image, built from their tag, as
-    <code>esp32c5-kismet-&lt;version&gt;-merged.bin</code> with its SHA-256; see the
+    This page's images are
+    <a href="firmware/esp32c5-kismet-merged.bin?sha256=@SHA256@" download="esp32c5-kismet-merged.bin">esp32c5-kismet-merged.bin</a>
+    and
+    <a href="firmware/esp32s3-kismet-merged.bin?sha256=@SHA256_S3@" download="esp32s3-kismet-merged.bin">esp32s3-kismet-merged.bin</a>,
+    with their SHA-256 sums <a href="#this-build">below</a>. Releases from v0.1.0 on carry the same
+    kind of image, built from their tag, as <code>esp32c5-kismet-&lt;version&gt;-merged.bin</code>
+    (and, from v0.4.0, <code>esp32s3-kismet-&lt;version&gt;-merged.bin</code>) with its SHA-256; see the
     <a href="https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/releases">releases</a>.
     A release's image is a separate build of the same firmware, so its SHA-256 differs from this
-    page's even for the same version: check it against the release's own <code>.sha256</code> file. The
-    image holds the bootloader, the partition table and the application, and is flashed at offset
-    <code>0x0</code>.
-    With Python, in the folder where you saved the file (on Linux the port is <code>/dev/ttyACM0</code>
-    or similar):
+    page's even for the same version: check it against the release's own <code>.sha256</code> file.
+    Each image holds the bootloader, the partition table and the application, and is flashed at offset
+    <code>0x0</code>. With Python, in the folder where you saved the file (on Linux the port is
+    <code>/dev/ttyACM0</code> or similar) — pick the line for your chip:
   </p>
 <pre><code>python -m pip install esptool
-python -m esptool --chip esp32c5 -p COM14 -b 460800 write_flash 0x0 esp32c5-kismet-merged.bin</code></pre>
+python -m esptool --chip esp32c5 -p COM14 -b 460800 write_flash 0x0 esp32c5-kismet-merged.bin
+python -m esptool --chip esp32s3 -p COM14 -b 460800 write_flash 0x0 esp32s3-kismet-merged.bin</code></pre>
   <p>
     <a href="https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/wiki/Flashing-the-Firmware">Flashing the Firmware</a>
     covers esptool, backups, flashing several boards, and building the firmware yourself with
@@ -296,12 +335,12 @@ python -m esptool --chip esp32c5 -p COM14 -b 460800 write_flash 0x0 esp32c5-kism
     <dd><code>@VERSION@</code>, as the board's log reports it (<code>App version</code>)</dd>
     <dt>Commit</dt>
     <dd><a href="https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/commit/@COMMIT@"><code>@COMMIT_SHORT@</code></a></dd>
-    <dt>Image</dt>
-    <dd><code>firmware/esp32c5-kismet-merged.bin</code>, @SIZE@ bytes, flashed at <code>0x0</code></dd>
-    <dt>SHA-256</dt>
-    <dd><code>@SHA256@</code></dd>
+    <dt>ESP32-C5 image</dt>
+    <dd><code>firmware/esp32c5-kismet-merged.bin</code>, @SIZE@ bytes, flashed at <code>0x0</code>; SHA-256 <code>@SHA256@</code></dd>
+    <dt>ESP32-S3 image</dt>
+    <dd><code>firmware/esp32s3-kismet-merged.bin</code>, @SIZE_S3@ bytes, flashed at <code>0x0</code>; SHA-256 <code>@SHA256_S3@</code></dd>
     <dt>Built with</dt>
-    <dd>ESP-IDF @IDF_VERSION@, target <code>esp32c5</code></dd>
+    <dd>ESP-IDF @IDF_VERSION@, targets <code>esp32c5</code> and <code>esp32s3</code></dd>
   </dl>
 
 </main>

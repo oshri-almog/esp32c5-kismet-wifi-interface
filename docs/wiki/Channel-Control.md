@@ -19,6 +19,7 @@ The firmware also has a built-in channel list and a dwell time of its own (Wi-Fi
 | Zigbee/Thread (802.15.4) | 11–26 | 16 | 15 |
 | Bluetooth LE | 37, standing for advertising channels 37, 38 and 39, which are scanned together | 1 | 37 |
 | ITS-G5 (V2X) | 172–184 in steps of 2 (5860–5920 MHz); the source offers Kismet only 180, or its `channel=` | 7 | 180 |
+| Wi-Fi HaLow (802.11ah / S1G) | the chosen region's sub-GHz S1G channels (902–928 MHz in the US, 863–868 MHz in the EU, and so on); the number alone fixes the width within a region ([below](#wi-fi-halow-regions-and-sub-ghz-channels)) | per region (US 48) | the region's first 8 MHz channel (US 12) |
 
 - **Channels are plain numbers.** When Kismet sets or hops to a Wi-Fi channel name such as `6HT40` or `36HT80`, both helpers take the number it starts with, 6 or 36, and ignore the rest; Kismet then shows the name as the source's channel. A channel that does not start with a number, such as `abc`, tunes nothing, and the helper says `unable to parse channel 'abc'; esp32c5 channels are plain numbers`. Only `channel=` in a source definition has to be digits alone.
 - **A single channel the radio does not have** is refused the same way by both helpers: the board stays where it was, the change is answered as a success (`set_channel.cmd` returns HTTP 200), and Kismet's messages show the error `<name> cannot tune to channel <n> in <mode> mode`. Setting a single channel stops hopping first, so a hopping source that is refused stays on the channel it had reached. This was checked on the test Pi with a BTLE board and channel 40, with the C helper, local and remote, and with the Python remote helper: each answered HTTP 200, and the source kept capturing on 37.
@@ -239,9 +240,21 @@ ITS-G5 (V2X) has seven 10 MHz channels, the even ones from 172 to 184, but nearl
 
 The firmware, for its part, passes over a `CHANNELS` that names the one channel it is already locked on, without a log line. See [ITS-G5 Capture](ITS-G5-Capture#channels) for the channels and their frequencies.
 
+## Wi-Fi HaLow: regions and sub-GHz channels
+
+Wi-Fi HaLow (IEEE 802.11ah, S1G) runs in the sub-GHz bands, and those bands differ from country to country: the US has 902–928 MHz, the EU 863–868 MHz, Japan, Korea, Australia and the rest their own. So, unlike the other radios, a HaLow source has no single channel plan — it has one **per regulatory region**. The project knows ten of them, taken from the Morse Micro MM-IoT-SDK regulatory database: **US, CA, AU, NZ, JP, KR, EU, GB, IN**, and **All regions**. Each region lists its own S1G channels, each with a centre frequency and a bandwidth (1, 2, 4 or 8 MHz; a region has only the widths its rules allow — the US has all four, the EU 1 and 2 MHz, India 1 MHz alone).
+
+- **A channel number means nothing without its region.** Numbers are reused: US channel 1 is 902.5 MHz, EU channel 1 is 863.5 MHz. The number is unique only within a region, and there the number alone fixes the width (US channel 12 is 8 MHz, channel 26 is 2 MHz). A HaLow source therefore carries its region, and its channel numbers are read against it.
+- **The default scan set** of a region with no channels chosen is its 8 MHz channels — in the US, **12, 28 and 44** — or, for a region with no 8 MHz channel, every channel it has. An empty channel field means that set.
+- **All regions** is a scan across every region at once. The board sweeps the cross-region union — the 89 distinct (frequency, bandwidth) channels of all the regions together — addressed by frequency, since the numbers collide. There is no single bandwidth or channel list to pick under it.
+
+Unlike the other radios, HaLow is driven from the **[Android app](Android-App)**, not Kismet's channel controls: the HaLow monitor firmware is a separate project ([Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture)) that the app opens as a Kismet source. The app's card for a HaLow board has a **region** picker, a **bandwidth** picker (the widths that region has, or *All* for every channel of the region) and a **channel** field, so you can hop between region, between bandwidth and between channel. The app sends the board `REGION <code>` and `CHANNELS <numbers>` (or `CHANNELS *` for *All regions*); the MM6108 modem then hops the chosen set natively, dwelling on each in turn, and Kismet lists those channels for its hop/lock UI. The [Firmware Protocol](Firmware-Protocol#region-halow-monitor) page has the commands.
+
+> **Note:** Kismet reads a HaLow frame's channel from the radiotap frequency, which the modem reports as the narrow 1 or 2 MHz **primary** sub-channel the frame was actually received on — an S1G access point beacons on its primary, not on the 8 MHz channel's centre. So an access point operating on an 8 MHz channel (say US 28) can show in Kismet as the primary it was heard on, such as `26ah`, and a strong nearby station heard across several dwells can land on one value. The access point's true operating channel is in the beacon's S1G Operation element; reading it (a Kismet-side dissector improvement) is the way to show 12/28/44 rather than the sub-channel, and is not done yet.
+
 ## See also
 
-- [Wi-Fi Capture](Wi-Fi-Capture), [Zigbee and Thread Capture](Zigbee-and-Thread-Capture), [Bluetooth LE Capture](Bluetooth-LE-Capture), [ITS-G5 Capture](ITS-G5-Capture): what each radio captures
+- [Wi-Fi Capture](Wi-Fi-Capture), [Zigbee and Thread Capture](Zigbee-and-Thread-Capture), [Bluetooth LE Capture](Bluetooth-LE-Capture), [ITS-G5 Capture](ITS-G5-Capture), [Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture): what each radio captures
 - [Multiple Boards](Multiple-Boards): naming boards and sharing out channels
 - [Source Definitions](Source-Definitions): every option in a definition
 - [Kismet Configuration](Kismet-Configuration): `kismet_site.conf`

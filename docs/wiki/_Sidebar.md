@@ -25,6 +25,7 @@
 - [Zigbee and Thread capture](Zigbee-and-Thread-Capture)
 - [Bluetooth LE capture](Bluetooth-LE-Capture)
 - [ITS-G5 (V2X) capture](ITS-G5-Capture)
+- [Wi-Fi HaLow (802.11ah) capture](Wi-Fi-HaLow-Capture)
 - [Aircraft and radiosondes](Aircraft-and-Radiosondes)
 - [Channel control](Channel-Control)
 - [Multiple boards](Multiple-Boards)

@@ -29,9 +29,9 @@ The CI workflow (see [CI workflow](#ci-workflow)) publishes these tags:
 
 `demo` moves only where `latest` moves. Use full version tags (`v1.2.3`, `v1.2.3-rc.1`): a tag that is not a full version, such as `v1.3`, does not start the workflow.
 
-The tag `v0.1.0` made exactly the release-tag row: `0.1.0`, `0.1`, `latest` and `sha-b5fa22a`, and `0.1.0-demo`, `demo` and `sha-b5fa22a-demo`. Each holds the `linux/amd64` and `linux/arm64` images. The tags `v0.2.0` (2026-11-28) and `v0.3.0` (2026-12-15) made the same row, among them `0.2.0`, `0.2`, `0.2.0-demo` and `sha-918e0f5`, and `0.3.0`, `0.3`, `0.3.0-demo`, `sha-414ab4e` and `sha-414ab4e-demo`; `latest` and `demo` are now the `0.3.0` images.
+The tag `v0.1.0` made exactly the release-tag row: `0.1.0`, `0.1`, `latest` and `sha-b5fa22a`, and `0.1.0-demo`, `demo` and `sha-b5fa22a-demo`. Each holds the `linux/amd64` and `linux/arm64` images. The tags `v0.2.0` (2026-11-28), `v0.3.0` (2026-12-15) and `v0.4.0` (2026-12-16) made the same row, among them `0.2.0`, `0.2`, `0.2.0-demo` and `sha-918e0f5`; `0.3.0`, `0.3`, `0.3.0-demo`, `sha-414ab4e` and `sha-414ab4e-demo`; and `0.4.0`, `0.4`, `0.4.0-demo`, `sha-427f822` and `sha-427f822-demo`. `latest` and `demo` are now the `0.4.0` images, which are the same Kismet and helpers as `0.3.0` (`v0.4.0` changed only the Android app and the firmware), rebuilt from the tag.
 
-<!-- VERIFY: the pre-release and manual-run rows are read from docker.yml and metadata-action's rules; only release tags (v0.1.0, v0.2.0, v0.3.0) have run -->
+<!-- VERIFY: the pre-release and manual-run rows are read from docker.yml and metadata-action's rules; only release tags (v0.1.0, v0.2.0, v0.3.0, v0.4.0) have run -->
 
 ### Kismet version inside
 

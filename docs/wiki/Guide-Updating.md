@@ -22,6 +22,20 @@ So reflash when the firmware has changed: the helpers' fix-ups are for compatibi
 
 The examples use the project in `~/esp32c5-kismet-wifi-interface`, Kismet's source in `~/src/kismet` and its install in `~/kismet-install`, as in [Install on Raspberry Pi](Install-on-Raspberry-Pi). Change the paths to yours.
 
+## From v0.3.0 to v0.4.0
+
+`v0.4.0` changes only the Android app and the firmware; Kismet, the C helper and the Python remote helper are as they were in `v0.3.0`. It adds board capability detection — the firmware answers a `CAPS` query with its chip and radios, and the app offers only those — and Wi-Fi HaLow support in the app, with a regulatory-region picker ([Firmware Protocol](Firmware-Protocol#caps), [Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture)). What that means for each part:
+
+| Part | What to do |
+|---|---|
+| Firmware | Optional. A board flashed with `v0.3.0` still works, and the app falls back to offering every radio on it. Reflash to `v0.4.0` so the app offers only the radios the board actually has |
+| Kismet, native build | Nothing: `v0.4.0` does not change `kismet/`. A `v0.3.0` build needs no rebuild |
+| Docker images | Optional. The `0.4.0` image is the same Kismet and helpers as `0.3.0`, rebuilt from the tag; pull `0.4.0` (or `latest`, `0.4`; `demo` for the demo) only if you want the matching tag |
+| Python remote helper | Nothing; a `git pull` does no harm |
+| Android app | Install `kismet-remote-0.4.0.apk` over the `v0.3.0` app ([The Android app](#the-android-app)). It adds the capability detection and the HaLow region picker |
+
+The firmware's `CAPS` reply is the only board-side change; a board that does not answer it (any firmware before `v0.4.0`, or the sibling project's) is treated as a full ESP32-C5, so the app offers every radio. Wi-Fi HaLow runs on separate Morse Micro MM6108 hardware with firmware this project does not publish ([Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture)).
+
 ## From v0.2.0 to v0.3.0
 
 `v0.3.0` changes Kismet and the Android app; the firmware, the C helper and the Python remote helper are as they were in `v0.2.0`. What that means for each part:

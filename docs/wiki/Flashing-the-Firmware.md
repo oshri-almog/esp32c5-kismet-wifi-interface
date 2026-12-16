@@ -1,4 +1,4 @@
-This page gets this project's firmware onto an ESP32-C5 board: from the browser with the project's web flasher, with a ready-made image and esptool, or from your own build with ESP-IDF 5.5. It also covers backing up what is on the board and checking that the firmware works. It is for anyone setting up a board, on Windows, Linux or macOS.
+This page gets this project's firmware onto an ESP32-C5 or ESP32-S3 board: from the browser with the project's web flasher, with a ready-made image and esptool, or from your own build with ESP-IDF 5.5. It also covers backing up what is on the board and checking that the firmware works. It is for anyone setting up a board, on Windows, Linux or macOS. Most of the page describes the ESP32-C5; the few differences for the ESP32-S3, and the separate guide for Wi-Fi HaLow boards, are under [ESP32-S3 and Wi-Fi HaLow boards](#esp32-s3-and-wi-fi-halow-boards).
 
 ## Three ways to flash
 
@@ -63,11 +63,57 @@ The board then boots this project's firmware in Wi-Fi mode, because the image cl
 
 For several boards, flash them one after another. To back up many boards and flash them in one go, use the esptool loop under [Flash several boards](#flash-several-boards) with a downloaded image.
 
+## ESP32-S3 and Wi-Fi HaLow boards
+
+Most of this page describes the ESP32-C5. The ESP32-S3 is flashed in the same three ways — the only differences are the chip name you pass to esptool and the image you flash. Wi-Fi HaLow boards are built on an ESP32-S3 too, but their capture firmware is a separate project that is not hosted here; it has its own guide below.
+
+### ESP32-S3
+
+The ESP32-S3 captures **Wi-Fi on 2.4 GHz and Bluetooth LE only** — no 5 GHz, no 802.15.4 (Zigbee or Thread) and no ITS-G5 ([Hardware](Hardware#which-chip-captures-what) has the full matrix). The board answers `CAPS` with `radios=wifi,ble`, so the Android app offers only those two radios and greys the rest out ([Android App: Board capabilities](Android-App#board-capabilities)).
+
+- **From the browser.** The web flasher detects which chip is connected and installs the image built for it, so the steps under [Flash from the browser](#flash-from-the-browser) are unchanged; the **Install** window names the ESP32-S3 build in place of the ESP32-C5 one.
+- **With a ready-made image and esptool.** Each release from `v0.4.0` on carries an `esp32s3-kismet-<version>-merged.bin` beside the ESP32-C5 image, with its own `.sha256` ([Download the merged image](#download-the-merged-image)). Check the hash, back up the board, then flash the image at `0x0` exactly as under [Flash the merged image](#flash-the-merged-image), but pass `--chip esp32s3`:
+
+  ```bash
+  python -m esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write_flash 0x0 esp32s3-kismet-v0.4.0-merged.bin
+  ```
+
+  ```powershell
+  python -m esptool --chip esp32s3 -p COM14 -b 460800 write_flash 0x0 esp32s3-kismet-v0.4.0-merged.bin
+  ```
+
+- **From your own build.** Set the target to the S3 once per checkout, then build as under [Build the firmware](#build-the-firmware):
+
+  ```bash
+  cd firmware
+  idf.py set-target esp32s3   # once per checkout
+  idf.py build
+  ```
+
+  `idf.py merge-bin -o esp32s3-kismet-merged.bin` then makes the merged image to flash with esptool, as under [Make the merged image](#make-the-merged-image).
+
+Everything else — backing up the board first, freeing the port, flashing at `0x0`, checking the result — is the same as for the ESP32-C5. The S3 has no 802.15.4, so the "put it on Wi-Fi first" step never applies to it.
+
+### Wi-Fi HaLow (802.11ah)
+
+Wi-Fi HaLow boards pair an ESP32-S3 host with a Morse Micro **MM6108** 802.11ah modem over SPI ([Hardware](Hardware#which-chip-captures-what) lists the boards). Capturing HaLow needs a different firmware from the one on the rest of this page, and **this project's web flasher does not host or flash it.**
+
+That firmware is a separate project. It links Morse Micro's `morselib`, which is distributed only as a binary under the Morse Micro Binary Distribution Licence, so it cannot be redistributed as part of this repository or offered from the public flasher. To put it on a board you build it yourself:
+
+1. Obtain Morse Micro's **MM-IoT-SDK** and its `morselib` through their developer programme, and build the capture firmware against it following that project's own instructions.
+2. Flash the image it produces with esptool, using `--chip esp32s3` because the host MCU is an ESP32-S3 — the same command as for an ESP32-S3 board above, with your build's own image:
+
+   ```bash
+   python -m esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write_flash 0x0 build/halow-merged.bin
+   ```
+
+The board then streams its 802.11ah capture over the native USB port. In the Android app you choose the board's regulatory region and channels ([Android App: Wi-Fi HaLow](Android-App#wi-fi-halow)); [Hardware](Hardware#which-chip-captures-what) says which board does what.
+
 ## Download the merged image
 
 To flash with esptool without building anything, download a ready-made image. There are two kinds. Both are the same firmware source, built by separate runs, so their SHA-256 differ: check each against its own `.sha256` file, or the hash its page shows. The site's build was made from `main` before `v0.2.0` was tagged, so its version reads `v0.1.0-6-g64e739e`; its `firmware/` is the same as `v0.2.0`'s and `v0.3.0`'s, ITS-G5 and the NGV detector included.
 
-- **From a release.** Each release on the [Releases page](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/releases), from `v0.1.0` on, carries the image built from its version tag, as `esp32c5-kismet-<version>-merged.bin`, with its SHA-256 in `esp32c5-kismet-<version>-merged.bin.sha256`: for `v0.3.0`, `esp32c5-kismet-v0.3.0-merged.bin`. The firmware of `v0.3.0` is that of `v0.2.0`, built again; `v0.1.0`'s has no ITS-G5 mode. From `v0.2.0` on, a release also carries the Android app (for `v0.3.0`: `kismet-remote-0.3.0.apk`, its source as `kismet-remote-v0.3.0-source-*.tar.gz` and their hashes in `kismet-remote-v0.3.0.sha256`), which is not firmware: leave those files out here.
+- **From a release.** Each release on the [Releases page](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/releases), from `v0.1.0` on, carries the image built from its version tag, as `esp32c5-kismet-<version>-merged.bin`, with its SHA-256 in `esp32c5-kismet-<version>-merged.bin.sha256`: for `v0.3.0`, `esp32c5-kismet-v0.3.0-merged.bin`. The firmware of `v0.3.0` is that of `v0.2.0`, built again; `v0.1.0`'s has no ITS-G5 mode. From `v0.2.0` on, a release also carries the Android app (for `v0.3.0`: `kismet-remote-0.3.0.apk`, its source as `kismet-remote-v0.3.0-source-*.tar.gz` and their hashes in `kismet-remote-v0.3.0.sha256`), which is not firmware: leave those files out here. From `v0.4.0` on, a release also carries the ESP32-S3 image, `esp32s3-kismet-<version>-merged.bin`, with its own `.sha256`; it is the same firmware source built for the S3 ([ESP32-S3 and Wi-Fi HaLow boards](#esp32-s3-and-wi-fi-halow-boards)).
 - **From the flasher's site**, the latest build from `main`: https://oshri-almog.github.io/esp32c5-kismet-wifi-interface/firmware/esp32c5-kismet-merged.bin, with its SHA-256 in `esp32c5-kismet-merged.bin.sha256` beside it and on the flasher page, which also shows its version. On a Pi with no screen, download it there:
 
   ```bash
