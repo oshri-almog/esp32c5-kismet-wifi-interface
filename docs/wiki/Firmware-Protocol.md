@@ -231,6 +231,7 @@ Wi-Fi HaLow channel numbers are unique only within a region — `US` channel 1 i
 - Under a specific region, `CHANNELS <numbers>` takes that region's channel numbers.
 - Under `REGION ALL`, the numbers collide across regions, so `CHANNELS *` sweeps the cross-region union of channels by frequency instead; a list of plain numbers has no single meaning there.
 - The region also fixes the default scan set — the region's 8 MHz channels, or every channel where the region has none that wide.
+- A 4 or 8 MHz channel number is scanned as the region's 2 MHz channels inside it (`CHANNELS 44` under `US` dwells on 38, 42, 46 and 50), because the modem's scan tunes only 1 and 2 MHz channels; frames carry the frequency of the 2 MHz channel they were heard on. Firmware built before 2026-12-16 does not do this and stays on one frequency for a set of wide channels ([Wide channels](Wi-Fi-HaLow-Capture#wide-channels-4-and-8-mhz)).
 
 The Android app drives all of this: as you pick a region, a bandwidth and a channel set, it sends `REGION <code>` and then `CHANNELS <numbers>` or `CHANNELS *` ([Android App](Android-App)). The regions and their channels are set out in [Channel Control](Channel-Control#wi-fi-halow-regions-and-sub-ghz-channels), and the capture as a whole in [Wi-Fi HaLow Capture](Wi-Fi-HaLow-Capture).
 
