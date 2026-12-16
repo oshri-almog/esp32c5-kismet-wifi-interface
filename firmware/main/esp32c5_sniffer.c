@@ -83,6 +83,26 @@
 #define START_MARKER "<<START>>"
 #define NONCE_MAX_LEN 16
 
+//A host may ask "CAPS" to learn what this board can do before it offers the user a radio. The reply is
+//one text line, "<<CAPS>> v=1 chip=<idf-target> radios=<csv>\n", listing the radios this firmware's
+//chip can actually capture with. Firmware from before this answers nothing, so a host that hears no
+//reply offers every radio as it always has (and the firmware's refusal is the feedback, as before).
+#define CAPS_MARKER "<<CAPS>>"
+#define CAPS_VERSION 1
+#if CONFIG_SOC_IEEE802154_SUPPORTED
+#define CAPS_RADIO_154 ",802154"
+#else
+#define CAPS_RADIO_154 ""
+#endif
+#if CONFIG_SOC_WIFI_SUPPORT_5G
+#define CAPS_RADIO_ITS ",its"
+#else
+#define CAPS_RADIO_ITS ""
+#endif
+//Wi-Fi and BLE are on every ESP32 this firmware builds for; 802.15.4 and 5 GHz ITS-G5 are the chip's.
+//HaLow (802.11ah) needs a separate MM6108 transceiver and its own firmware, so this build never has it.
+#define CAPS_RADIOS "wifi,ble" CAPS_RADIO_154 CAPS_RADIO_ITS
+
 #define FCS_LEN 4
 //Longest MPDU 802.11 allows (a VHT/HE A-MSDU; sig_len is 14 bits wide on the ESP32-C5). Such a frame arrives
 //in several chained RX buffers, which the driver joins into one payload before it calls the callback.
@@ -1078,6 +1098,18 @@ static bool send_start(const char *nonce, const char *ngv)
     return usb_serial_jtag_write_bytes(out, n, USB_START_TIMEOUT) == n;
 }
 
+//The one-line answer to a "CAPS" command: see CAPS_MARKER above. The whole line is a compile-time
+//constant, so this is a single small write. A host sends CAPS only while the board is idle (not
+//streaming), so this does not race the writer task's stream; mid-stream it would read as one damaged
+//record and cost a single resync, which is harmless.
+static bool send_caps(void)
+{
+    static const char caps[] =
+        "\n" CAPS_MARKER " v=1 chip=" CONFIG_IDF_TARGET " radios=" CAPS_RADIOS "\n";
+    int n = (int)(sizeof(caps) - 1);
+    return usb_serial_jtag_write_bytes((const uint8_t *)caps, n, USB_START_TIMEOUT) == n;
+}
+
 #if NGV_SUPPORTED
 //The promiscuous filter of each detector mode: OFF is the one wifi_promiscuous_start() always set, the
 //detector's adds control frames (an errored frame is typed by its damaged frame control field, so some
@@ -1482,6 +1514,9 @@ static void handle_command(char *line, int64_t rx_us)
         s_dwell_ms = (uint32_t)ms;
         xTaskNotifyGive(s_hop_task); /* use the new dwell time from now, not after the old one */
         ESP_LOGI(TAG, "dwell time %lu ms", ms);
+    } else if (strcmp(cmd, "CAPS") == 0 || strcmp(cmd, "CAP") == 0 || strcasecmp(cmd, "IDENTIFY") == 0) {
+        //What radios this board can capture with, so a host offers only those. See CAPS_MARKER.
+        send_caps();
     } else {
         ESP_LOGW(TAG, "unknown command '%s'", cmd);
     }

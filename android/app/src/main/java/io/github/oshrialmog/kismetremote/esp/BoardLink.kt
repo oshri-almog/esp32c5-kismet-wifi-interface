@@ -39,7 +39,21 @@ class BoardLink(
     private val onPacket: (PcapRecord) -> Unit,
     private val onStatus: (String, String) -> Unit,
     ngv: NgvMode = NgvMode.OFF,
+    /**
+     * HaLow only: the regulatory region sent to the board (REGION <code>) with every START, so the
+     * board's channel numbers resolve in that region's plan; null (the other radios) sends no REGION.
+     * "ALL" is the cross-region union, which the board sweeps when the channel field is "*".
+     */
+    private val region: String? = null,
+    halowSpec: String? = null,
 ) : Thread("board-$mac") {
+
+    /**
+     * HaLow only: the exact CHANNELS field to send (e.g. "*" for the whole active region/union, or a
+     * number list), overriding the one built from [channels]. null uses [channels]. Set by
+     * [setChannelsRaw]; cleared by [setChannels]. Under [lock].
+     */
+    @Volatile private var halowSpec: String? = halowSpec
 
     /** The NGV detector START asks for: OFF but on V2X */
     val ngv: NgvMode = if (radio == Radio.ITS) ngv else NgvMode.OFF
@@ -100,6 +114,7 @@ class BoardLink(
         require(list.isNotEmpty() && list.all { Channels.isValid(it, radio) }) { "channel list not valid for this radio" }
         synchronized(lock) {
             channels = list.toList()
+            halowSpec = null  // explicit numbers now, not a raw spec like "*"
             // V2X: the channels the board is on already are not sent again. Kismet hops a source
             // through the one channel it offers as through many, five times a second by default,
             // and the firmware can retune its radio for every CHANNELS, time in which it may hear
@@ -107,6 +122,19 @@ class BoardLink(
             // told its channels with every START all the same.
             if (radio == Radio.ITS && told == channels) return
             told = if (writeLocked("CHANNELS ${Channels.formatSpec(list, radio)}\n")) channels else null
+        }
+    }
+
+    /**
+     * HaLow only: send a raw CHANNELS field (e.g. "*" = every channel of the active region/union)
+     * and keep sending it with each START. The number list a channel spec cannot name — the
+     * cross-region union, whose numbers collide — is addressed this way (the board sweeps it all).
+     */
+    fun setChannelsRaw(spec: String) {
+        synchronized(lock) {
+            halowSpec = spec
+            told = null
+            writeLocked("CHANNELS $spec\n")
         }
     }
 
@@ -150,7 +178,7 @@ class BoardLink(
         val nonce = ByteArray(4).also { random.nextBytes(it) }.joinToString("") { "%02x".format(it) }
         synchronized(lock) {
             val list = channels
-            val cmd = startCommand(list, radio, dwellMs, System.currentTimeMillis() * 1000, nonce, ngv)
+            val cmd = startCommand(list, radio, dwellMs, System.currentTimeMillis() * 1000, nonce, ngv, region, halowSpec)
             told = null
             p.write(cmd.toByteArray(Charsets.US_ASCII))
             told = list
@@ -441,9 +469,24 @@ class BoardLink(
          * nothing on another radio whatever [ngv] is). Byte for byte what board.py's _send_start()
          * writes.
          */
-        fun startCommand(channels: List<Int>, radio: Radio, dwellMs: Int, timeUs: Long, nonce: String, ngv: NgvMode): String =
-            "CHANNELS ${Channels.formatSpec(channels, radio)}\n" +
+        fun startCommand(
+            channels: List<Int>,
+            radio: Radio,
+            dwellMs: Int,
+            timeUs: Long,
+            nonce: String,
+            ngv: NgvMode,
+            region: String? = null,
+            halowSpec: String? = null,
+        ): String {
+            val channelField = if (radio == Radio.HALOW && halowSpec != null) halowSpec else Channels.formatSpec(channels, radio)
+            // HaLow: REGION first, so the board switches its regulatory plan before the channel
+            // numbers are resolved against it. Both are no-ops on the board when unchanged, so
+            // re-sending them with every START (as a resync does) costs nothing.
+            return (if (region != null) "REGION $region\n" else "") +
+                "CHANNELS $channelField\n" +
                 "DWELL $dwellMs\n" +
                 "START $timeUs $nonce${NgvMode.forBoard(radio, ngv).startWord}\n"
+        }
     }
 }

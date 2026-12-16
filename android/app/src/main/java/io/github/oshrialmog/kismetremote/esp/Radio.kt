@@ -9,6 +9,12 @@ package io.github.oshrialmog.kismetremote.esp
  * (LINKTYPE_USER0): firmware without the mode ignores or refuses MODE ITS and goes on with Wi-Fi in
  * 127, and only a link type of its own tells that apart from V2X. Kismet is handed radiotap's 127
  * again, as 802.15.4's 283 becomes 230.
+ *
+ * HaLow is Wi-Fi HaLow (IEEE 802.11ah / S1G: sub-GHz OFDM around 900 MHz), received only, and runs
+ * on a Seeed/Elecrow XIAO ESP32-S3 with a Morse Micro MM6108 module, not on a sniffer ESP32. Its
+ * records are radiotap too, in 127 like Wi-Fi, but carry a sub-GHz frequency in the radiotap Channel
+ * field; Kismet reads that as S1G. The board does only HaLow, so there is no Wi-Fi fallback to tell
+ * apart and it needs no link type of its own.
  */
 enum class Radio(
     val modeCommand: String,
@@ -23,7 +29,8 @@ enum class Radio(
     WIFI("WIFI", "wifi", "Wi-Fi", 127, 127, 1, 6, ""),
     ZIGBEE("802154", "zigbee", "802.15.4 (Zigbee/Thread)", 283, 230, 2, 15, "zigbee"),
     BTLE("BLE", "btle", "Bluetooth LE", 256, 256, 3, 37, "btle"),
-    ITS("ITS", "its", "V2X (ITS-G5)", 147, 127, 4, 180, "its");
+    ITS("ITS", "its", "V2X (ITS-G5)", 147, 127, 4, 180, "its"),
+    HALOW("HALOW", "halow", "Wi-Fi HaLow (802.11ah)", 127, 127, 5, 28, "halow");
 
     companion object {
         fun fromKismetMode(word: String?): Radio? = entries.firstOrNull { it.kismetMode == word }
@@ -48,29 +55,60 @@ object Channels {
             (ch in 100..144 && (ch - 100) % 4 == 0) ||
             (ch in 149..177 && (ch - 149) % 4 == 0)
         Radio.ITS -> ch in 172..184 && ch % 2 == 0
+        // Wi-Fi HaLow / S1G: a channel number of some regulatory region (the board resolves it
+        // against its active region; a number is unique only within a region, so this accepts any
+        // region's number). The US plan — the default region, and what halowBandwidth encodes — is
+        // 48 channels 1..51, each number fixing its width; other regions reuse numbers at other
+        // frequencies. The board scans a set of these and hops natively; each frame's true frequency
+        // rides in radiotap.
+        Radio.HALOW -> HalowRegions.isValidNumber(ch)
     }
+
+    /**
+     * The channel bandwidth (MHz) of a US S1G channel number, or null if it is not a channel:
+     * 8 MHz = {12,28,44}; 4 MHz = {8,16,24,32,40,48}; 2 MHz = {2,6,...,50}; 1 MHz = odd 1..51.
+     * Centre frequency (MHz) = 902.0 + 0.5*ch. Checked widest-first so each number maps to one width.
+     */
+    fun halowBandwidth(ch: Int): Int? = when {
+        ch in 12..44 && (ch - 12) % 16 == 0 -> 8
+        ch in 8..48 && ch % 8 == 0 -> 4
+        ch in 2..50 && ch % 4 == 2 -> 2
+        ch in 1..51 && ch % 2 == 1 -> 1
+        else -> null
+    }
+
+    /** The US S1G channel numbers of a given bandwidth (8/4/2/1 MHz), ascending. */
+    fun halowChannels(bwMhz: Int): List<Int> = (1..51).filter { halowBandwidth(it) == bwMhz }
+
+    /** The default HaLow scan set: the three 8 MHz channels 12/28/44 (908/916/924 MHz). */
+    val DEFAULT_HALOW_CHANNELS: List<Int> = halowChannels(8)
+
+    /** A per-channel dwell (ms) for HaLow hopping that still catches S1G beacons. */
+    const val DEFAULT_HALOW_DWELL_MS = 600
 
     fun all(radio: Radio): List<Int> = (1..MAX_CHANNEL).filter { isValid(it, radio) }
 
     /**
-     * The channels a source offers Kismet, which Kismet hops unless the definition names its own:
-     * every channel of the radio, but on V2X only the control channel, 180, as Bluetooth LE offers
-     * only 37. Kismet splits a channel list between the sources that share it, and on all seven the
-     * control channel, which carries the CAMs and DENMs, would be heard a seventh of the time. The
-     * channels the board's channel field names (the definition's channels=) are offered as well.
+     * The channels a source lists to Kismet (the report's channel list, which populates Kismet's
+     * hop/lock UI): every channel of the radio — except on V2X, which offers only the control
+     * channel 180 (the CAMs
+     * and DENMs ride there; Kismet would split a wider list a seventh of the way across sources).
+     * The board's own default hop set is set separately (the definition's channels= and, for HaLow,
+     * the initial hop block), so advertising the full list here does not widen the default scan.
      */
     fun offered(radio: Radio, named: List<Int>): List<Int> =
         if (radio == Radio.ITS) (named + radio.initialChannel).toSortedSet().toList() else all(radio)
 
     /**
      * A board's channel field when its radio changes: kept only where it still parses (Wi-Fi's
-     * 1,6,11 is no list for Zigbee, and BLE has no field). Never to or from V2X, whose channels
-     * mean nothing on another radio, though a range may hold some of both: Wi-Fi's 149-177 would
-     * be V2X's 172, 174 and 176.
+     * 1,6,11 is no list for Zigbee, and BLE has no field). Never to or from V2X or HaLow, whose
+     * channels mean nothing on another radio, though a range may hold some of both: Wi-Fi's 149-177
+     * would be V2X's 172, 174 and 176.
      */
     fun keptOnRadioChange(spec: String, from: Radio, to: Radio): String =
         spec.takeIf {
-            it.isNotBlank() && to != Radio.BTLE && (from == to || (from != Radio.ITS && to != Radio.ITS)) &&
+            it.isNotBlank() && to != Radio.BTLE &&
+                (from == to || (from != Radio.ITS && to != Radio.ITS && from != Radio.HALOW && to != Radio.HALOW)) &&
                 runCatching { parseSpec(it, to) }.isSuccess
         } ?: ""
 
@@ -103,6 +141,9 @@ object Channels {
     /** The shortest spec the firmware reads back as these channels: [1, 6, 11, 36, 40, 44] is "1,6,11,36-44". */
     fun formatSpec(channels: Collection<Int>, radio: Radio): String {
         val wanted = channels.toSortedSet().toList()
+        // HaLow: always explicit numbers. The monitor firmware's parser reads integers, not ranges,
+        // and an S1G range would span bandwidths (e.g. "12-28" covers 1/2/4/8 MHz channels alike).
+        if (radio == Radio.HALOW) return wanted.joinToString(",")
         val valid = all(radio)
         val parts = mutableListOf<String>()
         var i = 0

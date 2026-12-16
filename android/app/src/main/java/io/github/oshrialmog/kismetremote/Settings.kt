@@ -3,6 +3,7 @@ package io.github.oshrialmog.kismetremote
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import io.github.oshrialmog.kismetremote.esp.HalowRegion
 import io.github.oshrialmog.kismetremote.esp.NgvMode
 import io.github.oshrialmog.kismetremote.esp.Radio
 import io.github.oshrialmog.kismetremote.kismet.KismetEndpoint
@@ -54,10 +55,13 @@ data class EspConfig(
     val channels: String = "",
     val name: String = "",
     val ngv: NgvMode = NgvMode.OFF,
+    /** HaLow only: the regulatory region whose channel plan [channels] refer to (ALL = every
+     * region's channels, a cross-region sweep). Of no effect on the other radios. */
+    val region: HalowRegion = HalowRegion.US,
 ) {
     fun toJson(): JSONObject =
         JSONObject().put("radio", radio.kismetMode).put("enabled", enabled).put("channels", channels).put("name", name)
-            .put("ngv", ngv.key)
+            .put("ngv", ngv.key).put("region", region.code)
 
     companion object {
         /**
@@ -72,6 +76,7 @@ data class EspConfig(
                 channels = o.optString("channels", ""),
                 name = o.optString("name", ""),
                 ngv = NgvMode.fromKey(o.optString("ngv", "off")) ?: NgvMode.OFF,
+                region = HalowRegion.fromCode(o.optString("region", "US")) ?: HalowRegion.US,
             )
         }
     }

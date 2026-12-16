@@ -6,6 +6,8 @@ import io.github.oshrialmog.kismetremote.BuildConfig
 import io.github.oshrialmog.kismetremote.EspConfig
 import io.github.oshrialmog.kismetremote.esp.BoardLink
 import io.github.oshrialmog.kismetremote.esp.Channels
+import io.github.oshrialmog.kismetremote.esp.HalowRegion
+import io.github.oshrialmog.kismetremote.esp.HalowRegions
 import io.github.oshrialmog.kismetremote.esp.NgvMode
 import io.github.oshrialmog.kismetremote.esp.PcapRecord
 import io.github.oshrialmog.kismetremote.esp.Radio
@@ -36,14 +38,27 @@ class EspSource(
     val radio: Radio = config.radio
     /** The NGV (802.11bd) detector the board's START asks for: the board's setting on V2X, else OFF */
     val ngv: NgvMode = NgvMode.forBoard(radio, config.ngv, knownS3)
+    /** HaLow only: the regulatory region whose plan the channel numbers belong to (null otherwise). */
+    private val halowRegion: HalowRegion? = if (radio == Radio.HALOW) config.region else null
+    /** HaLow "All regions": the board sweeps the cross-region union (sent as CHANNELS *). */
+    private val halowAll: Boolean = halowRegion == HalowRegion.ALL
     private val macHex = mac.replace(":", "").uppercase()
     val id = "esp:$mac"
     val name: String = config.name.ifBlank { "$nodeName-${macHex.takeLast(4).lowercase()}" }
     /** The channels the board's channel field names, which Kismet is to hop; none: those of [channels] */
-    private val namedChannels: List<Int> = config.channels.trim().let {
+    private val namedChannels: List<Int> = when {
+        // HaLow "All regions": the whole cross-region union, advertised to Kismet by number (the
+        // board itself sweeps it via CHANNELS *, since union numbers collide across regions).
+        radio == Radio.HALOW && halowAll -> HalowRegions.numbers(HalowRegion.ALL).distinct()
+        // HaLow self-hops a set natively; with nothing configured it defaults to the region's
+        // 8 MHz channels (US 12/28/44 and the like), the chosen default scan.
+        radio == Radio.HALOW -> config.channels.trim().let {
+            if (it.isEmpty()) HalowRegions.defaultNumbers(config.region) else Channels.parseSpec(it, radio)
+        }
         // Bluetooth LE has nothing to hop (its card has no channel field): a list left from
         // another radio is no reason to refuse it
-        if (it.isEmpty() || radio == Radio.BTLE) emptyList() else Channels.parseSpec(it, radio)
+        config.channels.trim().isEmpty() || radio == Radio.BTLE -> emptyList()
+        else -> Channels.parseSpec(config.channels.trim(), radio)
     }
     /** The same, written out: Kismet's channels= knows no ranges like 1-13 */
     private val channelList: String = namedChannels.joinToString(",")
@@ -58,7 +73,13 @@ class EspSource(
         if (ngv != NgvMode.OFF) append(",ngv=${ngv.key}")
     }
 
-    private val channels: List<String> = Channels.offered(radio, namedChannels).map { it.toString() }
+    // The channels advertised to Kismet (its hop/lock list): for HaLow the active region's channel
+    // numbers (the union's for "All regions"); for the other radios every channel of the radio.
+    private val channels: List<String> = when {
+        radio == Radio.HALOW ->
+            HalowRegions.numbers(if (halowAll) HalowRegion.ALL else config.region).distinct().map { it.toString() }
+        else -> Channels.offered(radio, namedChannels).map { it.toString() }
+    }
     private val hardware = "Espressif USB-Serial-JTAG ($mac)"
 
     @Volatile private var link: BoardLink? = null
@@ -102,8 +123,21 @@ class EspSource(
             } else {
                 this.session = session
                 stopBoard()  // a second OPENREQ replaces the first
-                channel = radio.initialChannel.toString()
-                BoardLink(context, mac, radio, listOf(radio.initialChannel), 250, name, ::onPacket, ::onStatus, ngv).also {
+                // HaLow self-hops a channel set in firmware; start it on its default set (8 MHz
+                // 12/28/44 unless the config names others) rather than a single pinned channel.
+                val startChannels = if (radio == Radio.HALOW) namedChannels else listOf(radio.initialChannel)
+                val startDwell = if (radio == Radio.HALOW) Channels.DEFAULT_HALOW_DWELL_MS else 250
+                channel = when {
+                    radio == Radio.HALOW && halowAll -> "all regions (${startChannels.size} channels)"
+                    radio == Radio.HALOW && startChannels.size > 1 -> "hopping ${startChannels.size} channels"
+                    else -> (startChannels.firstOrNull() ?: radio.initialChannel).toString()
+                }
+                // HaLow: the board gets REGION <code> and, for "All regions", a CHANNELS * sweep of
+                // the whole union (its numbers collide, so they cannot be listed).
+                BoardLink(
+                    context, mac, radio, startChannels, startDwell, name, ::onPacket, ::onStatus, ngv,
+                    halowRegion?.code, if (halowAll) "*" else null,
+                ).also {
                     link = it
                     it.start()
                 }
@@ -121,9 +155,16 @@ class EspSource(
         }
         unsyncedSince = System.nanoTime()
         status { it.copy(kismet = "open in Kismet", channel = channel ?: "") }
+        // HaLow hops its set in firmware: report a hop block over the default set (so Kismet starts
+        // hopping those, not the full advertised list) and no single locked channel. Other radios
+        // report their current channel and let Kismet hop the advertised list as before.
+        val halowHop = if (radio == Radio.HALOW && namedChannels.isNotEmpty())
+            KismetV3.Hop(namedChannels.map { it.toString() }, 1000.0 / Channels.DEFAULT_HALOW_DWELL_MS, false, 0, 0)
+        else null
         session.send(
             KismetV3.openreport(
-                seqno, true, "", radio.kismetDlt, VERSION, uuid, "usb:$mac", hardware, channel, channels,
+                seqno, true, "", radio.kismetDlt, VERSION, uuid, "usb:$mac", hardware,
+                channel = if (halowHop != null) null else channel, channels = channels, hop = halowHop,
             ),
         )
     }
@@ -167,6 +208,48 @@ class EspSource(
                     val error = "none of the channels ${dropped.joinToString(",")} can be tuned in ${radio.kismetMode} mode"
                     session.send(KismetV3.configreport(seqno, false, error, channel = channel))
                     session.close(error)
+                    return
+                }
+                if (radio == Radio.HALOW) {
+                    // Firmware-side hop: hand the whole set to the board in one CHANNELS write and
+                    // let it sweep natively. A host Hopper retunes per tick, and a HaLow retune
+                    // reboots the transceiver (~1-2 s) — far too slow for Kismet's hop rate. The
+                    // rate becomes the per-channel dwell (dwell ms = 1000 / rate).
+                    val nums = list.mapNotNull { channelNumber(it)?.toInt() }.distinct()
+                    val dwell = hopSettings.rate.takeIf { it > 0.0 }?.let { (1000.0 / it).toInt() }
+                        ?.coerceIn(50, BoardLink.MAX_DWELL_MS) ?: Channels.DEFAULT_HALOW_DWELL_MS
+                    val lk = synchronized(life) {
+                        if (session.isClosed || dead) return
+                        cancelHop()  // no host hopper for HaLow, but drop any left from another radio
+                        link
+                    }
+                    channel = when {
+                        halowAll -> "all regions (${nums.size} channels)"
+                        nums.distinct().size == 1 -> nums[0].toString()
+                        else -> "hopping ${nums.size} channels"
+                    }
+                    try {
+                        // "All regions": sweep the whole union (CHANNELS *), not the collision-prone
+                        // numbers Kismet hands back from the advertised list.
+                        if (halowAll) lk?.setChannelsRaw("*") else lk?.setChannels(nums)
+                        lk?.setDwell(dwell)
+                    } catch (e: IllegalArgumentException) {
+                        AppLog.w("$name: ${e.message}")
+                    }
+                    status { it.copy(channel = channel ?: "") }
+                    session.send(
+                        KismetV3.configreport(
+                            seqno, true, null,
+                            hop = KismetV3.Hop(nums.map { it.toString() }, hopSettings.rate, hopSettings.shuffle, hopSettings.offset, hopSettings.skip),
+                        ),
+                    )
+                    if (dropped.isNotEmpty()) {
+                        session.message(
+                            "Removed ${dropped.size} channels from the channel list because the source could not tune to them: " +
+                                dropped.joinToString(", "),
+                            KismetV3.MSG_ERROR,
+                        )
+                    }
                     return
                 }
                 if (radio == Radio.BTLE) list = list.map { Records.BTLE_CHANNEL }
@@ -294,7 +377,7 @@ class EspSource(
                 }
                 s.send(KismetV3.datareport(s.nextSeqno(), radio.kismetDlt, r.tsSec, r.tsUsec, r.origLen, fixed.first, freqKhz = Records.BTLE_FREQ_KHZ, gps = gps))
             }
-            Radio.WIFI, Radio.ITS -> s.send(radiotapReport(s.nextSeqno(), radio, r, gps))
+            Radio.WIFI, Radio.ITS, Radio.HALOW -> s.send(radiotapReport(s.nextSeqno(), radio, r, gps))
             Radio.ZIGBEE -> {
                 val tap = Records.rewrapTap(r.payload)
                 if (tap == null) {

@@ -23,6 +23,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +39,10 @@ import io.github.oshrialmog.kismetremote.BuildConfig
 import io.github.oshrialmog.kismetremote.EspConfig
 import io.github.oshrialmog.kismetremote.RtlConfig
 import io.github.oshrialmog.kismetremote.Settings
+import io.github.oshrialmog.kismetremote.esp.Capabilities
 import io.github.oshrialmog.kismetremote.esp.Channels
+import io.github.oshrialmog.kismetremote.esp.HalowRegion
+import io.github.oshrialmog.kismetremote.esp.HalowRegions
 import io.github.oshrialmog.kismetremote.esp.NgvMode
 import io.github.oshrialmog.kismetremote.esp.Radio
 import io.github.oshrialmog.kismetremote.flash.Chip
@@ -168,6 +172,20 @@ private fun EspControls(mac: String, cfg: EspConfig, running: Boolean, status: S
     // The flasher has the board: the capture may not take it back until it is done
     val flashing = flash.running && flash.board == mac
     val knownS3 = flash.board == mac && flash.chip == Chip.ESP32S3
+    // What the board's firmware says it can do (its CAPS reply). Probed once while the board is idle;
+    // null until then, or for firmware from before CAPS, in which case every radio is offered as
+    // before. A board that is capturing is not probed (its capture holds the port).
+    val allCaps by Capabilities.caps.collectAsState()
+    val caps = allCaps[mac]
+    val supported = caps?.radios
+    val busy = running && cfg.enabled
+    LaunchedEffect(mac, busy, flashing) {
+        // A reflash can change what the board can do (e.g. a C5 reflashed to the sniffer, or a
+        // board to/from HaLow), so drop its cached caps when flashing starts; the idle probe below
+        // re-learns them once flashing ends (ensureProbed would otherwise skip a board it "knows").
+        if (flashing) Capabilities.forget(mac)
+        else if (!busy) Capabilities.ensureProbed(ctx, mac, false)
+    }
     fun apply(c: EspConfig) {
         Settings.setEsp(mac, c)
         CaptureService.restartSource(ctx, DeviceKind.ESP, mac)
@@ -189,12 +207,19 @@ private fun EspControls(mac: String, cfg: EspConfig, running: Boolean, status: S
     }
     // A row that wraps: four chips are about as wide as a small phone's card
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val choices = listOf("Wi-Fi" to Radio.WIFI, "BLE" to Radio.BTLE, "Zigbee" to Radio.ZIGBEE, "V2X" to Radio.ITS)
+        val choices = listOf("Wi-Fi" to Radio.WIFI, "BLE" to Radio.BTLE, "Zigbee" to Radio.ZIGBEE, "V2X" to Radio.ITS, "HaLow" to Radio.HALOW)
         for ((label, radio) in choices) {
             FilterChip(
                 selected = cfg.radio == radio,
-                // a board on V2X keeps its chip, to be switched away from it
-                enabled = !flashing && !(radio == Radio.ITS && knownS3 && cfg.radio != Radio.ITS),
+                // With CAPS known (firmware reports it), only the radios the board actually has are
+                // offered: a plain ESP32-C5 has no HaLow; a HaLow MM6108 board does HaLow alone.
+                // Without CAPS (old firmware) every radio is offered and the firmware's refusal is
+                // the feedback, except V2X on a board the flasher found to be an S3. The board's
+                // current radio always stays tappable, to switch away from it.
+                enabled = !flashing && when {
+                    supported != null -> radio in supported || cfg.radio == radio
+                    else -> !(radio == Radio.ITS && knownS3 && cfg.radio != Radio.ITS)
+                },
                 onClick = {
                     if (cfg.radio != radio) {
                         // A channel list means other channels on another radio: kept only where it
@@ -206,9 +231,17 @@ private fun EspControls(mac: String, cfg: EspConfig, running: Boolean, status: S
             )
         }
     }
-    if (knownS3) {
+    if (caps != null) {
+        val radioLabel = mapOf(Radio.WIFI to "Wi-Fi", Radio.BTLE to "BLE", Radio.ZIGBEE to "Zigbee", Radio.ITS to "V2X", Radio.HALOW to "HaLow")
+        Text(
+            "This board reports it captures ${caps.radios.sortedBy { it.ordinal }.joinToString(", ") { radioLabel[it] ?: it.label }}" +
+                (caps.chip.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") + ". The greyed radios need different firmware.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    } else if (knownS3) {
         Text("The flasher found this board to be an ESP32-S3, which has no 5 GHz radio: no V2X.", style = MaterialTheme.typography.bodySmall)
-    } else if (cfg.radio == Radio.ITS) {
+    }
+    if (cfg.radio == Radio.ITS) {
         Text(
             "V2X receives ITS-G5 (802.11p, 5.9 GHz) and never transmits. It needs an ESP32-C5 with current firmware.",
             style = MaterialTheme.typography.bodySmall,
@@ -240,7 +273,66 @@ private fun EspControls(mac: String, cfg: EspConfig, running: Boolean, status: S
         )
     }
     val editable = !running || !cfg.enabled
-    if (cfg.radio != Radio.BTLE) {
+    if (cfg.radio == Radio.HALOW) {
+        val region = cfg.region
+        // The regions the board's firmware regdb exposes (CAPS); older firmware reports none, so
+        // offer them all and let the board accept or ignore. ALL is always in the firmware list.
+        val regions = caps?.regions?.takeIf { it.isNotEmpty() } ?: HalowRegion.entries.toList()
+        // Region picker: each regulatory region has its own S1G channel plan (different centre
+        // frequencies and widths), so the channel numbers below belong to the chosen region.
+        Text("Regulatory region", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (r in regions) {
+                FilterChip(
+                    selected = region == r,
+                    enabled = editable,
+                    // A new region renumbers the plan, so clear the channel set back to its default.
+                    onClick = { if (region != r) Settings.setEsp(mac, cfg.copy(region = r, channels = "")) },
+                    label = { Text(r.code) },
+                )
+            }
+        }
+        if (region == HalowRegion.ALL) {
+            Text(
+                "All regions: the board sweeps every channel of every region " +
+                    "(${HalowRegions.numbers(HalowRegion.ALL).size} in all) by frequency. Kismet lists them for " +
+                    "hop/lock; the bandwidth and channel pickers do not apply.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        } else {
+            // Bandwidth picker: within the region each S1G width has its own channel set (8 MHz is
+            // the default scan set where the region has one; narrower widths are wider sets; "All" =
+            // every channel of the region). Picking one fills the channel field below (explicit
+            // numbers), which the board scans and Kismet lists for hop/lock.
+            Text("Channel bandwidth to scan", style = MaterialTheme.typography.labelLarge)
+            val current = runCatching { Channels.parseSpec(cfg.channels, Radio.HALOW) }.getOrNull()
+                ?: HalowRegions.defaultNumbers(region)
+            val regionNums = HalowRegions.numbers(region).toSet()
+            val currentBw = when {
+                current.toSet() == regionNums -> 0  // every channel of the region
+                current.isNotEmpty() &&
+                    current.all { HalowRegions.bandwidthOf(region, it) == HalowRegions.bandwidthOf(region, current.first()) } ->
+                    HalowRegions.bandwidthOf(region, current.first()) ?: -1
+                else -> -1  // a custom mix of widths, or numbers from another region: no single chip
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (bw in HalowRegions.bandwidths(region).sortedDescending() + 0) {
+                    FilterChip(
+                        selected = currentBw == bw,
+                        enabled = editable,
+                        onClick = {
+                            val set = if (bw == 0) HalowRegions.numbers(region)
+                            else HalowRegions.channelsOfBandwidth(region, bw).map { it.number }
+                            Settings.setEsp(mac, cfg.copy(channels = Channels.formatSpec(set, Radio.HALOW)))
+                        },
+                        label = { Text(if (bw == 0) "All" else "$bw MHz") },
+                    )
+                }
+            }
+        }
+    }
+    // No channel field for BLE, nor for HaLow "All regions" (the board sweeps the whole union itself).
+    if (cfg.radio != Radio.BTLE && !(cfg.radio == Radio.HALOW && cfg.region == HalowRegion.ALL)) {
         val error = cfg.channels.takeIf { it.isNotBlank() }?.let {
             try {
                 Channels.parseSpec(it, cfg.radio); null
@@ -249,19 +341,31 @@ private fun EspControls(mac: String, cfg: EspConfig, running: Boolean, status: S
             }
         }
         val its = cfg.radio == Radio.ITS
-        // On V2X an empty field is the control channel alone, not every channel (Channels.offered)
-        val hint = if (its) "The even channels 172 to 184 (5860 to 5920 MHz); 180 is the control channel" else null
+        val halow = cfg.radio == Radio.HALOW
+        // On V2X an empty field is the control channel alone; on HaLow it is the region's default
+        // set; on the others it is every channel (Channels.offered).
+        val hint = when {
+            its -> "The even channels 172 to 184 (5860 to 5920 MHz); 180 is the control channel"
+            halow -> "${cfg.region.label} S1G channel numbers (the number fixes the width in this region)"
+            else -> null
+        }
+        val label = when {
+            its -> "Channels Kismet hops (empty: 180 alone)"
+            halow -> "Channels the board scans (empty: ${cfg.region.code} default set)"
+            else -> "Channels Kismet hops (empty: all)"
+        }
         OutlinedTextField(
             value = cfg.channels,
             onValueChange = { Settings.setEsp(mac, cfg.copy(channels = it.replace(" ", ""))) },
             enabled = editable,
             singleLine = true,
-            label = { Text(if (its) "Channels Kismet hops (empty: 180 alone)" else "Channels Kismet hops (empty: all)") },
+            label = { Text(label) },
             placeholder = {
                 Text(
                     when (cfg.radio) {
                         Radio.WIFI -> "1,6,11 or 1-13"
                         Radio.ITS -> "180, or 172-184"
+                        Radio.HALOW -> HalowRegions.defaultNumbers(cfg.region).joinToString(",")
                         else -> "11-26"
                     },
                 )
