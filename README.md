@@ -278,6 +278,25 @@ The firmware started as that of [esp32c5-wireshark-sniffer](https://github.com/o
 
 The serial stream code of the Python remote helper, `esp32c5_kismet/board.py`, started as that project's `host/sniffer.py`.
 
+## Funding needed
+
+Adding new features to this project requires funding. It pays for:
+
+- **AI credits** used to develop the new features.
+- **Hardware** to develop and test them on.
+
+**Donate with Bitcoin** (Bitcoin network only):
+
+```
+bc1q4k3rq77p53gj8c92789mrc4t92hp73zqrldvfe
+```
+
+**Gift a Claude subscription:** buy one at [claude.ai/gift](https://claude.ai/gift) and have it emailed to
+[Sponsorships.GitHub@almog.me](mailto:Sponsorships.GitHub@almog.me). Please don't post gift links in public issues.
+
+Community requests are welcome. To suggest or fund a feature, or to donate hardware, please open an
+[issue](https://github.com/oshri-almog/esp32c5-kismet-wifi-interface/issues) and say which feature you are interested in.
+
 ## Licence and credits
 
 MIT, see [LICENSE](LICENSE), except the [`kismet/`](kismet) directory, which is GPL-2.0-or-later because it is written to become part of Kismet and links against Kismet's capture framework; see [`kismet/COPYING.md`](kismet/COPYING.md). The Docker image contains Kismet and is GPL-2.0-or-later too. So is [`android/native/`](android/native), which builds librtlsdr, rtl_433 and the app's other decoders into the Android app (but for one patch to a GPL-3.0-or-later decoder, which is GPL-3.0-or-later too). The app's APK is an aggregate of programs under their own licences: the app MIT, its native library GPL-2.0-or-later, the decoders GPL-2.0-only, GPL-3.0 or GPL-3.0-or-later, with MIT, BSD and Apache-2.0 parts; see [`android/native/COPYING.md`](android/native/COPYING.md).
